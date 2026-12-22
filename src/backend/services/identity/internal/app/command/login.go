@@ -82,28 +82,30 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	now := l.clock.Now()
 	session := domain.NewSession(uuid.NewV7(), acc.ID(), now)
 	refresh, refreshHash := domain.NewSecret()
-	err = l.tx.Do(ctx, func(ctx context.Context) error {
-		// Đọc lại để tài khoản bị khóa trong lúc Verify không được mở phiên.
-		fresh, err := l.accounts.ByID(ctx, acc.ID())
+	// Mật khẩu đổi trong lúc Verify thì kiểm tra lại một lần với hash mới; đổi lần hai thì từ chối.
+	for attempt := 0; ; attempt++ {
+		fresh, err := l.openSession(ctx, acc.ID(), hash, session, refreshHash)
 		if err != nil {
-			return err
+			return app.Tokens{}, err
 		}
-		if !fresh.CanSignIn() {
-			return domain.ErrInvalidCredentials
+		if fresh.PasswordHash() == hash {
+			acc = fresh
+			break
 		}
-		acc = fresh
-		return l.sessions.Add(ctx, session, refreshHash)
-	})
-	if isNotFound(err) {
-		return app.Tokens{}, domain.ErrInvalidCredentials
-	}
-	if err != nil {
-		return app.Tokens{}, err
+		if attempt > 0 {
+			return app.Tokens{}, domain.ErrInvalidCredentials
+		}
+		hash = fresh.PasswordHash()
+		if ok, needsRehash, err = l.hasher.Verify(ctx, hash, in.Password); err != nil {
+			return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
+		}
+		if !ok {
+			return app.Tokens{}, domain.ErrInvalidCredentials
+		}
 	}
 
-	// Hash đã đổi sau lúc Verify (ví dụ vừa đặt mật khẩu mới) thì không ghi đè bằng mật khẩu cũ.
-	if needsRehash && acc.PasswordHash() == hash {
-		l.rehash(ctx, acc, in.Password)
+	if needsRehash {
+		l.rehash(ctx, acc.ID(), hash, in.Password)
 	}
 
 	access, accessExp, err := l.issuer.Issue(*acc, now)
@@ -116,18 +118,50 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	}, nil
 }
 
-// rehash băm lại mật khẩu bằng tham số hiện hành trong transaction riêng. Lỗi chỉ bỏ qua việc nâng cấp,
-// không làm hỏng lần đăng nhập; log cảnh báo chỉ ghi id tài khoản.
-func (l *Login) rehash(ctx context.Context, acc *domain.Account, password string) {
+// openSession đọc lại tài khoản trong một transaction và chỉ thêm phiên khi tài khoản vẫn đăng nhập được
+// và còn giữ đúng hash đã kiểm tra. Hash khác thì trả tài khoản vừa đọc mà không thêm phiên.
+func (l *Login) openSession(ctx context.Context, id uuid.UUID, verified string, s domain.Session, tokenHash []byte) (*domain.Account, error) {
+	var fresh *domain.Account
+	err := l.tx.Do(ctx, func(ctx context.Context) error {
+		a, err := l.accounts.ByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !a.CanSignIn() {
+			return domain.ErrInvalidCredentials
+		}
+		fresh = a
+		if a.PasswordHash() != verified {
+			return nil
+		}
+		return l.sessions.Add(ctx, s, tokenHash)
+	})
+	if isNotFound(err) {
+		return nil, domain.ErrInvalidCredentials
+	}
+	return fresh, err
+}
+
+// rehash băm lại mật khẩu bằng tham số hiện hành trong transaction riêng, chỉ khi tài khoản còn giữ
+// đúng hash đã kiểm tra. Lỗi chỉ bỏ qua việc nâng cấp, không làm hỏng lần đăng nhập;
+// log cảnh báo chỉ ghi id tài khoản.
+func (l *Login) rehash(ctx context.Context, id uuid.UUID, verified, password string) {
 	newHash, err := l.hasher.Hash(ctx, password)
 	if err == nil {
 		err = l.tx.Do(ctx, func(ctx context.Context) error {
-			acc.SetPasswordHash(newHash, l.clock.Now())
-			return l.accounts.Update(ctx, acc)
+			a, err := l.accounts.ByID(ctx, id)
+			if err != nil {
+				return err
+			}
+			if a.PasswordHash() != verified {
+				return nil // đã đổi hoặc đã nâng cấp ở nơi khác: không ghi đè
+			}
+			a.SetPasswordHash(newHash, l.clock.Now())
+			return l.accounts.Update(ctx, a)
 		})
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "login: bỏ qua băm lại mật khẩu", "account_id", acc.ID())
+		slog.WarnContext(ctx, "login: bỏ qua băm lại mật khẩu", "account_id", id)
 	}
 }
 

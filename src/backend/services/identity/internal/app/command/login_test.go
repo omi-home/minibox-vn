@@ -53,13 +53,15 @@ func (h *fakeHasher) Verify(_ context.Context, hash, password string) (bool, boo
 type fakeAccounts struct {
 	app.AccountRepository
 	byNorm  map[string]*domain.Account
-	byID    map[uuid.UUID]*domain.Account // bản đọc lại theo id; thiếu thì dùng bản trong byNorm
+	reads   []*domain.Account // các lần ByID lần lượt trả; hết thì dùng bản trong byNorm
 	updates []string
 	updErr  error
 }
 
 func (r *fakeAccounts) ByID(_ context.Context, id uuid.UUID) (*domain.Account, error) {
-	if a, ok := r.byID[id]; ok {
+	if len(r.reads) > 0 {
+		a := r.reads[0]
+		r.reads = r.reads[1:]
 		return a, nil
 	}
 	for _, a := range r.byNorm {
@@ -117,7 +119,7 @@ func newLoginFixture(t *testing.T, accounts ...*domain.Account) loginFixture {
 	t.Helper()
 	f := loginFixture{
 		hasher:   &fakeHasher{},
-		accounts: &fakeAccounts{byNorm: map[string]*domain.Account{}, byID: map[uuid.UUID]*domain.Account{}},
+		accounts: &fakeAccounts{byNorm: map[string]*domain.Account{}},
 		sessions: &fakeSessions{},
 	}
 	for _, a := range accounts {
@@ -163,6 +165,9 @@ func TestLoginNormalizesEmailAndOpensSession(t *testing.T) {
 	}
 	if len(f.accounts.updates) != 0 {
 		t.Fatal("hash tham số hiện hành không được băm lại")
+	}
+	if len(f.hasher.verifyHashes) != 1 {
+		t.Fatalf("gọi Verify %d lần, muốn 1", len(f.hasher.verifyHashes))
 	}
 }
 
@@ -247,8 +252,7 @@ func TestLoginSucceedsWhenRehashFails(t *testing.T) {
 func TestLoginRejectsAccountLockedDuringVerify(t *testing.T) {
 	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
 	f := newLoginFixture(t, a)
-	f.accounts.byID[a.ID()] = domain.RestoreAccount(a.ID(), a.Kind(), a.Email(), a.EmailNormalized(), nil,
-		a.DisplayName(), a.PasswordHash(), domain.StatusLocked, a.Version()+1, a.CreatedAt(), loginNow)
+	f.accounts.reads = []*domain.Account{changed(a, a.PasswordHash(), domain.StatusLocked)}
 
 	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
 	var ae *apperr.Error
@@ -257,5 +261,78 @@ func TestLoginRejectsAccountLockedDuringVerify(t *testing.T) {
 	}
 	if len(f.sessions.added) != 0 {
 		t.Fatal("tài khoản bị khóa trong lúc kiểm tra mật khẩu không được có phiên")
+	}
+}
+
+// changed trả bản đọc lại của a với hash và trạng thái mới, version tăng một.
+func changed(a *domain.Account, hash string, status domain.AccountStatus) *domain.Account {
+	return domain.RestoreAccount(a.ID(), a.Kind(), a.Email(), a.EmailNormalized(), nil,
+		a.DisplayName(), hash, status, a.Version()+1, a.CreatedAt(), loginNow)
+}
+
+func assertInvalidCredentials(t *testing.T, f loginFixture, err error) {
+	t.Helper()
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+		t.Fatalf("err = %v, muốn invalid_credentials", err)
+	}
+	if len(f.sessions.added) != 0 || len(f.accounts.updates) != 0 {
+		t.Fatalf("không được ghi gì: %d phiên, updates %v", len(f.sessions.added), f.accounts.updates)
+	}
+}
+
+func TestLoginRejectsPasswordChangedDuringVerify(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "old$"+goodPassword)
+	f := newLoginFixture(t, a)
+	f.accounts.reads = []*domain.Account{changed(a, "cur$mat-khau-moi-2026", domain.StatusActive)}
+
+	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+	assertInvalidCredentials(t, f, err)
+	if len(f.hasher.verifyHashes) != 2 || f.hasher.verifyHashes[1] != "cur$mat-khau-moi-2026" {
+		t.Fatalf("Verify với %v, muốn kiểm tra lại bằng hash mới", f.hasher.verifyHashes)
+	}
+}
+
+func TestLoginAcceptsHashUpgradedDuringVerify(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "old$"+goodPassword)
+	f := newLoginFixture(t, a)
+	upgraded := changed(a, "cur$"+goodPassword, domain.StatusActive)
+	f.accounts.reads = []*domain.Account{upgraded, upgraded}
+
+	got, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got.RefreshToken == "" || len(f.sessions.added) != 1 {
+		t.Fatalf("muốn token và đúng một phiên, có %d phiên", len(f.sessions.added))
+	}
+	if len(f.accounts.updates) != 0 {
+		t.Fatalf("updates = %v, hash đã nâng cấp không được băm lại", f.accounts.updates)
+	}
+}
+
+func TestLoginRejectsHashChangedTwice(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "old$"+goodPassword)
+	f := newLoginFixture(t, a)
+	f.accounts.reads = []*domain.Account{
+		changed(a, "cur$"+goodPassword, domain.StatusActive),
+		changed(a, "new$"+goodPassword, domain.StatusActive),
+	}
+
+	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+	assertInvalidCredentials(t, f, err)
+}
+
+func TestLoginRehashNeverOverwritesAChangedHash(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "old$"+goodPassword)
+	f := newLoginFixture(t, a)
+	// Lần đọc thứ nhất (mở phiên) còn hash đã kiểm tra; lần đọc khi băm lại thấy mật khẩu đã đổi.
+	f.accounts.reads = []*domain.Account{a, changed(a, "cur$mat-khau-moi-2026", domain.StatusActive)}
+
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if len(f.accounts.updates) != 0 {
+		t.Fatalf("updates = %v, không được ghi đè hash đã đổi", f.accounts.updates)
 	}
 }
