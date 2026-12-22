@@ -1,0 +1,70 @@
+# Cơ sở dữ liệu `identity`
+
+Schema `identity`, chủ là `identity_migrator`; service chạy bằng `identity_app` (chỉ DML).
+Trạng thái đích nằm ở `database/tables/`, migration ở `database/scripts/migrations/`;
+test `AssertState` so hai bên bằng `pg_dump --schema-only`.
+
+Quy ước: khóa chính UUIDv7 do Go sinh, thời gian `timestamptz`, mọi khóa ngoại có index.
+
+```mermaid
+erDiagram
+    account ||--o{ activation_token : "kích hoạt"
+    account ||--o{ refresh_session : "đăng nhập"
+    refresh_session ||--o{ refresh_token : "xoay vòng"
+```
+
+## `account`
+
+Tài khoản của khách hàng hoặc nhân viên.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `kind` | text | `customer` hoặc `staff` (CHECK) |
+| `email` | text | email như đã nhập |
+| `email_normalized` | text | duy nhất |
+| `username` | text null | duy nhất |
+| `display_name` | text | tên hiển thị |
+| `password_hash` | text null | null khi chưa kích hoạt |
+| `status` | text | `pending`, `active` hoặc `locked` (CHECK) |
+| `version` | integer | khóa lạc quan, mặc định 1 |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `activation_token`
+
+Token kích hoạt dùng một lần; chỉ lưu SHA-256.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `token_hash` | text | duy nhất |
+| `expires_at` | timestamptz | |
+| `used_at` | timestamptz null | null khi chưa dùng |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `refresh_session`
+
+Phiên đăng nhập. `authenticated_at` và `last_refreshed_at` phục vụ hạn tối đa và hạn không hoạt động.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `authenticated_at` | timestamptz | lúc xác thực bằng mật khẩu |
+| `last_refreshed_at` | timestamptz | lần làm mới gần nhất |
+| `expires_at` | timestamptz | hạn tuyệt đối |
+| `revoked_at` | timestamptz null | null khi còn hiệu lực |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `refresh_token`
+
+Refresh token dùng một lần trong một phiên; chỉ lưu SHA-256.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `session_id` | uuid | khóa ngoại tới `refresh_session` |
+| `token_hash` | text | duy nhất |
+| `used_at` | timestamptz null | null khi chưa đổi |
+| `created_at`, `updated_at` | timestamptz | |
