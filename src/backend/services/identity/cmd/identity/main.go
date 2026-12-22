@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/mail"
 	"os"
 	"os/signal"
 	"strings"
@@ -32,7 +31,6 @@ import (
 const (
 	schema     = "identity"
 	listenAddr = ":8080"
-	audience   = "minibox"
 )
 
 type systemClock struct{}
@@ -61,7 +59,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch {
 	case *doMigrate:
-		err = runMigrate(ctx, args)
+		err = runMigrate(ctx)
 	case *createOwner:
 		err = runCreateOwner(ctx, *email, *name, stdout)
 	default:
@@ -74,12 +72,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runMigrate(ctx context.Context, args []string) error {
+func runMigrate(ctx context.Context) error {
 	scripts, err := fs.Sub(database.Scripts, "scripts")
 	if err != nil {
 		return err
 	}
-	_, err = migrate.RunIfRequested(ctx, args, schema, scripts)
+	// Truyền "--migrate" chuẩn hóa: flag cũng nhận -migrate và --migrate=true.
+	handled, err := migrate.RunIfRequested(ctx, []string{"--migrate"}, schema, scripts)
+	if err == nil && !handled {
+		return errors.New("migration không được chạy")
+	}
 	return err
 }
 
@@ -90,12 +92,8 @@ func runCreateOwner(ctx context.Context, email, displayName string, stdout io.Wr
 	if email == "" {
 		return errors.New("thiếu --email")
 	}
-	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != strings.TrimSpace(email) {
-		return errors.New("--email không hợp lệ")
-	}
 	if displayName == "" {
-		displayName, _, _ = strings.Cut(addr.Address, "@")
+		displayName, _, _ = strings.Cut(strings.TrimSpace(email), "@")
 	}
 	pool, err := pgxpool.New(ctx, config.Get("DATABASE_URL"))
 	if err != nil {
@@ -135,7 +133,7 @@ func runServer(ctx context.Context) error {
 		return err
 	}
 	h := api.NewHandler(api.Deps{
-		Verifier: authn.NewVerifierWithKeys(issuer, audience, signer),
+		Verifier: authn.NewVerifierWithKeys(issuer, store.Audience, signer),
 		Keys:     signer,
 		Activate: command.NewActivate(tx, accounts, hasher, clock),
 		Login:    login,

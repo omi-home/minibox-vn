@@ -18,12 +18,11 @@ import (
 	"minibox/services/identity/internal/domain"
 )
 
-const (
-	// accessTokenTTL là thời hạn của access token.
-	accessTokenTTL = 5 * time.Minute
-	// audience là aud của access token.
-	audience = "minibox"
-)
+// Audience là aud của access token.
+const Audience = "minibox"
+
+// accessTokenTTL là thời hạn của access token.
+const accessTokenTTL = 5 * time.Minute
 
 // Signer ký access token ES256 bằng khóa hiện hành và công bố khóa hiện hành
 // cùng các khóa cũ để kiểm token ký trước lần xoay khóa.
@@ -106,7 +105,7 @@ func (s *Signer) Issue(a domain.Account, authTime time.Time) (string, time.Time,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.issuer,
 			Subject:   a.ID().String(),
-			Audience:  jwt.ClaimStrings{audience},
+			Audience:  jwt.ClaimStrings{Audience},
 			ExpiresAt: jwt.NewNumericDate(exp),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ID:        uuid.NewV4().String(),

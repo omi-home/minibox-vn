@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io/fs"
+	"log/slog"
 	"os"
 	"regexp"
 	"strings"
@@ -43,6 +44,10 @@ func exec(args ...string) (code int, stdout, stderr string) {
 
 func TestCreateOwnerPrintsOneLink(t *testing.T) {
 	newDB(t)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	code, out, errOut := exec("--create-owner", "--email", "chu@minibox.vn", "--name", "Chủ shop")
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, errOut)
@@ -53,6 +58,9 @@ func TestCreateOwnerPrintsOneLink(t *testing.T) {
 	tok := out[strings.Index(out, "=")+1 : len(out)-1]
 	if strings.Contains(errOut, tok) {
 		t.Errorf("stderr chứa token: %q", errOut)
+	}
+	if strings.Contains(logs.String(), tok) || strings.Contains(logs.String(), "/activate") {
+		t.Errorf("log chứa link hoặc token: %q", logs.String())
 	}
 }
 
@@ -112,15 +120,36 @@ func TestMissingConfigNamesVariables(t *testing.T) {
 }
 
 func TestMigrateDoesNotNeedDatabaseURL(t *testing.T) {
-	db := pgtest.New(t)
-	t.Setenv("DATABASE_URL", "")
-	t.Setenv("MINIBOX_MIGRATOR_CONNECTION", db.MigratorURL("identity"))
-	code, _, errOut := exec("--migrate")
-	if code != 0 {
-		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	for _, spelling := range []string{"--migrate", "-migrate", "--migrate=true"} {
+		t.Run(spelling, func(t *testing.T) {
+			db := pgtest.New(t)
+			t.Setenv("DATABASE_URL", "")
+			t.Setenv("MINIBOX_MIGRATOR_CONNECTION", db.MigratorURL("identity"))
+			code, _, errOut := exec(spelling)
+			if code != 0 {
+				t.Fatalf("code = %d, stderr = %q", code, errOut)
+			}
+			if strings.Contains(errOut, "DATABASE_URL") {
+				t.Errorf("stderr nhắc DATABASE_URL: %q", errOut)
+			}
+			// Migration thật đã chạy: bảng account có trong schema.
+			pool, err := pgxpool.New(context.Background(), db.AppURL("identity"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			var n int
+			if err := pool.QueryRow(context.Background(), "select count(*) from identity.account").Scan(&n); err != nil {
+				t.Errorf("migration chưa chạy: %v", err)
+			}
+		})
 	}
-	if strings.Contains(errOut, "DATABASE_URL") {
-		t.Errorf("stderr nhắc DATABASE_URL: %q", errOut)
+}
+
+func TestMigrateWithoutConnectionFails(t *testing.T) {
+	t.Setenv("MINIBOX_MIGRATOR_CONNECTION", "")
+	if code, _, errOut := exec("-migrate"); code != 1 || !strings.Contains(errOut, "MINIBOX_MIGRATOR_CONNECTION") {
+		t.Errorf("code = %d, stderr = %q", code, errOut)
 	}
 }
 
