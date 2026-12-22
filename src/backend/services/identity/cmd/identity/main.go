@@ -1,0 +1,150 @@
+// Command identity chạy service identity: máy chủ HTTP, migration và tạo chủ shop.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/mail"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"minibox/pkg/authn"
+	"minibox/pkg/config"
+	"minibox/pkg/httpx"
+	"minibox/pkg/migrate"
+	"minibox/pkg/uow"
+	"minibox/services/identity/database"
+	"minibox/services/identity/internal/api"
+	"minibox/services/identity/internal/app/command"
+	"minibox/services/identity/internal/app/query"
+	"minibox/services/identity/internal/store"
+)
+
+const (
+	schema     = "identity"
+	listenAddr = ":8080"
+	audience   = "minibox"
+)
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run chạy lệnh theo args và trả mã thoát. Kết quả của lệnh ghi ra stdout; lỗi ghi ra stderr.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fl := flag.NewFlagSet("identity", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	doMigrate := fl.Bool("migrate", false, "áp migration rồi thoát")
+	createOwner := fl.Bool("create-owner", false, "tạo chủ shop và in link kích hoạt")
+	email := fl.String("email", "", "email của chủ shop (dùng với --create-owner)")
+	name := fl.String("name", "", "tên hiển thị của chủ shop (mặc định: phần trước @ của email)")
+	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+
+	var err error
+	switch {
+	case *doMigrate:
+		err = runMigrate(ctx, args)
+	case *createOwner:
+		err = runCreateOwner(ctx, *email, *name, stdout)
+	default:
+		err = runServer(ctx)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "identity:", err)
+		return 1
+	}
+	return 0
+}
+
+func runMigrate(ctx context.Context, args []string) error {
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		return err
+	}
+	_, err = migrate.RunIfRequested(ctx, args, schema, scripts)
+	return err
+}
+
+func runCreateOwner(ctx context.Context, email, displayName string, stdout io.Writer) error {
+	if err := config.Require("DATABASE_URL", "ADMIN_ORIGIN"); err != nil {
+		return err
+	}
+	if email == "" {
+		return errors.New("thiếu --email")
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != strings.TrimSpace(email) {
+		return errors.New("--email không hợp lệ")
+	}
+	if displayName == "" {
+		displayName, _, _ = strings.Cut(addr.Address, "@")
+	}
+	pool, err := pgxpool.New(ctx, config.Get("DATABASE_URL"))
+	if err != nil {
+		return fmt.Errorf("kết nối cơ sở dữ liệu: %w", err)
+	}
+	defer pool.Close()
+
+	out, err := command.NewCreateOwner(uow.New(pool), store.NewAccountRepo(pool), systemClock{}).
+		Handle(ctx, command.CreateOwnerInput{Email: email, DisplayName: displayName})
+	if err != nil {
+		return fmt.Errorf("tạo chủ shop: %w", err)
+	}
+	_, err = fmt.Fprintf(stdout, "%s/activate#token=%s\n", strings.TrimRight(config.Get("ADMIN_ORIGIN"), "/"), out.ActivationToken)
+	return err
+}
+
+func runServer(ctx context.Context) error {
+	if err := config.Require("DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"); err != nil {
+		return err
+	}
+	issuer := config.Get("JWT_ISSUER")
+	signer, err := store.NewSigner(issuer, unescapeNewlines(config.Get("JWT_SIGNING_KEY")),
+		unescapeNewlines(config.Get("JWT_PREVIOUS_PUBLIC_KEYS")))
+	if err != nil {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, config.Get("DATABASE_URL"))
+	if err != nil {
+		return fmt.Errorf("kết nối cơ sở dữ liệu: %w", err)
+	}
+	defer pool.Close()
+
+	tx := uow.New(pool)
+	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock)
+	if err != nil {
+		return err
+	}
+	h := api.NewHandler(api.Deps{
+		Verifier: authn.NewVerifierWithKeys(issuer, audience, signer),
+		Keys:     signer,
+		Activate: command.NewActivate(tx, accounts, hasher, clock),
+		Login:    login,
+		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock),
+		Logout:   command.NewLogout(tx, sessions, clock),
+		Me:       query.NewMe(tx, accounts),
+	})
+	return httpx.Serve(ctx, listenAddr, h)
+}
+
+// unescapeNewlines đổi chuỗi `\n` thành xuống dòng để đặt khóa PEM trong biến môi trường một dòng.
+func unescapeNewlines(s string) []byte { return []byte(strings.ReplaceAll(s, `\n`, "\n")) }
