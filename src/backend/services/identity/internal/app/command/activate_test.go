@@ -124,3 +124,127 @@ func TestActivateConcurrentOnlyOneSucceeds(t *testing.T) {
 		t.Fatalf("tài khoản: trạng thái %s, version %d; muốn active, 2", a.Status(), a.Version())
 	}
 }
+
+// holdOwnerLock giữ khóa tạo chủ shop trong một transaction riêng đến khi gọi hàm release trả về.
+func (e *env) holdOwnerLock(t *testing.T) (release func()) {
+	t.Helper()
+	locked, unlock, done := make(chan error, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = e.tx.Do(context.Background(), func(ctx context.Context) error {
+			err := e.accounts.LockOwnerCreation(ctx)
+			locked <- err
+			if err == nil {
+				<-unlock
+			}
+			return err
+		})
+	}()
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() { once.Do(func() { close(unlock); <-done }) }
+	t.Cleanup(release)
+	return release
+}
+
+// waitLockWaiters chờ đến khi có đúng n transaction đang chờ khóa advisory trong database này.
+// Use case kết thúc trước khi chờ khóa (finished đóng) là lỗi: nó đã chạy mà không lấy khóa.
+func (e *env) waitLockWaiters(t *testing.T, n int, finished <-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting == n {
+			return
+		}
+		select {
+		case <-finished:
+			t.Fatal("use case đã chạy xong mà không chờ khóa tạo chủ shop")
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("chờ %d transaction xếp hàng ở khóa, đang có %d", n, waiting)
+		}
+		time.Sleep(5 * time.Millisecond) // chỉ là nhịp hỏi; đồng bộ thật nằm ở pg_locks.
+	}
+}
+
+// activeWithUnusedToken đếm token chưa dùng của tài khoản đã active; luôn phải bằng 0.
+func (e *env) activeWithUnusedToken(t *testing.T) int {
+	t.Helper()
+	var n int
+	err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM activation_token t
+		JOIN account a ON a.id = t.account_id WHERE a.status = 'active' AND t.used_at IS NULL`).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestActivateAndRerunCreateOwnerAreSerialized(t *testing.T) {
+	for _, activateFirst := range []bool{true, false} {
+		name := "create_owner_trước"
+		if activateFirst {
+			name = "activate_trước"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			ctx := context.Background()
+			oldToken := e.createOwner(t, "chu@minibox.vn")
+			release := e.holdOwnerLock(t)
+
+			var activateErr, createErr error
+			var created command.CreateOwnerOutput
+			activateDone, createDone := make(chan struct{}), make(chan struct{})
+			runActivate := func() {
+				defer close(activateDone)
+				activateErr = e.activate.Handle(ctx, command.ActivateInput{Token: oldToken, Password: strongPassword})
+			}
+			runCreate := func() {
+				defer close(createDone)
+				created, createErr = e.create.Handle(ctx, command.CreateOwnerInput{Email: "chu@minibox.vn", DisplayName: "Chủ shop"})
+			}
+			// PostgreSQL cấp khóa cho các transaction chờ theo thứ tự xếp hàng.
+			if activateFirst {
+				go runActivate()
+				e.waitLockWaiters(t, 1, activateDone)
+				go runCreate()
+				e.waitLockWaiters(t, 2, createDone)
+			} else {
+				go runCreate()
+				e.waitLockWaiters(t, 1, createDone)
+				go runActivate()
+				e.waitLockWaiters(t, 2, activateDone)
+			}
+			release()
+			<-activateDone
+			<-createDone
+
+			if n := e.activeWithUnusedToken(t); n != 0 {
+				t.Fatalf("có %d token chưa dùng của tài khoản đã active", n)
+			}
+			if activateFirst {
+				if activateErr != nil {
+					t.Fatalf("Activate: %v", activateErr)
+				}
+				wantCode(t, createErr, "owner_exists")
+				return
+			}
+			if createErr != nil {
+				t.Fatalf("CreateOwner: %v", createErr)
+			}
+			wantCode(t, activateErr, "activation_link_invalid")
+			if err := e.activate.Handle(ctx, command.ActivateInput{Token: created.ActivationToken, Password: strongPassword}); err != nil {
+				t.Fatalf("link mới phải dùng được: %v", err)
+			}
+		})
+	}
+}

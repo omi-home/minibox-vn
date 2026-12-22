@@ -43,6 +43,11 @@ func (a *Activate) Handle(ctx context.Context, in ActivateInput) error {
 		return err
 	}
 	return a.tx.Do(ctx, func(ctx context.Context) error {
+		// Lấy khóa tạo chủ shop trước khóa dòng token, cùng thứ tự với CreateOwner: một lần chạy lại
+		// CreateOwner không thể đọc chủ shop còn pending rồi cấp link mới sau khi việc kích hoạt commit.
+		if err := a.accounts.LockOwnerCreation(ctx); err != nil {
+			return err
+		}
 		tok, err := a.accounts.ActivationForUpdate(ctx, domain.HashSecret(in.Token))
 		var ae *apperr.Error
 		if errors.As(err, &ae) && ae.Kind == apperr.NotFound {
