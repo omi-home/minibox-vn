@@ -60,6 +60,18 @@ test("BFF xoay cookie: chuyển cho trình duyệt và cho Server Component củ
   expect(response.headers.get("x-middleware-request-cookie")).toContain("__Host-minibox_admin=new");
 });
 
+test("BFF lỗi 503 kèm cookie mới: giữ cookie, không chuyển trang; không có cookie thì để yên", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ code: "service_unavailable" }, { status: 503, headers: { "set-cookie": "__Host-minibox_admin=new; Path=/; HttpOnly; Secure" } }));
+  const response = await proxy(page("/"));
+  expect(location(response)).toBeNull();
+  expect(response.headers.get("set-cookie")).toContain("__Host-minibox_admin=new");
+  expect(response.headers.get("x-middleware-request-cookie")).toContain("__Host-minibox_admin=new");
+  fetchMock.mockResolvedValueOnce(Response.json({ code: "service_unavailable" }, { status: 503 }));
+  const plain = await proxy(page("/"));
+  expect(location(plain)).toBeNull();
+  expect(plain.headers.get("set-cookie")).toBeNull();
+});
+
 test("/api/* chuyển thẳng tới BFF, giữ Origin và Cookie, không hỏi phiên", async () => {
   const request = page("/api/auth/login?x=1", { method: "POST", headers: { origin: ORIGIN, cookie: "__Host-minibox_admin=old" } });
   const response = await proxy(request);

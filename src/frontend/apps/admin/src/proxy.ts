@@ -49,10 +49,11 @@ export function sessionCookieOf(setCookies: string[]): string | undefined {
 async function askSession(request: NextRequest, bff: string): Promise<{ state: State; setCookies: string[] }> {
   try {
     const response = await fetch(new URL("/api/session", bff), { headers: { cookie: request.headers.get("cookie") ?? "" }, cache: "no-store", signal: AbortSignal.timeout(BFF_TIMEOUT_MS) });
-    if (!response.ok) return { state: "unknown", setCookies: [] };
+    const setCookies = response.headers.getSetCookie();
+    if (!response.ok) return { state: "unknown", setCookies };
     const body = (await response.json()) as { state?: string };
     const state = body.state === "signed_in" || body.state === "anonymous" ? body.state : "unknown";
-    return { state, setCookies: response.headers.getSetCookie() };
+    return { state, setCookies };
   } catch {
     return { state: "unknown", setCookies: [] };
   }
