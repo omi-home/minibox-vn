@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,10 +17,29 @@ import (
 
 var validKey = base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 
-func exec(args ...string) (code int, stderr string) {
+func exec(t *testing.T, args ...string) (code int, stderr string) {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	var o, e bytes.Buffer
 	code = run(context.Background(), args, &o, &e)
-	return code, e.String()
+	stderr = e.String()
+	assertJSONLines(t, stderr)
+	return code, stderr
+}
+
+// assertJSONLines đảm bảo mỗi dòng không rỗng trong s là một đối tượng JSON.
+func assertJSONLines(t *testing.T, s string) {
+	t.Helper()
+	for _, line := range strings.Split(s, "\n") {
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			t.Errorf("dòng stderr không phải JSON: %q: %v", line, err)
+		}
+	}
 }
 
 func setConfig(t *testing.T, url, origin, key string) {
@@ -30,7 +51,7 @@ func setConfig(t *testing.T, url, origin, key string) {
 
 func TestMissingConfigNamesEveryVariable(t *testing.T) {
 	setConfig(t, "", "", "")
-	code, errOut := exec()
+	code, errOut := exec(t)
 	if code != 1 {
 		t.Fatalf("code = %d", code)
 	}
@@ -48,7 +69,7 @@ func TestBadSessionKeyExits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			setConfig(t, "http://identity:8080", "https://admin.minibox.test", key)
-			code, errOut := exec()
+			code, errOut := exec(t)
 			if code != 1 || !strings.Contains(errOut, "ADMIN_SESSION_KEY") {
 				t.Fatalf("code = %d, stderr = %q", code, errOut)
 			}
@@ -60,7 +81,7 @@ func TestBadSessionKeyExits(t *testing.T) {
 }
 
 func TestBadFlagExits(t *testing.T) {
-	if code, _ := exec("--khong-co"); code != 2 {
+	if code, _ := exec(t, "--khong-co"); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
 }
@@ -90,11 +111,11 @@ func TestHealthcheck(t *testing.T) {
 	prev := healthURL
 	healthURL = srv.URL + "/health/ready"
 	t.Cleanup(func() { healthURL = prev })
-	if code, errOut := exec("--healthcheck"); code != 0 {
+	if code, errOut := exec(t, "--healthcheck"); code != 0 {
 		t.Fatalf("server chạy: code = %d, stderr = %q", code, errOut)
 	}
 	srv.Close()
-	if code, _ := exec("--healthcheck"); code != 1 {
+	if code, _ := exec(t, "--healthcheck"); code != 1 {
 		t.Fatalf("server dừng: code = %d, muốn 1", code)
 	}
 }
@@ -105,7 +126,7 @@ func TestHealthcheckNotReady(t *testing.T) {
 	prev := healthURL
 	healthURL = srv.URL + "/health/ready"
 	t.Cleanup(func() { healthURL = prev })
-	if code, _ := exec("--healthcheck"); code != 1 {
+	if code, _ := exec(t, "--healthcheck"); code != 1 {
 		t.Fatalf("code = %d, muốn 1", code)
 	}
 }

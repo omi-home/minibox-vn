@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -39,19 +40,34 @@ func newDB(t *testing.T) {
 	t.Setenv("ADMIN_ORIGIN", adminOrigin)
 }
 
-func exec(args ...string) (code int, stdout, stderr string) {
+func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	var o, e bytes.Buffer
 	code = run(context.Background(), args, &o, &e)
-	return code, o.String(), e.String()
+	stderr = e.String()
+	assertJSONLines(t, stderr)
+	return code, o.String(), stderr
+}
+
+// assertJSONLines đảm bảo mỗi dòng không rỗng trong s là một đối tượng JSON.
+func assertJSONLines(t *testing.T, s string) {
+	t.Helper()
+	for _, line := range strings.Split(s, "\n") {
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			t.Errorf("dòng stderr không phải JSON: %q: %v", line, err)
+		}
+	}
 }
 
 func TestCreateOwnerPrintsOneLink(t *testing.T) {
 	newDB(t)
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-	code, out, errOut := exec("--create-owner", "--email", "chu@minibox.vn", "--name", "Chủ shop")
+	code, out, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn", "--name", "Chủ shop")
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, errOut)
 	}
@@ -59,17 +75,14 @@ func TestCreateOwnerPrintsOneLink(t *testing.T) {
 		t.Errorf("stdout = %q, muốn đúng một dòng link kích hoạt", out)
 	}
 	tok := out[strings.Index(out, "=")+1 : len(out)-1]
-	if strings.Contains(errOut, tok) {
-		t.Errorf("stderr chứa token: %q", errOut)
-	}
-	if strings.Contains(logs.String(), tok) || strings.Contains(logs.String(), "/activate") {
-		t.Errorf("log chứa link hoặc token: %q", logs.String())
+	if strings.Contains(errOut, tok) || strings.Contains(errOut, "/activate") {
+		t.Errorf("stderr chứa link hoặc token: %q", errOut)
 	}
 }
 
 func TestCreateOwnerDefaultName(t *testing.T) {
 	newDB(t)
-	if code, _, errOut := exec("--create-owner", "--email", "chu.shop@minibox.vn"); code != 0 {
+	if code, _, errOut := exec(t, "--create-owner", "--email", "chu.shop@minibox.vn"); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, errOut)
 	}
 	pool := openPool(t)
@@ -84,14 +97,14 @@ func TestCreateOwnerDefaultName(t *testing.T) {
 
 func TestCreateOwnerAfterActivationFails(t *testing.T) {
 	newDB(t)
-	if code, _, errOut := exec("--create-owner", "--email", "chu@minibox.vn"); code != 0 {
+	if code, _, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn"); code != 0 {
 		t.Fatalf("lần đầu: code = %d, stderr = %q", code, errOut)
 	}
 	pool := openPool(t)
 	if _, err := pool.Exec(context.Background(), "update identity.account set status = 'active'"); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := exec("--create-owner", "--email", "chu@minibox.vn")
+	code, out, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn")
 	if code != 1 {
 		t.Errorf("code = %d, muốn 1", code)
 	}
@@ -107,11 +120,11 @@ func TestMissingConfigNamesVariables(t *testing.T) {
 	for _, k := range []string{"DATABASE_URL", "ADMIN_ORIGIN", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
 		t.Setenv(k, "")
 	}
-	code, _, errOut := exec("--create-owner", "--email", "chu@minibox.vn")
+	code, _, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn")
 	if code != 1 || !strings.Contains(errOut, "DATABASE_URL") || !strings.Contains(errOut, "ADMIN_ORIGIN") {
 		t.Errorf("create-owner: code = %d, stderr = %q", code, errOut)
 	}
-	code, _, errOut = exec()
+	code, _, errOut = exec(t)
 	if code != 1 {
 		t.Errorf("server: code = %d, muốn 1", code)
 	}
@@ -128,7 +141,7 @@ func TestMigrateDoesNotNeedDatabaseURL(t *testing.T) {
 			db := pgtest.New(t)
 			t.Setenv("DATABASE_URL", "")
 			t.Setenv("MINIBOX_MIGRATOR_CONNECTION", db.MigratorURL("identity"))
-			code, _, errOut := exec(spelling)
+			code, _, errOut := exec(t, spelling)
 			if code != 0 {
 				t.Fatalf("code = %d, stderr = %q", code, errOut)
 			}
@@ -151,7 +164,7 @@ func TestMigrateDoesNotNeedDatabaseURL(t *testing.T) {
 
 func TestMigrateWithoutConnectionFails(t *testing.T) {
 	t.Setenv("MINIBOX_MIGRATOR_CONNECTION", "")
-	if code, _, errOut := exec("-migrate"); code != 1 || !strings.Contains(errOut, "MINIBOX_MIGRATOR_CONNECTION") {
+	if code, _, errOut := exec(t, "-migrate"); code != 1 || !strings.Contains(errOut, "MINIBOX_MIGRATOR_CONNECTION") {
 		t.Errorf("code = %d, stderr = %q", code, errOut)
 	}
 }
@@ -181,18 +194,18 @@ func TestHealthcheck(t *testing.T) {
 		t.Setenv(k, "") // không cần cấu hình
 	}
 	stop := serveHealth(t, nil)
-	if code, _, errOut := exec("--healthcheck"); code != 0 {
+	if code, _, errOut := exec(t, "--healthcheck"); code != 0 {
 		t.Fatalf("server chạy: code = %d, stderr = %q", code, errOut)
 	}
 	stop()
-	if code, _, _ := exec("--healthcheck"); code != 1 {
+	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
 		t.Fatalf("server dừng: code = %d, muốn 1", code)
 	}
 }
 
 func TestHealthcheckNotReady(t *testing.T) {
 	serveHealth(t, func(context.Context) error { return errors.New("db down") })
-	if code, _, _ := exec("--healthcheck"); code != 1 {
+	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
 		t.Fatalf("code = %d, muốn 1", code)
 	}
 }

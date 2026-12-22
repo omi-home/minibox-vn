@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,8 +40,9 @@ func main() {
 
 // run chạy máy chủ đến khi ctx hủy và trả mã thoát; lỗi ghi ra stderr.
 func run(ctx context.Context, args []string, _, stderr io.Writer) int {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(stderr, nil)))
 	fl := flag.NewFlagSet("bff-admin", flag.ContinueOnError)
-	fl.SetOutput(stderr)
+	fl.SetOutput(io.Discard)
 	healthcheck := fl.Bool("healthcheck", false, "gọi /health/ready của chính service rồi thoát (0 khi sẵn sàng)")
 	if err := fl.Parse(args); err != nil {
 		return 2
@@ -54,7 +56,7 @@ func run(ctx context.Context, args []string, _, stderr io.Writer) int {
 		err = httpx.Serve(ctx, listenAddr, h)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "bff-admin:", err)
+		slog.Error("bff-admin khởi động lỗi", "error", err)
 		return 1
 	}
 	return 0

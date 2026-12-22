@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -49,8 +50,9 @@ func main() {
 
 // run chạy lệnh theo args và trả mã thoát. Kết quả của lệnh ghi ra stdout; lỗi ghi ra stderr.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(stderr, nil)))
 	fl := flag.NewFlagSet("identity", flag.ContinueOnError)
-	fl.SetOutput(stderr)
+	fl.SetOutput(io.Discard)
 	doMigrate := fl.Bool("migrate", false, "áp migration rồi thoát")
 	createOwner := fl.Bool("create-owner", false, "tạo chủ shop và in link kích hoạt")
 	email := fl.String("email", "", "email của chủ shop (dùng với --create-owner)")
@@ -72,7 +74,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = runServer(ctx)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "identity:", err)
+		slog.Error("identity khởi động lỗi", "error", err)
 		return 1
 	}
 	return 0
