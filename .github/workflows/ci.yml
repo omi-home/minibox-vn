@@ -139,8 +139,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: pnpm install
-        working-directory: src/frontend/e2e
+          cache: pnpm
+          cache-dependency-path: src/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: src/frontend
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: src/frontend/e2e
       - run: node scripts/e2e.mjs
