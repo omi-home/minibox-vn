@@ -50,6 +50,31 @@ test("tầng cuối chạy bằng USER khác root", () => {
   }
 });
 
+test("Dockerfile frontend sao kê khai phụ thuộc trước khi cài, rồi mới sao nguồn", () => {
+  const text = read("src/frontend/Dockerfile");
+  const lines = text.split("\n").map((l) => l.trim());
+  const install = lines.findIndex((l) => /pnpm\s+install\b/.test(l) && /--frozen-lockfile/.test(l));
+  assert.ok(install >= 0, "Dockerfile frontend thiếu pnpm install --frozen-lockfile");
+  const before = lines.slice(0, install).join("\n");
+  // Manifest ở gốc workspace và của mọi package (apps/*, packages/*, e2e) phải được sao trước khi cài.
+  for (const p of [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "apps/admin/package.json",
+    "packages/api-clients/package.json",
+    "packages/config/package.json",
+    "packages/ui/package.json",
+    "e2e/package.json",
+  ]) {
+    assert.ok(before.includes(p), `thiếu sao ${p} trước khi cài`);
+  }
+  const copyAll = lines.findIndex((l, i) => i > install && /^COPY\s+src\/frontend\/\s+\.\/$/.test(l));
+  assert.ok(copyAll > install, "thiếu COPY src/frontend/ ./ sau khi cài");
+  const copyAllEarly = lines.findIndex((l) => /^COPY\s+src\/frontend\/\s+\.\/$/.test(l));
+  assert.equal(copyAllEarly, copyAll, "COPY toàn bộ nguồn chỉ được chạy sau khi cài");
+});
+
 test(".dockerignore chặn file bí mật và rác", () => {
   const lines = read(".dockerignore").split("\n").map((l) => l.trim());
   for (const p of [".env*", "**/secrets", ".git", "node_modules"]) {

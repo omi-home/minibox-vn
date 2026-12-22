@@ -5,8 +5,15 @@ FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809
 ENV CI=true
 RUN corepack enable
 WORKDIR /src
-COPY src/frontend/ ./
+# Sao khai phụ thuộc trước để sửa nguồn không buộc cài lại (lớp cache của pnpm install giữ nguyên).
+COPY src/frontend/package.json src/frontend/pnpm-lock.yaml src/frontend/pnpm-workspace.yaml ./
+COPY src/frontend/apps/admin/package.json ./apps/admin/package.json
+COPY src/frontend/packages/api-clients/package.json ./packages/api-clients/package.json
+COPY src/frontend/packages/config/package.json ./packages/config/package.json
+COPY src/frontend/packages/ui/package.json ./packages/ui/package.json
+COPY src/frontend/e2e/package.json ./e2e/package.json
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
+COPY src/frontend/ ./
 RUN pnpm --filter @minibox/admin build
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
