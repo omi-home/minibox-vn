@@ -1,6 +1,8 @@
 // Package pgtest dựng database PostgreSQL đã bootstrap cho test.
 //
-// Cụm lấy từ TEST_DATABASE_URL (kết nối superuser). Không có biến này thì
+// Cụm lấy từ TEST_DATABASE_URL (kết nối superuser). TEST_DATABASE_URL phải trỏ
+// tới một cụm dùng xong bỏ, vì pgtest ghi đè mật khẩu của mọi role service;
+// không bao giờ trỏ tới PostgreSQL của stack dev. Không có biến này thì
 // pgtest chạy initdb và postgres trong thư mục tạm, một cụm cho mỗi gói test;
 // cụm tự dừng khi tiến trình test kết thúc.
 package pgtest
