@@ -2,6 +2,9 @@ import { type AdminClient, createAdminClient } from "@minibox/api-clients";
 import { headers } from "next/headers";
 import { cache } from "react";
 
+/** Thời gian tối đa chờ BFF trả lời; quá hạn thì `getSession` lỗi và trang báo lỗi. */
+const BFF_TIMEOUT_MS = 3000;
+
 /** Phiên do bff-admin trả (`GET /api/session`): `state` và người dùng; token không bao giờ tới Next. */
 export type Session = { state: "anonymous" } | { state: "signed_in"; user: { id: string; email: string; displayName: string; kind: "customer" | "staff" } };
 
@@ -37,7 +40,7 @@ export async function bff(): Promise<AdminClient> {
     fetch: (input, init) => {
       const merged = new Headers(input instanceof Request ? input.headers : init?.headers);
       forwarded.forEach((value, name) => merged.set(name, value));
-      return fetch(input, { ...init, headers: merged, cache: "no-store" });
+      return fetch(input, { ...init, headers: merged, cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(BFF_TIMEOUT_MS) });
     },
   });
 }

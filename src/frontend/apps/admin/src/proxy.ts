@@ -4,6 +4,9 @@ import { securityHeaders } from "./shared/security";
 /** Tên cookie phiên do bff-admin đặt (mã hoá, Next không đọc được nội dung). */
 const SESSION_COOKIE = "__Host-minibox_admin";
 
+/** Thời gian tối đa chờ BFF trả lời; quá hạn coi như BFF lỗi (trang báo lỗi, không đăng xuất). */
+const BFF_TIMEOUT_MS = 3000;
+
 /** Trạng thái phiên proxy cần để chọn trang; `unknown` khi BFF không trả lời. */
 type State = "anonymous" | "signed_in" | "unknown";
 
@@ -45,7 +48,7 @@ export function sessionCookieOf(setCookies: string[]): string | undefined {
  */
 async function askSession(request: NextRequest, bff: string): Promise<{ state: State; setCookies: string[] }> {
   try {
-    const response = await fetch(new URL("/api/session", bff), { headers: { cookie: request.headers.get("cookie") ?? "" }, cache: "no-store" });
+    const response = await fetch(new URL("/api/session", bff), { headers: { cookie: request.headers.get("cookie") ?? "" }, cache: "no-store", signal: AbortSignal.timeout(BFF_TIMEOUT_MS) });
     if (!response.ok) return { state: "unknown", setCookies: [] };
     const body = (await response.json()) as { state?: string };
     const state = body.state === "signed_in" || body.state === "anonymous" ? body.state : "unknown";
@@ -81,5 +84,5 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-/** Bỏ qua file tĩnh của Next và favicon (`app/icon.svg`), để khách chưa đăng nhập vẫn tải được. */
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg).*)"] };
+/** Bỏ qua file tĩnh của Next và favicon (`app/icon.svg`) và `robots.txt`, để khách chưa đăng nhập vẫn tải được. */
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|robots.txt).*)"] };

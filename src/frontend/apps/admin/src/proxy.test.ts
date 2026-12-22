@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { proxy, sessionCookieOf } from "./proxy";
+import { config, proxy, sessionCookieOf } from "./proxy";
 
 const ORIGIN = "https://admin.minibox.test";
 const BFF = "http://bff-admin:8080";
@@ -73,4 +73,33 @@ test("sessionCookieOf đọc cookie phiên mới, nhận ra cookie bị xoá, b�
   expect(sessionCookieOf(["a=1", "__Host-minibox_admin=v.x=; Path=/"])).toBe("v.x=");
   expect(sessionCookieOf(["__Host-minibox_admin=; Path=/; Max-Age=0"])).toBe("");
   expect(sessionCookieOf(["other=1"])).toBeUndefined();
+});
+
+test("proxy gắn header với nonce mới mỗi request và chuyển nonce cho Next render", async () => {
+  const csp = async () => {
+    const res = await proxy(new NextRequest("https://admin.minibox.test/login"));
+    const value = res.headers.get("content-security-policy") ?? "";
+    expect(res.headers.get("x-middleware-request-content-security-policy")).toBe(value);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    return /'nonce-([A-Za-z0-9+/=]+)'/.exec(value)?.[1];
+  };
+  const [a, b] = [await csp(), await csp()];
+  expect(a).toBeTruthy();
+  expect(a).not.toBe(b);
+});
+
+test("BFF treo quá 3 giây thì không chuyển về /login", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.timeout(10));
+  fetchMock.mockImplementationOnce(
+    (_url, init) => new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))),
+  );
+  expect(location(await proxy(page("/")))).toBeNull();
+  expect(timeout).toHaveBeenCalledWith(3000);
+  timeout.mockRestore();
+});
+
+test("/robots.txt không qua proxy nên không bị chuyển về /login", () => {
+  const matcher = new RegExp(`^${config.matcher[0]}$`);
+  expect(matcher.test("/robots.txt")).toBe(false);
+  expect(matcher.test("/")).toBe(true);
 });
