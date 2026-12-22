@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     "./eslint": "./eslint.mjs",
-    "./tsconfig.base.json": "./tsconfig.base.json"
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./tsconfig.next.json": "./tsconfig.next.json",
+    "./vitest": "./vitest.config.mjs"
   },
   "scripts": {
     "test": "node --test eslint.test.mjs"
@@ -16,5 +18,8 @@
     "eslint-plugin-tsdoc": "0.5.4",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "6.3.0"
   }
 }

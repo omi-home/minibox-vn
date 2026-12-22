@@ -1,0 +1,44 @@
+{
+  "name": "@minibox/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme.css",
+    "./showcase": "./src/showcase.tsx",
+    "./fonts": "./src/fonts.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "cmdk": "1.1.1",
+    "radix-ui": "1.8.1",
+    "react-day-picker": "10.0.2"
+  },
+  "peerDependencies": {
+    "next": "^16.4.6",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@minibox/config": "workspace:*",
+    "@next/eslint-plugin-next": "16.4.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.10",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "jsdom": "29.1.1",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "catalog:",
+    "typescript": "5.9.3",
+    "vitest": "5.1.1"
+  }
+}
