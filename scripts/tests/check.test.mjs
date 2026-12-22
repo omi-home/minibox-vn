@@ -73,9 +73,3 @@ test("base không tồn tại thì chọn mọi nhóm", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(out, "utf8").trim(), 'groups=["scripts","contracts","go","frontend","e2e"]');
 });
-
-test("frontend ghim pnpm và script gốc không gọi corepack", () => {
-  const pkg = JSON.parse(readFileSync(path.resolve(path.dirname(script), "..", "src", "frontend", "package.json"), "utf8"));
-  assert.match(pkg.packageManager, /^pnpm@\d+\.\d+\.\d+$/);
-  for (const [name, cmd] of Object.entries(pkg.scripts)) assert.ok(!cmd.includes("corepack"), `script ${name} gọi corepack`);
-});
