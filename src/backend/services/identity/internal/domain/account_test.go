@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
+	"uuid"
 
 	"minibox/services/identity/internal/domain"
 )
@@ -82,5 +82,13 @@ func TestNewSecret(t *testing.T) {
 	other, _ := domain.NewSecret()
 	if other == plain {
 		t.Fatal("hai bí mật trùng nhau")
+	}
+}
+
+func TestAccountSavedMovesVersion(t *testing.T) {
+	a := pendingAccount()
+	a.Saved(2)
+	if a.Version() != 2 {
+		t.Fatalf("Version = %d", a.Version())
 	}
 }

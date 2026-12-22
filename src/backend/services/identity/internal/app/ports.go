@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
+	"uuid"
 
 	"minibox/services/identity/internal/domain"
 )
@@ -16,6 +16,7 @@ type AccountRepository interface {
 	// Add thêm tài khoản mới; email trùng trả apperr.Conflict.
 	Add(ctx context.Context, a *domain.Account) error
 	// Update lưu tài khoản theo khóa lạc quan; version cũ trả apperr.Conflict.
+	// Khi thành công store gọi a.Saved(version mới) để cập nhật tiếp cùng đối tượng trong một transaction.
 	Update(ctx context.Context, a *domain.Account) error
 	// ByID đọc tài khoản theo id.
 	ByID(ctx context.Context, id uuid.UUID) (*domain.Account, error)

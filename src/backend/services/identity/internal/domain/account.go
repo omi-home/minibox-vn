@@ -6,7 +6,7 @@ import (
 	"encoding/base64"
 	"time"
 
-	"github.com/google/uuid"
+	"uuid"
 )
 
 // ActivationTTL là thời hạn của link kích hoạt.
@@ -91,6 +91,10 @@ func (a *Account) SetPasswordHash(hash string, now time.Time) {
 	a.passwordHash = hash
 	a.updatedAt = now
 }
+
+// Saved đưa tài khoản sang phiên bản version sau khi store lưu thành công,
+// để cập nhật tiếp cùng đối tượng trong một transaction vẫn đúng khóa lạc quan.
+func (a *Account) Saved(version int) { a.version = version }
 
 // ID trả khóa chính.
 func (a *Account) ID() uuid.UUID { return a.id }
@@ -187,9 +191,7 @@ func (t *ActivationToken) UpdatedAt() time.Time { return t.updatedAt }
 // NewSecret sinh bí mật 32 byte ngẫu nhiên: plain (base64 URL, không đệm) gửi cho người dùng, hash là SHA-256 để lưu.
 func NewSecret() (plain string, hash []byte) {
 	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic("domain: không đọc được bộ sinh số ngẫu nhiên: " + err.Error())
-	}
+	rand.Read(b) // từ Go 1.24 rand.Read không trả lỗi: lỗi hệ thống làm chương trình dừng hẳn.
 	plain = base64.RawURLEncoding.EncodeToString(b)
 	return plain, HashSecret(plain)
 }
