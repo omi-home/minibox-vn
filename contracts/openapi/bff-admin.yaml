@@ -1,0 +1,176 @@
+openapi: 3.1.0
+info:
+  title: bff-admin
+  version: 1.0.0
+  description: Hợp đồng API của BFF admin (mặt tiền phiên đăng nhập cho app admin). Không response nào chứa token; phiên chỉ nằm trong cookie mã hóa của trình duyệt.
+paths:
+  /api/session:
+    get:
+      operationId: getSession
+      summary: Trạng thái phiên hiện tại.
+      responses:
+        "200":
+          description: "`anonymous` khi chưa đăng nhập hoặc phiên hết hạn; `signed_in` kèm thông tin người dùng khi đã đăng nhập."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/activate:
+    post:
+      operationId: activate
+      summary: Đặt mật khẩu bằng link kích hoạt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivateRequest"
+      responses:
+        "204":
+          description: Đã đặt mật khẩu.
+        "400":
+          description: Yêu cầu sai (`invalid_request`) hoặc mật khẩu không hợp lệ. `code` là `invalid_request`, `password_too_short`, `password_too_long` hoặc `password_too_common`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "410":
+          description: Link kích hoạt không hợp lệ (`activation_link_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/login:
+    post:
+      operationId: login
+      summary: Đăng nhập bằng email và mật khẩu.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "204":
+          description: Đăng nhập thành công; phiên nằm trong cookie.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Sai thông tin đăng nhập (`invalid_credentials`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/logout:
+    post:
+      operationId: logout
+      summary: Đăng xuất; luôn xóa cookie phiên và trả 204.
+      responses:
+        "204":
+          description: Phiên đã được hủy.
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+components:
+  responses:
+    InvalidRequest:
+      description: Yêu cầu không hợp lệ (`invalid_request`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    OriginRejected:
+      description: Thiếu hoặc sai `Origin` (`origin_rejected`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RequestTooLarge:
+      description: Body quá lớn (`request_too_large`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ServiceUnavailable:
+      description: Dịch vụ identity tạm thời không khả dụng (`service_unavailable`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ActivateRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 1024
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    Session:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [anonymous, signed_in]
+        user:
+          $ref: "#/components/schemas/User"
+    User:
+      type: object
+      required: [id, email, displayName, kind]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        kind:
+          type: string
+          enum: [customer, staff]
+    Problem:
+      type: object
+      description: Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
