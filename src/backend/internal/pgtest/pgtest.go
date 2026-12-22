@@ -6,6 +6,7 @@
 package pgtest
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -140,9 +141,12 @@ func (db *DB) bootstrap(t *testing.T) {
 // \restrict/\unrestrict có khóa ngẫu nhiên mỗi lần chạy.
 func (db *DB) dumpSchema(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command(db.tool("pg_dump"), "--schema-only", "--dbname="+db.AdminURL()).Output()
+	var stderr bytes.Buffer
+	cmd := exec.Command(db.tool("pg_dump"), "--schema-only", "--dbname="+db.AdminURL())
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("pgtest: pg_dump: %v", err)
+		t.Fatalf("pgtest: pg_dump: %v\n%s", err, stderr.String())
 	}
 	lines := strings.Split(string(out), "\n")
 	lines = slices.DeleteFunc(lines, func(l string) bool {

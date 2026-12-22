@@ -84,6 +84,18 @@ jobs:
         with:
           go-version-file: src/backend/go.mod
           cache-dependency-path: src/backend/go.sum
+      - name: Install PostgreSQL 18 client
+        run: |
+          key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          curl -fsSL -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          gpg --show-keys --with-colons /tmp/pgdg.asc \
+            | grep -qx 'fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'
+          sudo install -D -m 644 /tmp/pgdg.asc "$key"
+          echo "deb [signed-by=$key] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - run: node scripts/test.mjs go
 
   frontend:
