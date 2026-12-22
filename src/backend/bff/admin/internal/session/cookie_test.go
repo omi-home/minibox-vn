@@ -2,6 +2,8 @@ package session
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,12 +75,24 @@ func TestReadRejects(t *testing.T) {
 	}
 	tampered.Value = string(b)
 
-	other, _ := NewCodec(testKey(2))
-	otherCk := write(t, other)
+	otherCk := write(t, newCodec(t, 2))
 
-	// Giá trị hợp lệ nhưng nằm dưới tên cookie khác: AAD không khớp.
-	renamed := *ck
-	renamed.Name = "other"
+	// Cùng khóa, dữ liệu hợp lệ nhưng niêm phong với AAD khác tên cookie.
+	plain, err := json.Marshal(testData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, c.aead.NonceSize())
+	seal := func(aad []byte) *http.Cookie {
+		n := bytes.Clone(nonce)
+		return &http.Cookie{
+			Name:  cookieName,
+			Value: base64.RawURLEncoding.EncodeToString(c.aead.Seal(n, n, plain, aad)),
+		}
+	}
+	wrongAAD := seal([]byte("other"))
+	// Không AAD: Open bỏ AAD sẽ chấp nhận giá trị này, nên test bắt được lỗi đó.
+	noAAD := seal(nil)
 
 	cases := map[string]struct {
 		c  *Codec
@@ -86,7 +100,8 @@ func TestReadRejects(t *testing.T) {
 	}{
 		"sửa một byte": {c, &tampered},
 		"sai khóa":     {c, otherCk},
-		"tên khác":     {c, &renamed},
+		"sai AAD":      {c, wrongAAD},
+		"không AAD":    {c, noAAD},
 		"rỗng":         {c, &http.Cookie{Name: ck.Name, Value: ""}},
 		"quá ngắn":     {c, &http.Cookie{Name: ck.Name, Value: "AAAA"}},
 		"không base64": {c, &http.Cookie{Name: ck.Name, Value: "!!!"}},
