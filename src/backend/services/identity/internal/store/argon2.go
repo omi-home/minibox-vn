@@ -23,6 +23,8 @@ const (
 	argon2SaltLen    = 16
 	argon2KeyLen     = 32
 	argon2MaxMemory  = 64 << 10 // 64 MiB, tính theo KiB
+	argon2MaxTime    = 16
+	argon2MaxThreads = 16
 	argon2PHCVersion = "v=19"
 )
 
@@ -46,8 +48,9 @@ func NewArgon2Hasher() *Argon2Hasher {
 }
 
 // Hash băm mật khẩu bằng Argon2id với tham số hiện hành, trả chuỗi PHC.
-func (h *Argon2Hasher) Hash(password string) (string, error) {
-	if err := h.sem.Acquire(context.Background(), 1); err != nil {
+// Chờ slot băm theo ctx; ctx hủy thì rời hàng đợi và trả lỗi của ctx.
+func (h *Argon2Hasher) Hash(ctx context.Context, password string) (string, error) {
+	if err := h.sem.Acquire(ctx, 1); err != nil {
 		return "", fmt.Errorf("store: băm mật khẩu: %w", err)
 	}
 	defer h.sem.Release(1)
@@ -57,19 +60,20 @@ func (h *Argon2Hasher) Hash(password string) (string, error) {
 	key := argon2.IDKey([]byte(password), salt, argon2Time, argon2MemoryKiB, argon2Threads, argon2KeyLen)
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s",
 		argon2MemoryKiB, argon2Time, argon2Threads,
-		base64.RawURLEncoding.EncodeToString(salt),
-		base64.RawURLEncoding.EncodeToString(key)), nil
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
 // Verify kiểm tra mật khẩu; needsRehash báo hash dùng tham số khác tham số hiện hành.
-// Chuỗi hỏng hoặc tham số đòi quá 64 MiB bộ nhớ trả ErrInvalidHash, không bao giờ panic.
-func (h *Argon2Hasher) Verify(hash, password string) (ok, needsRehash bool, err error) {
+// Chuỗi hỏng hoặc tham số ngoài giới hạn (m quá 64 MiB, t hoặc p quá 16) trả ErrInvalidHash,
+// không bao giờ panic. Chờ slot băm theo ctx; ctx hủy thì rời hàng đợi và trả lỗi của ctx.
+func (h *Argon2Hasher) Verify(ctx context.Context, hash, password string) (ok, needsRehash bool, err error) {
 	params, salt, key, err := parseArgon2Hash(hash)
 	if err != nil {
 		return false, false, err
 	}
 
-	if err := h.sem.Acquire(context.Background(), 1); err != nil {
+	if err := h.sem.Acquire(ctx, 1); err != nil {
 		return false, false, fmt.Errorf("store: kiểm tra mật khẩu: %w", err)
 	}
 	defer h.sem.Release(1)
@@ -102,22 +106,19 @@ func parseArgon2Hash(hash string) (argon2Params, []byte, []byte, error) {
 		return invalid("tham số hỏng")
 	}
 
-	// Từ chối trước khi phân bổ: m quá 64 MiB, hoặc t·p có thể tràn khi tính bộ nhớ.
+	// Từ chối trước khi phân bổ: m quá 64 MiB, hoặc t/p quá 16.
 	if params.memory > argon2MaxMemory {
 		return invalid("đòi quá 64 MiB bộ nhớ")
 	}
-	if params.threads > 0 && params.memory < uint32(params.threads)*(8*uint32(params.threads)) {
-		return invalid("bộ nhớ quá nhỏ so với số luồng")
-	}
-	if uint64(params.time)*uint64(params.memory) > 1<<31 {
-		return invalid("tham số quá lớn")
+	if params.time > argon2MaxTime || params.threads > argon2MaxThreads {
+		return invalid("tham số vượt giới hạn cho phép")
 	}
 
-	salt, err := base64.RawURLEncoding.DecodeString(parts[4])
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(salt) != argon2SaltLen {
 		return invalid("muối hỏng")
 	}
-	key, err := base64.RawURLEncoding.DecodeString(parts[5])
+	key, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil || len(key) != argon2KeyLen {
 		return invalid("khóa hỏng")
 	}

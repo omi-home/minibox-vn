@@ -52,9 +52,9 @@ type SessionRepository interface {
 // PasswordHasher băm và kiểm tra mật khẩu.
 type PasswordHasher interface {
 	// Hash băm mật khẩu bằng tham số hiện hành.
-	Hash(password string) (string, error)
+	Hash(ctx context.Context, password string) (string, error)
 	// Verify kiểm tra mật khẩu; needsRehash báo hash dùng tham số cũ.
-	Verify(hash, password string) (ok, needsRehash bool, err error)
+	Verify(ctx context.Context, hash, password string) (ok, needsRehash bool, err error)
 }
 
 // TokenIssuer cấp access token.
