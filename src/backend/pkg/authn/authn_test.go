@@ -160,7 +160,7 @@ func TestVerifyRejects(t *testing.T) {
 		{"HS256 ký bằng public key", v, hs},
 		{"sai iss", v, with("iss", "https://evil.test")},
 		{"sai aud", v, with("aud", []string{"other"})},
-		{"hết hạn", v, with("exp", now.Add(-time.Second).Unix())},
+		{"hết hạn 10 giây trước", v, with("exp", now.Add(-10*time.Second).Unix())},
 		{"thiếu exp", v, with("exp", nil)},
 		{"kid lạ", v, sign(t, other, KeyID(&other.PublicKey), claimsAt(now))},
 		{"sai chữ ký", v, sign(t, other, kid, claimsAt(now))},
@@ -174,6 +174,33 @@ func TestVerifyRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if u, err := tc.v.Verify(context.Background(), tc.token); err == nil {
 				t.Fatalf("phải từ chối, got %+v", u)
+			}
+		})
+	}
+}
+
+func TestVerifyClockSkew(t *testing.T) {
+	key := newKey(t)
+	kid := KeyID(&key.PublicKey)
+	v := NewVerifierWithKeys(testIssuer, "minibox", staticKeys{kid: &key.PublicKey})
+	now := time.Now()
+	v.now = func() time.Time { return now }
+
+	cases := []struct {
+		name   string
+		issued time.Time
+		ok     bool
+	}{
+		{"iat sớm hơn 2 giây", now.Add(2 * time.Second), true},
+		{"iat sớm hơn 10 giây", now.Add(10 * time.Second), false},
+		{"hết hạn 3 giây trước", now.Add(-5*time.Minute - 3*time.Second), true},
+		{"hết hạn 10 giây trước", now.Add(-5*time.Minute - 10*time.Second), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := v.Verify(context.Background(), sign(t, key, kid, claimsAt(tc.issued)))
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, muốn ok = %v", err, tc.ok)
 			}
 		})
 	}

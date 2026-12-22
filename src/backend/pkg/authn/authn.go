@@ -55,6 +55,9 @@ func NewVerifierWithKeys(issuer, audience string, keys KeySource) *Verifier {
 	return &Verifier{issuer: issuer, audience: audience, keys: keys, now: time.Now}
 }
 
+// clockSkew là độ lệch đồng hồ cho phép giữa máy ký và máy kiểm.
+const clockSkew = 5 * time.Second
+
 var errUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
 
 // Verify kiểm token và trả người dùng trong đó. Token sai trả apperr.Unauthorized;
@@ -81,6 +84,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (currentuser.User, 
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
 		jwt.WithTimeFunc(v.now),
+		jwt.WithLeeway(clockSkew),
 	)
 	if err != nil {
 		var ae *apperr.Error
