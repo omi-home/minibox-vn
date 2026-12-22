@@ -1,0 +1,15 @@
+# Bí mật
+.env*
+**/.env*
+**/secrets
+
+# Điều khiển phiên bản và phụ thuộc
+.git
+**/node_modules
+
+# Kết quả build
+**/.next
+**/dist
+**/bin
+**/coverage
+**/*.tsbuildinfo
