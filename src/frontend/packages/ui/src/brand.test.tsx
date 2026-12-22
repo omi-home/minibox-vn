@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { cubeFaviconSvg, flyToCart, Logo } from ".";
@@ -47,7 +49,32 @@ test("flyToCart thả hộp chữ M bay vào giỏ rồi dọn đi; không có g
   cart.remove();
 });
 
-test("ac663 favicon shop và admin sinh từ cùng hình khối của logo (vitest -u để ghi lại khi đổi hình)", async () => {
-  await expect(cubeFaviconSvg).toMatchFileSnapshot("../../../apps/shop/src/app/icon.svg");
-  await expect(cubeFaviconSvg).toMatchFileSnapshot("../../../apps/admin/src/app/icon.svg");
+/** Thư mục gốc của frontend workspace (`src/frontend/`). */
+const frontend = new URL("../../../", import.meta.url).pathname.replace(/^\/@fs/, "").replace(/^\/(\w:)/, "$1");
+const appsDir = join(frontend, "apps");
+/** Mọi thư mục trong `apps/` là một app thật (có `package.json`); thư mục `apps/` có thể chưa tồn tại. */
+const existingApps = existsSync(appsDir)
+  ? readdirSync(appsDir, { withFileTypes: true }).flatMap((d) =>
+      d.isDirectory() && existsSync(join(appsDir, d.name, "package.json")) ? [d.name] : [],
+    )
+  : [];
+
+/**
+ * Favicon của từng app đã có phải bằng {@link cubeFaviconSvg}. Chỉ app thật mới được kiểm và được ghi: chưa có app
+ * nào thì test qua ngay. Chạy `vitest -u` sẽ ghi lại icon cho từng app thật (tạo thư mục nếu thiếu); mọi lần chạy
+ * khác là kiểm tra thuần, không ghi gì. Đọc trạng thái cập nhật từ đối tượng snapshot mà Vitest gắn vào `expect`.
+ */
+test("favicon của từng app đã có sinh từ cùng hình khối của logo (vitest -u để ghi lại khi đổi hình)", async () => {
+  const snapshot = (expect as unknown as { getState?: () => { snapshotState?: { _updateSnapshot?: string } } }).getState?.()?.snapshotState;
+  const updating = snapshot?._updateSnapshot === "all" || snapshot?._updateSnapshot === "new";
+  for (const app of existingApps) {
+    const icon = join(appsDir, app, "src/app/icon.svg");
+    if (updating) {
+      mkdirSync(join(appsDir, app, "src/app"), { recursive: true });
+      writeFileSync(icon, cubeFaviconSvg);
+    } else {
+      expect(existsSync(icon), `${app}: thiếu src/app/icon.svg`).toBe(true);
+      expect(readFileSync(icon, "utf8"), `${app}: src/app/icon.svg khác cubeFaviconSvg`).toBe(cubeFaviconSvg);
+    }
+  }
 });
