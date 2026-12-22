@@ -110,6 +110,22 @@ func (e *sessionEnv) signIn(t *testing.T, status domain.AccountStatus) (string, 
 	return plain, s
 }
 
+// revoked đọc revoked_at của phiên bằng một kết nối riêng của pool, ngoài mọi transaction của lệnh.
+func (e *sessionEnv) revoked(t *testing.T, s domain.Session) bool {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := e.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	var revoked bool
+	if err := conn.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM refresh_session WHERE id = $1`, s.ID()).Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	return revoked
+}
+
 func wantSessionExpired(t *testing.T, err error) {
 	t.Helper()
 	var ae *apperr.Error
@@ -156,16 +172,7 @@ func TestRefreshReuseRevokesSession(t *testing.T) {
 	wantSessionExpired(t, err)
 
 	// Đọc bằng kết nối khác, ngoài mọi transaction của lệnh: thu hồi đã được commit.
-	conn, err := e.pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	var revoked bool
-	if err := conn.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM refresh_session WHERE id = $1`, s.ID()).Scan(&revoked); err != nil {
-		t.Fatal(err)
-	}
-	if !revoked {
+	if !e.revoked(t, s) {
 		t.Fatal("phiên chưa bị thu hồi sau khi dùng lại token cũ")
 	}
 }
@@ -199,11 +206,22 @@ func TestRefreshConcurrentSameTokenOnlyOneSucceeds(t *testing.T) {
 	}
 }
 
-func TestRefreshLockedAccountFails(t *testing.T) {
+func TestRefreshLockedAccountRevokesSession(t *testing.T) {
 	e := newSessionEnv(t)
-	token, _ := e.signIn(t, domain.StatusLocked)
-	_, err := e.refresh.Handle(context.Background(), token)
+	ctx := context.Background()
+	token, s := e.signIn(t, domain.StatusLocked)
+	_, err := e.refresh.Handle(ctx, token)
 	wantSessionExpired(t, err)
+
+	// Mở khóa tài khoản: phiên đã thu hồi không được sống lại.
+	if _, err := e.pool.Exec(ctx, `UPDATE account SET status = 'active' WHERE id = $1`, s.AccountID()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.refresh.Handle(ctx, token)
+	wantSessionExpired(t, err)
+	if !e.revoked(t, s) {
+		t.Fatal("phiên của tài khoản bị khóa chưa bị thu hồi")
+	}
 }
 
 func TestRefreshUnknownOrIdleTokenFails(t *testing.T) {

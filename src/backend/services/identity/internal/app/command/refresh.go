@@ -26,12 +26,13 @@ func NewRefresh(tx app.Transactor, accounts app.AccountRepository, sessions app.
 }
 
 // Handle làm mới phiên của refreshToken: token cũ hết dùng, phiên giữ nguyên hạn tuyệt đối.
-// Token lạ, phiên hết hạn hoặc tài khoản không còn đăng nhập được trả domain.ErrSessionExpired.
-// Token đã dùng thì cả phiên bị thu hồi; việc thu hồi được commit rồi mới trả lỗi.
+// Token lạ hoặc phiên hết hạn trả domain.ErrSessionExpired.
+// Token đã dùng, hoặc tài khoản không còn đăng nhập được, thì cả phiên bị thu hồi;
+// việc thu hồi được commit rồi mới trả domain.ErrSessionExpired.
 func (r *Refresh) Handle(ctx context.Context, refreshToken string) (app.Tokens, error) {
 	oldHash := domain.HashSecret(refreshToken)
 	var out app.Tokens
-	reused := false
+	revoked := false
 	err := r.tx.Do(ctx, func(ctx context.Context) error {
 		now := r.clock.Now()
 		s, used, err := lockSession(ctx, r.sessions, oldHash)
@@ -39,19 +40,21 @@ func (r *Refresh) Handle(ctx context.Context, refreshToken string) (app.Tokens, 
 			return err
 		}
 		if used {
-			reused = true
+			revoked = true
 			s.Revoke(now)
 			return r.sessions.Save(ctx, s)
-		}
-		if err := s.Refresh(now); err != nil {
-			return err
 		}
 		a, err := r.accounts.ByID(ctx, s.AccountID())
 		if err != nil {
 			return err
 		}
 		if !a.CanSignIn() {
-			return domain.ErrSessionExpired
+			revoked = true
+			s.Revoke(now)
+			return r.sessions.Save(ctx, s)
+		}
+		if err := s.Refresh(now); err != nil {
+			return err
 		}
 		plain, newHash := domain.NewSecret()
 		if err := r.sessions.Rotate(ctx, s, oldHash, newHash); err != nil {
@@ -67,7 +70,7 @@ func (r *Refresh) Handle(ctx context.Context, refreshToken string) (app.Tokens, 
 	if err != nil {
 		return app.Tokens{}, err
 	}
-	if reused {
+	if revoked {
 		return app.Tokens{}, domain.ErrSessionExpired
 	}
 	return out, nil
