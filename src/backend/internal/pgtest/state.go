@@ -3,6 +3,7 @@ package pgtest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -13,40 +14,92 @@ import (
 
 // AssertState dựng schema svc hai lần trên hai database mới, một lần từ
 // scripts/ và một lần từ tables/ trong databaseDir, rồi so pg_dump --schema-only
-// của hai bên (bỏ qua schema_version). Lệch thì test hỏng và in từng dòng lệch.
+// của hai bên (bỏ qua schema_version). Hai bên khác nhau, kể cả chỉ khác thứ tự
+// cột, thì test hỏng và in các dòng lệch. scripts/migrations và tables/ phải có
+// ít nhất một file .sql; pre-deployment và post-deployment có thể vắng.
+//
+// Các file trong tables/ áp theo thứ tự tên, nên file của một bảng phải đứng
+// sau file của các bảng nó tham chiếu. Cột thêm bằng migration nằm cuối bảng
+// trong file của bảng đó, vì ALTER TABLE ADD COLUMN luôn thêm vào cuối.
 func AssertState(t *testing.T, svc string, databaseDir fs.FS) {
 	t.Helper()
-	if diff := stateDiff(t, svc, databaseDir); diff != "" {
+	diff, err := stateDiff(t, svc, databaseDir)
+	if err != nil {
+		t.Fatalf("pgtest: %v", err)
+	}
+	if diff != "" {
 		t.Fatalf("pgtest: schema %s dựng từ scripts/ lệch với tables/ "+
 			"(- chỉ có ở scripts/, + chỉ có ở tables/):\n%s", svc, diff)
 	}
 }
 
-// stateDiff trả các dòng lệch giữa schema dựng từ scripts/ và từ tables/,
-// rỗng khi giống nhau.
-func stateDiff(t *testing.T, svc string, databaseDir fs.FS) string {
-	t.Helper()
-	fromScripts := buildSchema(t, svc, databaseDir, "pre-deployment", "migrations", "post-deployment")
-	fromTables := buildSchema(t, svc, databaseDir, "")
-	return lineDiff(fromScripts, fromTables)
+// sqlDir là một thư mục script; optional cho phép thư mục vắng.
+type sqlDir struct {
+	path     string
+	optional bool
 }
 
-// buildSchema áp file .sql trong các thư mục con của databaseDir (tables/ nếu
-// subdirs là ""; ngược lại scripts/<subdir>) bằng role migrator vào một database
-// mới rồi trả bản dump của database. Không dùng migrate.Run vì gói migrate
-// import pgtest trong test của nó.
-func buildSchema(t *testing.T, svc string, databaseDir fs.FS, subdirs ...string) string {
+// stateDiff trả mô tả chỗ lệch giữa schema dựng từ scripts/ và từ tables/,
+// rỗng khi hai dump giống hệt nhau. Lỗi trả về là lỗi cấu trúc thư mục.
+func stateDiff(t *testing.T, svc string, databaseDir fs.FS) (string, error) {
+	t.Helper()
+	fromScripts, err := buildSchema(t, svc, databaseDir, []sqlDir{
+		{"scripts/pre-deployment", true},
+		{"scripts/migrations", false},
+		{"scripts/post-deployment", true},
+	})
+	if err != nil {
+		return "", err
+	}
+	fromTables, err := buildSchema(t, svc, databaseDir, []sqlDir{{"tables", false}})
+	if err != nil {
+		return "", err
+	}
+	if fromScripts == fromTables {
+		return "", nil
+	}
+	if diff := lineDiff(fromScripts, fromTables); diff != "" {
+		return diff, nil
+	}
+	return "cùng các dòng, khác thứ tự (thường là thứ tự cột)", nil
+}
+
+// buildSchema áp file .sql trong dirs (theo thứ tự tên) bằng role migrator vào
+// một database mới rồi trả bản dump của database. Thư mục không optional mà
+// vắng hoặc không có file .sql thì trả lỗi. Không dùng migrate.Run vì gói
+// migrate import pgtest trong test của nó.
+func buildSchema(t *testing.T, svc string, databaseDir fs.FS, dirs []sqlDir) (string, error) {
 	t.Helper()
 	ctx := context.Background()
-	db := New(t)
 
-	dirs := []string{"tables"}
-	if subdirs[0] != "" {
-		dirs = nil
-		for _, s := range subdirs {
-			dirs = append(dirs, path.Join("scripts", s))
+	type file struct{ name, sql string }
+	var files []file
+	for _, dir := range dirs {
+		entries, err := fs.ReadDir(databaseDir, dir.path)
+		if errors.Is(err, fs.ErrNotExist) && dir.optional {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("đọc %s: %w", dir.path, err)
+		}
+		n := 0
+		for _, e := range entries { // ReadDir đã sắp theo tên
+			if e.IsDir() || path.Ext(e.Name()) != ".sql" {
+				continue
+			}
+			sql, err := fs.ReadFile(databaseDir, path.Join(dir.path, e.Name()))
+			if err != nil {
+				return "", fmt.Errorf("đọc %s/%s: %w", dir.path, e.Name(), err)
+			}
+			files = append(files, file{path.Join(dir.path, e.Name()), string(sql)})
+			n++
+		}
+		if n == 0 && !dir.optional {
+			return "", fmt.Errorf("%s không có file .sql nào", dir.path)
 		}
 	}
+
+	db := New(t)
 	cfg, err := pgx.ParseConfig(db.MigratorURL(svc))
 	if err != nil {
 		t.Fatalf("pgtest: chuỗi kết nối: %v", err)
@@ -57,26 +110,12 @@ func buildSchema(t *testing.T, svc string, databaseDir fs.FS, subdirs ...string)
 		t.Fatalf("pgtest: kết nối %s_migrator: %v", svc, err)
 	}
 	defer conn.Close(ctx)
-
-	for _, dir := range dirs {
-		entries, err := fs.ReadDir(databaseDir, dir)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("pgtest: đọc %s: %v", dir, err)
-		}
-		for _, e := range entries { // ReadDir đã sắp theo tên
-			if e.IsDir() || path.Ext(e.Name()) != ".sql" {
-				continue
-			}
-			sql, err := fs.ReadFile(databaseDir, path.Join(dir, e.Name()))
-			if err != nil {
-				t.Fatalf("pgtest: đọc %s: %v", e.Name(), err)
-			}
-			if _, err := conn.Exec(ctx, string(sql)); err != nil {
-				t.Fatalf("pgtest: áp %s/%s: %v", dir, e.Name(), err)
-			}
+	for _, f := range files {
+		if _, err := conn.Exec(ctx, f.sql); err != nil {
+			t.Fatalf("pgtest: áp %s: %v", f.name, err)
 		}
 	}
-	return db.dumpSchema(t)
+	return db.dumpSchema(t), nil
 }
 
 // lineDiff trả các dòng chỉ có ở một bên: "- " cho a, "+ " cho b.
