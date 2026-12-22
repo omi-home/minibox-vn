@@ -47,6 +47,9 @@ BEGIN
       EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), role);
     END LOOP;
 
+    -- Role app thấy bảng của service mình mà không cần ghi tên schema.
+    EXECUTE format('ALTER ROLE %I SET search_path = %I', app, svc);
+
     EXECUTE format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I', svc, migrator);
     EXECUTE format('ALTER SCHEMA %I OWNER TO %I', svc, migrator);
     EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC', svc);

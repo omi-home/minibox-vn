@@ -139,3 +139,33 @@ func TestAppRoleUsesOwnSchema(t *testing.T) {
 	_, err := other.Exec(ctx, `SELECT extensions.unaccent('a')`)
 	requireSQLState(t, err, "42501")
 }
+
+func TestAppRoleSearchPath(t *testing.T) {
+	db := New(t)
+	for _, svc := range Services {
+		conn := connect(t, db.AppURL(svc))
+		got := queryStrings(t, conn, `SELECT current_setting('search_path')`)
+		// PostgreSQL trích dẫn tên trùng từ khóa, ví dụ "order".
+		want := pgx.Identifier{svc}.Sanitize()
+		if len(got) != 1 || (got[0] != svc && got[0] != want) {
+			t.Errorf("%s_app: search_path = %v, muốn %s", svc, got, svc)
+		}
+	}
+}
+
+func TestBootstrapTwiceKeepsRoleSettings(t *testing.T) {
+	db := New(t)
+	conn := connect(t, db.AdminURL())
+	const q = `SELECT r.rolname::text || '=' || array_to_string(s.setconfig, ',')
+		FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+		WHERE r.rolname LIKE '%\_app' ORDER BY 1`
+	before := queryStrings(t, conn, q)
+	if len(before) != len(Services) {
+		t.Fatalf("role có search_path: %d, muốn %d", len(before), len(Services))
+	}
+	db.bootstrap(t)
+	after := queryStrings(t, conn, q)
+	if !slices.Equal(before, after) {
+		t.Errorf("chạy bootstrap lần hai làm đổi cài đặt role\n%v\n%v", before, after)
+	}
+}

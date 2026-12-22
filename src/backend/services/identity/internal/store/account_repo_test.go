@@ -36,7 +36,6 @@ func setup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = "identity"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -226,5 +225,39 @@ func TestLockOwnerCreationBlocksSecondTx(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("transaction thứ hai không được mở khóa")
+	}
+}
+
+func TestAccountUsername(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "u@x.vn")
+	name := "chu.shop"
+	a = domain.RestoreAccount(a.ID(), a.Kind(), a.Email(), a.EmailNormalized(), &name, a.DisplayName(),
+		"", a.Status(), a.Version(), a.CreatedAt(), a.UpdatedAt())
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	err := u.Do(ctx, func(ctx context.Context) error {
+		for name, get := range map[string]func() (*domain.Account, error){
+			"ByID":         func() (*domain.Account, error) { return repo.ByID(ctx, a.ID()) },
+			"ByIdentifier": func() (*domain.Account, error) { return repo.ByIdentifier(ctx, "chu.shop") },
+		} {
+			got, err := get()
+			if err != nil {
+				return err
+			}
+			if got.Username() == nil || *got.Username() != "chu.shop" {
+				t.Errorf("%s: username = %v, muốn chu.shop", name, got.Username())
+			}
+			if got.ID() != a.ID() {
+				t.Errorf("%s: sai tài khoản", name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
