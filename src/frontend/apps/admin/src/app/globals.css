@@ -51,13 +51,20 @@
     left: var(--r);
     animation-name: orbit-counter;
   }
-  /* Giảm chuyển động: các hộp đứng yên ở vị trí lệch pha của mình thay vì dồn về một chỗ (ghi đè luật chung của theme.css). */
+  /*
+   * Giảm chuyển động: theme.css đặt animation-duration bằng !important ở layer sớm hơn nên không ghi đè được. Tắt animation và đặt
+   * sẵn transform theo pha --at (0..1) của hộp: cánh tay quay tới pha, thân hộp quay ngược và giãn lại cho đứng thẳng.
+   */
   @media (prefers-reduced-motion: reduce) {
-    .orbit-system .orbit-arm,
-    .orbit-system .orbit-body {
-      animation-duration: var(--period) !important;
-      animation-iteration-count: infinite !important;
-      animation-play-state: paused;
+    .orbit-arm,
+    .orbit-body {
+      animation-name: none;
+    }
+    .orbit-arm {
+      transform: rotate(calc(var(--at) * 1turn));
+    }
+    .orbit-body {
+      transform: rotate(calc(var(--at) * -1turn)) scaleY(var(--unsquash)) rotate(calc(var(--tilt) * -1));
     }
   }
 }

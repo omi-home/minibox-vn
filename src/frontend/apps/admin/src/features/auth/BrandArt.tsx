@@ -100,6 +100,7 @@ export const OrbitStage = () => (
             "--r": `${o.r}px`,
             "--period": `${o.period}s`,
             "--phase": `${(-c.at * o.period).toFixed(1)}s`,
+            "--at": String(c.at),
           });
           return (
             <div key={`${o.r}-${c.at}`} className="orbit-arm" style={style}>
