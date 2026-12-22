@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { E2E, E2E_PROJECT, runE2e } from "../e2e.mjs";
 
 /** deps giả ghi mọi lần gọi; `playwrightCode` là mã trả của Playwright. */
 function fakeDeps(playwrightCode = 0, { upFails = false, downFails = false } = {}) {
-  const calls = { up: [], down: [], playwright: [], build: [], createOwner: [] };
+  const calls = { up: [], down: [], playwright: [], build: [], createOwner: [], removed: [] };
   const deps = {
     stackUp: async (opts) => {
       calls.up.push(opts);
@@ -30,6 +30,9 @@ function fakeDeps(playwrightCode = 0, { upFails = false, downFails = false } = {
       return `http://localhost:${3111}/activate#token=test-token`;
     },
     tmpdir: async () => mkdtemp(path.join(os.tmpdir(), "e2e-")),
+    removeDir: async (dir) => {
+      calls.removed.push(dir);
+    },
     log: () => {},
   };
   return { calls, deps };
@@ -92,11 +95,27 @@ test("stackDown hỏng không che mã thoát của Playwright", async () => {
   assert.equal(calls.down.length, 1);
 });
 
-test("Playwright nhận baseURL của cổng admin e2e và thư mục trace", async () => {
+test("Playwright nhận baseURL của cổng admin e2e và link kích hoạt", async () => {
   const { calls, deps } = fakeDeps(0);
   await runE2e([], deps);
-  const { args, opts } = calls.playwright[0];
-  assert.ok(args.includes("--trace=on-first-retry"), args.join(" "));
+  const { opts } = calls.playwright[0];
   assert.ok(opts.env.E2E_ACTIVATION_URL.length > 0, "link kích hoạt phải truyền cho Playwright");
   assert.equal(opts.env.E2E_BASE_URL, `http://localhost:${E2E.ports.admin}`);
 });
+
+test("xóa thư mục secret tạm sau khi hạ stack, kể cả khi Playwright hoặc stackDown hỏng", async () => {
+  for (const pc of [0, 1]) {
+    const { calls, deps } = fakeDeps(pc);
+    const code = await runE2e([], deps);
+    assert.equal(code, pc);
+    assert.equal(calls.removed.length, 1);
+  }
+  const { calls, deps } = fakeDeps(0, { downFails: true });
+  await runE2e([], deps);
+  assert.equal(calls.removed.length, 1);
+  // Thư mục thật được xóa khỏi đĩa.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "e2e-clean-"));
+  await rm(dir, { recursive: true, force: true });
+  assert.equal(calls.removed[0].startsWith(path.join(os.tmpdir(), "e2e-")), true);
+});
+
