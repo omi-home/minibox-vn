@@ -31,9 +31,13 @@ func (directTx) Do(ctx context.Context, fn func(ctx context.Context) error) erro
 // fakeHasher băm kiểu "<tham số>$<mật khẩu>": "cur" là tham số hiện hành, "old" là tham số cũ.
 type fakeHasher struct {
 	verifyHashes []string
+	hashErr      error
 }
 
 func (h *fakeHasher) Hash(_ context.Context, password string) (string, error) {
+	if h.hashErr != nil {
+		return "", h.hashErr
+	}
 	return "cur$" + password, nil
 }
 
@@ -49,7 +53,21 @@ func (h *fakeHasher) Verify(_ context.Context, hash, password string) (bool, boo
 type fakeAccounts struct {
 	app.AccountRepository
 	byNorm  map[string]*domain.Account
+	byID    map[uuid.UUID]*domain.Account // bản đọc lại theo id; thiếu thì dùng bản trong byNorm
 	updates []string
+	updErr  error
+}
+
+func (r *fakeAccounts) ByID(_ context.Context, id uuid.UUID) (*domain.Account, error) {
+	if a, ok := r.byID[id]; ok {
+		return a, nil
+	}
+	for _, a := range r.byNorm {
+		if a.ID() == id {
+			return a, nil
+		}
+	}
+	return nil, apperr.New(apperr.NotFound, "not_found", "Không tìm thấy dữ liệu.")
 }
 
 func (r *fakeAccounts) ByIdentifier(_ context.Context, normalized string) (*domain.Account, error) {
@@ -60,6 +78,9 @@ func (r *fakeAccounts) ByIdentifier(_ context.Context, normalized string) (*doma
 }
 
 func (r *fakeAccounts) Update(_ context.Context, a *domain.Account) error {
+	if r.updErr != nil {
+		return r.updErr
+	}
 	r.updates = append(r.updates, a.PasswordHash())
 	return nil
 }
@@ -96,7 +117,7 @@ func newLoginFixture(t *testing.T, accounts ...*domain.Account) loginFixture {
 	t.Helper()
 	f := loginFixture{
 		hasher:   &fakeHasher{},
-		accounts: &fakeAccounts{byNorm: map[string]*domain.Account{}},
+		accounts: &fakeAccounts{byNorm: map[string]*domain.Account{}, byID: map[uuid.UUID]*domain.Account{}},
 		sessions: &fakeSessions{},
 	}
 	for _, a := range accounts {
@@ -193,5 +214,48 @@ func TestLoginRehashesOldParameters(t *testing.T) {
 	}
 	if a.PasswordHash() != "cur$"+goodPassword || !a.UpdatedAt().Equal(loginNow) {
 		t.Fatalf("tài khoản chưa đổi hash: %q, %v", a.PasswordHash(), a.UpdatedAt())
+	}
+}
+
+func TestLoginSucceedsWhenRehashFails(t *testing.T) {
+	cases := map[string]func(f loginFixture){
+		"Update xung đột": func(f loginFixture) {
+			f.accounts.updErr = apperr.New(apperr.Conflict, "conflict", "Dữ liệu đã bị thay đổi.")
+		},
+		"Hash lỗi": func(f loginFixture) { f.hasher.hashErr = errors.New("hết slot băm") },
+	}
+	for name, breakRehash := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := account("chu@minibox.vn", domain.StatusActive, "old$"+goodPassword)
+			f := newLoginFixture(t, a)
+			breakRehash(f)
+
+			got, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+			if err != nil {
+				t.Fatalf("Handle: %v, muốn đăng nhập vẫn thành công", err)
+			}
+			if got.RefreshToken == "" || len(f.sessions.added) != 1 {
+				t.Fatal("phải mở phiên dù băm lại thất bại")
+			}
+			if len(f.accounts.updates) != 0 {
+				t.Fatalf("updates = %v, muốn không lưu hash mới", f.accounts.updates)
+			}
+		})
+	}
+}
+
+func TestLoginRejectsAccountLockedDuringVerify(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+	f.accounts.byID[a.ID()] = domain.RestoreAccount(a.ID(), a.Kind(), a.Email(), a.EmailNormalized(), nil,
+		a.DisplayName(), a.PasswordHash(), domain.StatusLocked, a.Version()+1, a.CreatedAt(), loginNow)
+
+	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+		t.Fatalf("err = %v, muốn invalid_credentials", err)
+	}
+	if len(f.sessions.added) != 0 {
+		t.Fatal("tài khoản bị khóa trong lúc kiểm tra mật khẩu không được có phiên")
 	}
 }

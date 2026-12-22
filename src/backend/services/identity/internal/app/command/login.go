@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"uuid"
@@ -79,25 +80,30 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	}
 
 	now := l.clock.Now()
-	var newHash string
-	if needsRehash {
-		if newHash, err = l.hasher.Hash(ctx, in.Password); err != nil {
-			return app.Tokens{}, fmt.Errorf("login: băm lại mật khẩu: %w", err)
-		}
-	}
 	session := domain.NewSession(uuid.NewV7(), acc.ID(), now)
 	refresh, refreshHash := domain.NewSecret()
 	err = l.tx.Do(ctx, func(ctx context.Context) error {
-		if newHash != "" {
-			acc.SetPasswordHash(newHash, now)
-			if err := l.accounts.Update(ctx, acc); err != nil {
-				return err
-			}
+		// Đọc lại để tài khoản bị khóa trong lúc Verify không được mở phiên.
+		fresh, err := l.accounts.ByID(ctx, acc.ID())
+		if err != nil {
+			return err
 		}
+		if !fresh.CanSignIn() {
+			return domain.ErrInvalidCredentials
+		}
+		acc = fresh
 		return l.sessions.Add(ctx, session, refreshHash)
 	})
+	if isNotFound(err) {
+		return app.Tokens{}, domain.ErrInvalidCredentials
+	}
 	if err != nil {
 		return app.Tokens{}, err
+	}
+
+	// Hash đã đổi sau lúc Verify (ví dụ vừa đặt mật khẩu mới) thì không ghi đè bằng mật khẩu cũ.
+	if needsRehash && acc.PasswordHash() == hash {
+		l.rehash(ctx, acc, in.Password)
 	}
 
 	access, accessExp, err := l.issuer.Issue(*acc, now)
@@ -108,6 +114,21 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		AccessToken: access, AccessTokenExpiresAt: accessExp,
 		RefreshToken: refresh, SessionExpiresAt: session.ExpiresAt(),
 	}, nil
+}
+
+// rehash băm lại mật khẩu bằng tham số hiện hành trong transaction riêng. Lỗi chỉ bỏ qua việc nâng cấp,
+// không làm hỏng lần đăng nhập; log cảnh báo chỉ ghi id tài khoản.
+func (l *Login) rehash(ctx context.Context, acc *domain.Account, password string) {
+	newHash, err := l.hasher.Hash(ctx, password)
+	if err == nil {
+		err = l.tx.Do(ctx, func(ctx context.Context) error {
+			acc.SetPasswordHash(newHash, l.clock.Now())
+			return l.accounts.Update(ctx, acc)
+		})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "login: bỏ qua băm lại mật khẩu", "account_id", acc.ID())
+	}
 }
 
 // normalizeIdentifier chuẩn hóa email; chuỗi không phải email được coi là tên đăng nhập và chỉ bỏ khoảng trắng.
