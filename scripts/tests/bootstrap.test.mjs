@@ -89,3 +89,18 @@ test("container mặc định là minibox-vn-<env>-database-postgres", async () 
     assert.ok(calls[0].includes(`minibox-vn-${env}-database-postgres`), env);
   }
 });
+
+test("bootstrap nhận tên container khác mặc định", async () => {
+  const calls = [];
+  await bootstrap("dev", await tmp(), async (args) => (calls.push(args), 0), "minibox-vn-e2e-database-postgres");
+  assert.ok(calls[0].includes("minibox-vn-e2e-database-postgres"));
+  assert.ok(!calls[0].includes("minibox-vn-dev-database-postgres"));
+});
+
+test("tên container không hợp lệ bị từ chối, không gọi exec", async () => {
+  for (const bad of ["", "-it", "a b", "../x"]) {
+    let called = false;
+    await assert.rejects(bootstrap("dev", await tmp(), async () => ((called = true), 0), bad), /container/);
+    assert.equal(called, false);
+  }
+});

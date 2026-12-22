@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -73,27 +72,6 @@ function stackEnv({ project, ports, secretsDir }, extra = {}) {
   };
 }
 
-/**
- * psqlInto trả hàm exec cho `bootstrap`: chạy docker, đưa SQL qua stdin, và đổi
- * container `minibox-vn-dev-database-postgres` thành container của project.
- * @param {string} project
- * @returns {(args: string[], input: string) => Promise<number>}
- */
-function psqlInto(project) {
-  return (args, input) =>
-    new Promise((resolve) => {
-      const argv = args.map((a) => (a === `${DEV_PROJECT}-database-postgres` ? `${project}-database-postgres` : a));
-      const child = spawn("docker", argv, { stdio: ["pipe", "inherit", "inherit"], shell: false });
-      child.on("error", (e) => {
-        console.error(`không chạy được docker: ${e.message}`);
-        resolve(1);
-      });
-      child.on("close", (code) => resolve(code ?? 1));
-      child.stdin.on("error", () => {});
-      child.stdin.end(input);
-    });
-}
-
 /** askLine hỏi một câu trên terminal và trả câu trả lời. */
 async function askLine(question) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -107,7 +85,8 @@ async function askLine(question) {
 const defaultDeps = {
   run,
   ensureSecrets: ensureDevSecrets,
-  bootstrap: (project, secretsDir) => bootstrap("dev", secretsDir, psqlInto(project)),
+  // bootstrapExec undefined: bootstrap tự chạy `docker exec` vào container được chỉ.
+  bootstrapExec: undefined,
   ask: askLine,
   log: console.log,
   stack: DEV,
@@ -132,7 +111,7 @@ export async function stackUp(options, deps = {}) {
 
   await d.ensureSecrets(options.secretsDir);
   if ((await compose([...up, "database-postgres"])) !== 0) await fail("PostgreSQL chưa khỏe sau 3 phút");
-  await d.bootstrap(options.project, options.secretsDir);
+  await bootstrap("dev", options.secretsDir, d.bootstrapExec, `${options.project}-database-postgres`);
   // Mật khẩu migrator đi qua biến môi trường: `-e TÊN` không có giá trị lấy từ env của docker.
   const migrator = databaseUrl("identity_migrator", await readPassword(options.secretsDir, "identity_migrator"));
   const migrate = ["run", "--rm", "--no-deps", "-e", "MINIBOX_MIGRATOR_CONNECTION", "identity", "--migrate"];

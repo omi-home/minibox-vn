@@ -14,7 +14,8 @@ function fakeDeps(fail = () => false) {
   const steps = [];
   const deps = {
     ensureSecrets: async (dir) => (await ensureDevSecrets(dir), void steps.push("secrets")),
-    bootstrap: async () => void steps.push("bootstrap"),
+    bootstrapExec: async (args) => (steps.push("bootstrap"), deps.psql.push(args), 0),
+    psql: [],
     run: async (cmd, args, opts) => {
       const step =
         args.includes("logs") ? "logs"
@@ -189,4 +190,11 @@ test("up dựng image đúng tag mà stack chạy", async () => {
     if (saved === undefined) delete process.env.MINIBOX_TAG;
     else process.env.MINIBOX_TAG = saved;
   }
+});
+
+test("bootstrap nhắm container PostgreSQL của project", async () => {
+  const { deps } = fakeDeps();
+  await stackUp(await options(), deps);
+  assert.equal(deps.psql.length, 1);
+  assert.ok(deps.psql[0].includes("minibox-x-database-postgres"));
 });
