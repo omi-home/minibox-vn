@@ -1,0 +1,193 @@
+openapi: 3.1.0
+info:
+  title: identity
+  version: 1.0.0
+  description: Hợp đồng API của dịch vụ identity (tài khoản và phiên đăng nhập).
+paths:
+  /auth/activate:
+    post:
+      operationId: activate
+      summary: Đặt mật khẩu bằng link kích hoạt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivateRequest"
+      responses:
+        "204":
+          description: Đã đặt mật khẩu.
+        "400":
+          description: Mật khẩu không hợp lệ. `code` là `password_too_short`, `password_too_long` hoặc `password_too_common`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "410":
+          description: Link kích hoạt không hợp lệ (`activation_link_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/login:
+    post:
+      operationId: login
+      summary: Đăng nhập bằng email và mật khẩu.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Đăng nhập thành công.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "401":
+          description: Sai thông tin đăng nhập (`invalid_credentials`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/refresh:
+    post:
+      operationId: refresh
+      summary: Đổi refresh token lấy cặp token mới.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Cặp token mới.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "401":
+          description: Phiên đã hết hạn (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Đăng xuất; trả 204 kể cả khi refresh token đã hết hiệu lực.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "204":
+          description: Phiên đã được hủy.
+  /me:
+    get:
+      operationId: getMe
+      summary: Thông tin người dùng hiện tại.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Người dùng hiện tại.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ActivateRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 512
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+    TokenPair:
+      type: object
+      required: [accessToken, accessTokenExpiresAt, refreshToken, sessionExpiresAt]
+      properties:
+        accessToken:
+          type: string
+        accessTokenExpiresAt:
+          type: string
+          format: date-time
+        refreshToken:
+          type: string
+        sessionExpiresAt:
+          type: string
+          format: date-time
+    Me:
+      type: object
+      required: [id, email, displayName, kind]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        kind:
+          type: string
+    Problem:
+      type: object
+      description: Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
