@@ -54,8 +54,9 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 // Unwrap cho phép http.ResponseController truy cập writer gốc.
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// RequestLog log mỗi request bằng slog.Default: method, path, status, thời gian
-// và trace_id. Không log query string, Authorization hay Cookie. Đặt ngoài Recover.
+// RequestLog log mỗi request bằng slog.Default: method, path, status, aborted,
+// thời gian và trace_id. Request bị panic được log status 500 với aborted=true
+// rồi panic được ném tiếp. Không log query string, Authorization hay Cookie. Đặt ngoài Recover.
 func RequestLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -63,24 +64,33 @@ func RequestLog(next http.Handler) http.Handler {
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, trace))
 		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
-			if sw.status == 0 {
+			v := recover()
+			if v != nil {
+				sw.status = http.StatusInternalServerError
+			} else if sw.status == 0 {
 				sw.status = http.StatusOK
 			}
 			slog.Info("request",
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", sw.status,
+				"aborted", v != nil,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"trace_id", trace,
 			)
+			if v != nil {
+				panic(v)
+			}
 		}()
 		next.ServeHTTP(sw, r)
 	})
 }
 
 // Recover biến panic thành 500 application/problem+json, không lộ chi tiết.
+// Nếu handler đã ghi header hoặc body thì ngắt kết nối bằng http.ErrAbortHandler.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
 			v := recover()
 			if v == nil {
@@ -90,9 +100,12 @@ func Recover(next http.Handler) http.Handler {
 				panic(v)
 			}
 			slog.Error("panic", "panic", v, "trace_id", TraceID(r.Context()))
+			if sw.status != 0 {
+				panic(http.ErrAbortHandler)
+			}
 			WriteProblem(w, r, nil)
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(sw, r)
 	})
 }
 

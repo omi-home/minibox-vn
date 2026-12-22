@@ -47,9 +47,11 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 	var mbe *http.MaxBytesError
 	switch {
 	case errors.As(err, &ae):
-		p.Status, p.Code, p.Detail = statusOf(ae.Kind), ae.Code, ae.Detail
+		if s := statusOf(ae.Kind); s != http.StatusInternalServerError {
+			p.Status, p.Code, p.Detail = s, ae.Code, ae.Detail
+		}
 	case errors.As(err, &mbe):
-		p.Status, p.Code = http.StatusRequestEntityTooLarge, "payload_too_large"
+		p.Status, p.Code = http.StatusRequestEntityTooLarge, "request_too_large"
 	}
 	p.Type = "urn:minibox:error:" + p.Code
 	p.Title = http.StatusText(p.Status)
