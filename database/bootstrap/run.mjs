@@ -76,11 +76,15 @@ export async function bootstrap(env, secretsDir, exec = psqlExec) {
   if (!ENVS.includes(env)) throw new Error(`env phải là ${ENVS.join("|")}, nhận được "${env}"`);
   await ensurePasswords(secretsDir, ROLES);
   let sql = await readFile(path.join(here, "bootstrap.sql"), "utf8");
+  const passwords = [];
   for (const role of ROLES) {
-    const pw = (await readFile(path.join(secretsDir, `${role}.password`), "utf8")).trim();
-    // Verifier chỉ có [A-Za-z0-9+/=$:-]: an toàn trong chuỗi SQL.
-    sql += `\nALTER ROLE ${role} PASSWORD '${scramVerifier(pw)}';\n`;
+    const name = `${role}.password`;
+    const pw = (await readFile(path.join(secretsDir, name), "utf8")).replace(/\n$/, "");
+    if (!/^[A-Za-z0-9_-]{43,}$/.test(pw)) throw new Error(`file mật khẩu không hợp lệ: ${name}`);
+    passwords.push([role, pw]);
   }
+  // Verifier chỉ có [A-Za-z0-9+/=$:-]: an toàn trong chuỗi SQL.
+  for (const [role, pw] of passwords) sql += `\nALTER ROLE ${role} PASSWORD '${scramVerifier(pw)}';\n`;
   const args = [
     "exec", "-i", `minibox-${env}-database-postgres`,
     "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "minibox",

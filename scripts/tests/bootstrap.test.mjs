@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ensurePasswords, bootstrap, scramVerifier, secretsDirFromArgs, ROLES } from "../../database/bootstrap/run.mjs";
@@ -66,4 +66,18 @@ test("--secrets thiếu giá trị thì báo lỗi", () => {
   assert.throws(() => secretsDirFromArgs("dev", ["--secrets"]), /cần thư mục sau --secrets/);
   assert.throws(() => secretsDirFromArgs("dev", ["--secrets", "--x"]), /cần thư mục sau --secrets/);
   assert.equal(secretsDirFromArgs("dev", ["--secrets", "/x"]), "/x");
+});
+
+test("file mật khẩu rỗng hoặc ngắn bị từ chối, không gọi exec", async () => {
+  for (const bad of ["", "\n", "ngan", "a".repeat(42)]) {
+    const dir = await tmp();
+    await ensurePasswords(dir, ROLES);
+    await writeFile(path.join(dir, "farm_app.password"), bad);
+    let called = false;
+    await assert.rejects(
+      bootstrap("dev", dir, async () => ((called = true), 0)),
+      (e) => e.message.includes("farm_app.password") && !e.message.includes("ngan"),
+    );
+    assert.equal(called, false);
+  }
 });
