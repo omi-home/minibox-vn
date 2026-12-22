@@ -81,7 +81,8 @@ test("stackDown chỉ xóa volume khi được yêu cầu", async () => {
     const { deps } = fakeDeps();
     await stackDown({ project: "minibox-x", volumes }, deps);
     const { args } = deps.calls[0];
-    assert.deepEqual(args.slice(0, 4), ["compose", "-p", "minibox-x", "down"]);
+    assert.deepEqual(args.slice(0, 3), ["compose", "-p", "minibox-x"]);
+    assert.ok(args.includes("down"));
     assert.equal(args.includes("--volumes"), volumes);
   }
 });
@@ -101,7 +102,9 @@ test("reset chỉ nhắm project minibox-vn-dev", async () => {
   let asked = false;
   await reset(["--yes", "-p", "minibox-e2e", "--project", "khac"], { ...deps, ask: async () => ((asked = true), "y") });
   assert.equal(asked, false);
-  assert.deepEqual(deps.calls.map((c) => c.args.slice(0, 4)), [["compose", "-p", "minibox-vn-dev", "down"]]);
+  assert.equal(deps.calls.length, 1);
+  assert.deepEqual(deps.calls[0].args.slice(0, 3), ["compose", "-p", "minibox-vn-dev"]);
+  assert.ok(deps.calls[0].args.includes("down"));
   assert.ok(deps.calls[0].args.includes("--volumes"));
 });
 
@@ -135,5 +138,29 @@ test("reset không bao giờ nhắm project minibox-dev của repo cũ", async (
       assert.equal(args[args.indexOf("-p") + 1], "minibox-vn-dev");
       assert.ok(!args.includes("minibox-dev"));
     }
+  }
+});
+
+/** composeFileArgs trả các đường dẫn đi sau cờ `-f`. */
+const composeFileArgs = (args) => args.flatMap((a, i) => (args[i - 1] === "-f" ? [a] : []));
+
+test("down, reset và create-owner truyền file compose tuyệt đối và env của stack", async () => {
+  const runs = [
+    (deps) => stackDown({ project: "minibox-x", volumes: false }, deps),
+    (deps) => reset(["--yes"], deps),
+    (deps) => main(["down"], deps),
+    (deps) => main(["create-owner", "chu@minibox.vn"], deps),
+  ];
+  for (const go of runs) {
+    const { deps } = fakeDeps();
+    await go(deps);
+    const { args, opts } = deps.calls[0];
+    const files = composeFileArgs(args);
+    assert.equal(files.length, 2);
+    assert.ok(files.every((f) => path.isAbsolute(f)));
+    assert.match(files[0], /deploy[\\/]compose\.yaml$/);
+    assert.match(files[1], /deploy[\\/]dev[\\/]compose\.yaml$/);
+    assert.ok(args.indexOf("-f") < args.indexOf(args.includes("down") ? "down" : "exec"));
+    assert.ok(opts.env.SECRETS_DIR && opts.env.ADMIN_PORT && opts.env.POSTGRES_PORT && opts.env.COMPOSE_PROJECT_NAME);
   }
 });

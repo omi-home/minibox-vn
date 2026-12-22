@@ -119,8 +119,9 @@ export async function stackUp(options, deps = {}) {
  */
 export async function stackDown({ project, volumes }, deps = {}) {
   const d = { ...defaultDeps, ...deps };
-  const args = ["compose", "-p", project, "down", "--remove-orphans", ...(volumes ? ["--volumes"] : [])];
-  if ((await d.run("docker", args)) !== 0) throw new Error(`không dừng được ${project}`);
+  // Cổng và thư mục secret chỉ để compose nội suy được file; `down` không dùng chúng.
+  const args = ["compose", "-p", project, ...composeFiles(), "down", "--remove-orphans", ...(volumes ? ["--volumes"] : [])];
+  if ((await d.run("docker", args, { env: stackEnv({ ...DEV, project }) })) !== 0) throw new Error(`không dừng được ${project}`);
 }
 
 /**
