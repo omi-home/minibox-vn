@@ -9,6 +9,8 @@ node_modules/
 dist/
 bin/
 coverage/
+playwright-report/
+test-results/
 
 # Logs, OS and editor files
 *.log
