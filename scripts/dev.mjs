@@ -37,8 +37,10 @@ export function imageTag(env, envFileText) {
     const m = /^\s*MINIBOX_TAG\s*=\s*(.*?)\s*$/.exec(line);
     if (m) {
       // Giá trị không quote: comment nội dòng (`v2  # note`) không thuộc giá trị, như Compose.
-      let v = m[1].replace(/^(["'])(.*)\1$/, "$2");
-      if (!/^["']/.test(m[1])) v = v.replace(/\s+#.*$/, "").trim();
+      // Giá trị quote kèm comment (`"v2" # note`): lấy phần trong quote, bỏ comment sau dấu đóng.
+      const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(m[1].trim());
+      let v = quoted ? quoted[2] : m[1];
+      if (!quoted) v = v.replace(/\s+#.*$/, "").trim();
       if (v) return v;
     }
   }

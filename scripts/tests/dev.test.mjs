@@ -179,6 +179,8 @@ test("imageTag bỏ comment nội dòng sau giá trị không quote, như Compos
   assert.equal(imageTag({}, "MINIBOX_TAG=v2 #note\n"), "v2");
   assert.equal(imageTag({}, "MINIBOX_TAG='v2 #kept'\n"), "v2 #kept");
   assert.equal(imageTag({}, "MINIBOX_TAG=v2\n"), "v2");
+  assert.equal(imageTag({}, 'MINIBOX_TAG="v2" # note\n'), "v2");
+  assert.equal(imageTag({}, "MINIBOX_TAG='v2' # note\n"), "v2");
 });
 
 test("up dựng image đúng tag mà stack chạy", async () => {
