@@ -66,7 +66,7 @@ function psqlExec(args, input) {
 
 /**
  * bootstrap tạo mật khẩu còn thiếu, rồi đẩy bootstrap.sql và lệnh đặt mật khẩu role
- * qua stdin vào psql của container `minibox-<env>-database-postgres`.
+ * qua stdin vào psql của container `minibox-vn-<env>-database-postgres`.
  * @param {string} env
  * @param {string} secretsDir
  * @param {(args: string[], input: string) => Promise<number>} [exec]
@@ -86,7 +86,7 @@ export async function bootstrap(env, secretsDir, exec = psqlExec) {
   // Verifier chỉ có [A-Za-z0-9+/=$:-]: an toàn trong chuỗi SQL.
   for (const [role, pw] of passwords) sql += `\nALTER ROLE ${role} PASSWORD '${scramVerifier(pw)}';\n`;
   const args = [
-    "exec", "-i", `minibox-${env}-database-postgres`,
+    "exec", "-i", `minibox-vn-${env}-database-postgres`,
     "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "minibox",
   ];
   if ((await exec(args, sql)) !== 0) throw new Error("psql thất bại");

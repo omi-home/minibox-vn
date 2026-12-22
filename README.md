@@ -10,7 +10,7 @@ Cần Docker (có Compose v2) và Node. Một lệnh dựng image rồi dựng c
 node scripts/dev.mjs            # = up: dựng image, PostgreSQL, bootstrap, migrate, các service
 node scripts/dev.mjs create-owner <email>   # in link kích hoạt chủ shop
 node scripts/dev.mjs down       # dừng stack, giữ dữ liệu
-node scripts/dev.mjs reset      # xóa stack và dữ liệu của project minibox-dev (hỏi trước; --yes để bỏ qua)
+node scripts/dev.mjs reset      # xóa stack và dữ liệu của project minibox-vn-dev (hỏi trước; --yes để bỏ qua)
 ```
 
 - Admin: http://localhost:3101

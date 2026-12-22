@@ -92,23 +92,23 @@ test("reset không có --yes thì hỏi; trả lời khác có thì không xóa"
   const ok = await reset([], { ...deps, ask: async (q) => (asked.push(q), "không") });
   assert.equal(ok, false);
   assert.equal(asked.length, 1);
-  assert.match(asked[0], /minibox-dev/);
+  assert.match(asked[0], /minibox-vn-dev/);
   assert.equal(deps.calls.length, 0);
 });
 
-test("reset chỉ nhắm project minibox-dev", async () => {
+test("reset chỉ nhắm project minibox-vn-dev", async () => {
   const { deps } = fakeDeps();
   let asked = false;
   await reset(["--yes", "-p", "minibox-e2e", "--project", "khac"], { ...deps, ask: async () => ((asked = true), "y") });
   assert.equal(asked, false);
-  assert.deepEqual(deps.calls.map((c) => c.args.slice(0, 4)), [["compose", "-p", "minibox-dev", "down"]]);
+  assert.deepEqual(deps.calls.map((c) => c.args.slice(0, 4)), [["compose", "-p", "minibox-vn-dev", "down"]]);
   assert.ok(deps.calls[0].args.includes("--volumes"));
 });
 
-test("reset được xác nhận thì xóa volume của minibox-dev", async () => {
+test("reset được xác nhận thì xóa volume của minibox-vn-dev", async () => {
   const { deps } = fakeDeps();
   assert.equal(await reset([], { ...deps, ask: async () => "y" }), true);
-  assert.deepEqual(deps.calls[0].args.slice(0, 3), ["compose", "-p", "minibox-dev"]);
+  assert.deepEqual(deps.calls[0].args.slice(0, 3), ["compose", "-p", "minibox-vn-dev"]);
 });
 
 test("lệnh lạ hoặc create-owner thiếu email trả mã 2", async () => {
@@ -118,11 +118,22 @@ test("lệnh lạ hoặc create-owner thiếu email trả mã 2", async () => {
   assert.equal(deps.calls.length, 0);
 });
 
-test("create-owner gọi identity --create-owner trong project minibox-dev", async () => {
+test("create-owner gọi identity --create-owner trong project minibox-vn-dev", async () => {
   const { deps } = fakeDeps();
   assert.equal(await main(["create-owner", "chu@minibox.vn"], deps), 0);
   const { args } = deps.calls[0];
-  assert.deepEqual(args.slice(0, 3), ["compose", "-p", "minibox-dev"]);
+  assert.deepEqual(args.slice(0, 3), ["compose", "-p", "minibox-vn-dev"]);
   assert.ok(args.includes("identity"));
   assert.deepEqual(args.slice(-3), ["--create-owner", "--email", "chu@minibox.vn"]);
+});
+
+test("reset không bao giờ nhắm project minibox-dev của repo cũ", async () => {
+  for (const argv of [["--yes"], ["--yes", "-p", "minibox-dev"], ["--yes", "--project", "minibox-dev"]]) {
+    const { deps } = fakeDeps();
+    await reset(argv, { ...deps, ask: async () => "y" });
+    for (const { args } of deps.calls) {
+      assert.equal(args[args.indexOf("-p") + 1], "minibox-vn-dev");
+      assert.ok(!args.includes("minibox-dev"));
+    }
+  }
 });

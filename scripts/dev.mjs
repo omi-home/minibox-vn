@@ -10,7 +10,7 @@ import { run } from "./lib/run.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** DEV_PROJECT là project compose của môi trường dev; `reset` chỉ nhắm project này. */
-export const DEV_PROJECT = "minibox-dev";
+export const DEV_PROJECT = "minibox-vn-dev";
 
 /** DEV là cấu hình stack dev: admin ở http://localhost:3101, PostgreSQL ở 127.0.0.1:5433. */
 export const DEV = {
@@ -47,7 +47,7 @@ function stackEnv({ project, ports, secretsDir }, extra = {}) {
 
 /**
  * psqlInto trả hàm exec cho `bootstrap`: chạy docker, đưa SQL qua stdin, và đổi
- * container `minibox-dev-database-postgres` thành container của project.
+ * container `minibox-vn-dev-database-postgres` thành container của project.
  * @param {string} project
  * @returns {(args: string[], input: string) => Promise<number>}
  */
@@ -124,7 +124,7 @@ export async function stackDown({ project, volumes }, deps = {}) {
 }
 
 /**
- * reset xóa stack và dữ liệu của project minibox-dev (không nhận project khác).
+ * reset xóa stack và dữ liệu của project minibox-vn-dev (không nhận project khác).
  * Không có `--yes` thì hỏi trước; trả false khi người dùng không đồng ý.
  * @param {string[]} argv
  * @param {Partial<typeof defaultDeps>} [deps]

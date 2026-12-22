@@ -41,7 +41,7 @@ test("SQL qua stdin chỉ chứa verifier SCRAM; mật khẩu rõ không có ở
   assert.equal(ROLES.length, 24);
   assert.equal(calls.length, 1);
   const { args, input } = calls[0];
-  assert.ok(args.includes("minibox-dev-database-postgres"));
+  assert.ok(args.includes("minibox-vn-dev-database-postgres"));
   for (const role of ROLES) {
     const pw = (await readFile(path.join(dir, `${role}.password`), "utf8")).trim();
     assert.ok(!input.includes(pw), `stdin chứa mật khẩu rõ của ${role}`);
@@ -79,5 +79,13 @@ test("file mật khẩu rỗng hoặc ngắn bị từ chối, không gọi exec
       (e) => e.message.includes("farm_app.password") && !e.message.includes("ngan"),
     );
     assert.equal(called, false);
+  }
+});
+
+test("container mặc định là minibox-vn-<env>-database-postgres", async () => {
+  for (const env of ["dev", "staging", "production"]) {
+    const calls = [];
+    await bootstrap(env, await tmp(), async (args) => (calls.push(args), 0));
+    assert.ok(calls[0].includes(`minibox-vn-${env}-database-postgres`), env);
   }
 });
