@@ -58,7 +58,7 @@ type server struct{ deps Deps }
 // theo hợp đồng OpenAPI nhúng trong gói gen trước khi tới handler. Mọi response có Cache-Control: no-store.
 // Hợp đồng nhúng hỏng là lỗi lập trình nên NewHandler panic.
 func NewHandler(deps Deps) http.Handler {
-	spec, err := gen.GetSwagger()
+	spec, err := gen.GetSpec()
 	if err != nil {
 		panic("bff-admin api: đọc OpenAPI: " + err.Error())
 	}
