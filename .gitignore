@@ -16,3 +16,6 @@ coverage/
 Thumbs.db
 .idea/
 .vscode/
+
+# Secrets của stack theo môi trường
+deploy/*/secrets/

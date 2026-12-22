@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ensurePasswords, bootstrap, ROLES } from "../../database/bootstrap/run.mjs";
+import { ensurePasswords, bootstrap, scramVerifier, secretsDirFromArgs, ROLES } from "../../database/bootstrap/run.mjs";
 
 const tmp = () => mkdtemp(path.join(os.tmpdir(), "bootstrap-"));
 
@@ -34,7 +34,7 @@ test("gọi lần hai không đổi file", async () => {
   assert.equal(await readFile(path.join(dir, "a_app.password"), "utf8"), first);
 });
 
-test("mật khẩu đi qua stdin, không nằm trong tham số dòng lệnh", async () => {
+test("SQL qua stdin chỉ chứa verifier SCRAM; mật khẩu rõ không có ở stdin lẫn tham số", async () => {
   const dir = await tmp();
   const calls = [];
   await bootstrap("dev", dir, async (args, input) => (calls.push({ args, input }), 0));
@@ -44,7 +44,8 @@ test("mật khẩu đi qua stdin, không nằm trong tham số dòng lệnh", as
   assert.ok(args.includes("minibox-dev-database-postgres"));
   for (const role of ROLES) {
     const pw = (await readFile(path.join(dir, `${role}.password`), "utf8")).trim();
-    assert.ok(input.includes(pw), `stdin thiếu mật khẩu ${role}`);
+    assert.ok(!input.includes(pw), `stdin chứa mật khẩu rõ của ${role}`);
+    assert.match(input, new RegExp(`ALTER ROLE ${role} PASSWORD .SCRAM-SHA-256\\$4096:`));
     assert.ok(!args.join(" ").includes(pw));
   }
   assert.match(input, /CREATE SCHEMA IF NOT EXISTS extensions/);
@@ -52,4 +53,17 @@ test("mật khẩu đi qua stdin, không nằm trong tham số dòng lệnh", as
 
 test("psql lỗi thì bootstrap báo lỗi", async () => {
   await assert.rejects(bootstrap("dev", await tmp(), async () => 2), /psql/);
+});
+
+test("scramVerifier khớp vector RFC 7677", () => {
+  assert.equal(
+    scramVerifier("pencil", Buffer.from("W22ZaJ0SNY7soEsUEjb6gQ==", "base64")),
+    "SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=:wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU=",
+  );
+});
+
+test("--secrets thiếu giá trị thì báo lỗi", () => {
+  assert.throws(() => secretsDirFromArgs("dev", ["--secrets"]), /cần thư mục sau --secrets/);
+  assert.throws(() => secretsDirFromArgs("dev", ["--secrets", "--x"]), /cần thư mục sau --secrets/);
+  assert.equal(secretsDirFromArgs("dev", ["--secrets", "/x"]), "/x");
 });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -34,6 +34,22 @@ export async function ensurePasswords(dir, roles) {
   }
 }
 
+/**
+ * scramVerifier dựng verifier SCRAM-SHA-256 của PostgreSQL (RFC 5802/7677) để
+ * `ALTER ROLE ... PASSWORD` không bao giờ nhận mật khẩu rõ.
+ * @param {string} password
+ * @param {Buffer} [salt] 16 byte ngẫu nhiên khi bỏ trống
+ * @param {number} [iterations]
+ * @returns {string}
+ */
+export function scramVerifier(password, salt = randomBytes(16), iterations = 4096) {
+  const hmac = (key, msg) => createHmac("sha256", key).update(msg).digest();
+  const salted = pbkdf2Sync(password.normalize("NFKC"), salt, iterations, 32, "sha256");
+  const stored = createHash("sha256").update(hmac(salted, "Client Key")).digest();
+  const server = hmac(salted, "Server Key");
+  return `SCRAM-SHA-256$${iterations}:${salt.toString("base64")}$${stored.toString("base64")}:${server.toString("base64")}`;
+}
+
 /** psqlExec chạy `docker exec -i ... psql`, đưa SQL qua stdin; trả mã thoát. */
 function psqlExec(args, input) {
   return new Promise((resolve) => {
@@ -62,9 +78,8 @@ export async function bootstrap(env, secretsDir, exec = psqlExec) {
   let sql = await readFile(path.join(here, "bootstrap.sql"), "utf8");
   for (const role of ROLES) {
     const pw = (await readFile(path.join(secretsDir, `${role}.password`), "utf8")).trim();
-    // base64url chỉ có [A-Za-z0-9_-]: an toàn trong chuỗi SQL.
-    if (!/^[A-Za-z0-9_-]+$/.test(pw)) throw new Error(`mật khẩu của ${role} không phải base64url`);
-    sql += `\nALTER ROLE ${role} PASSWORD '${pw}';\n`;
+    // Verifier chỉ có [A-Za-z0-9+/=$:-]: an toàn trong chuỗi SQL.
+    sql += `\nALTER ROLE ${role} PASSWORD '${scramVerifier(pw)}';\n`;
   }
   const args = [
     "exec", "-i", `minibox-${env}-database-postgres`,
@@ -73,12 +88,23 @@ export async function bootstrap(env, secretsDir, exec = psqlExec) {
   if ((await exec(args, sql)) !== 0) throw new Error("psql thất bại");
 }
 
+/**
+ * secretsDirFromArgs lấy thư mục sau `--secrets`; mặc định `deploy/<env>/secrets`.
+ * @param {string} env
+ * @param {string[]} rest
+ * @returns {string}
+ */
+export function secretsDirFromArgs(env, rest) {
+  const i = rest.indexOf("--secrets");
+  if (i < 0) return path.resolve(here, "..", "..", "deploy", String(env), "secrets");
+  if (!rest[i + 1] || rest[i + 1].startsWith("--")) throw new Error("cần thư mục sau --secrets");
+  return rest[i + 1];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [env, ...rest] = process.argv.slice(2);
-  const i = rest.indexOf("--secrets");
-  const dir = i >= 0 ? rest[i + 1] : path.resolve(here, "..", "..", "deploy", String(env), "secrets");
   try {
-    await bootstrap(env, dir);
+    await bootstrap(env, secretsDirFromArgs(env, rest));
   } catch (e) {
     console.error(e.message);
     process.exit(1);
