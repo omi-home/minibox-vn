@@ -54,10 +54,15 @@ const runners = {
       ? run(process.execPath, ["scripts/contracts.mjs"], { cwd: root })
       : null,
   go: goTests,
-  frontend: () =>
-    existsSync(at("src", "frontend", "package.json"))
-      ? run("pnpm", ["-r", "test"], { cwd: at("src", "frontend") })
-      : null,
+  frontend: async () => {
+    const cwd = at("src", "frontend");
+    if (!existsSync(at("src", "frontend", "package.json"))) return null;
+    for (const args of [["install", "--frozen-lockfile"], ["-r", "--if-present", "lint"], ["-r", "--if-present", "typecheck"], ["-r", "test"]]) {
+      const code = await run("pnpm", args, { cwd });
+      if (code !== 0) return code;
+    }
+    return 0;
+  },
   e2e: () =>
     existsSync(at("scripts", "e2e.mjs")) ? run(process.execPath, ["scripts/e2e.mjs"], { cwd: root }) : null,
 };
