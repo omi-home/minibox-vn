@@ -43,7 +43,7 @@ test("changedFiles trả file đổi, thêm và đổi tên", async () => {
   }
 });
 
-test("--ci ghi groups=[\"go\"] vào $GITHUB_OUTPUT", () => {
+test("--ci ghi groups=[\"go\",\"e2e\"] vào $GITHUB_OUTPUT", () => {
   const dir = fixture();
   git(dir, "checkout", "-q", "base");
   git(dir, "checkout", "-q", "-b", "go-only");
@@ -58,7 +58,7 @@ test("--ci ghi groups=[\"go\"] vào $GITHUB_OUTPUT", () => {
     env: { ...process.env, GITHUB_OUTPUT: out },
   });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(out, "utf8").trim(), 'groups=["go"]');
+  assert.equal(readFileSync(out, "utf8").trim(), 'groups=["go","e2e"]');
 });
 
 test("base không tồn tại thì chọn mọi nhóm", () => {
