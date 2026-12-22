@@ -36,20 +36,30 @@ export function imageTag(env, envFileText) {
   for (const line of envFileText.split(/\r?\n/)) {
     const m = /^\s*MINIBOX_TAG\s*=\s*(.*?)\s*$/.exec(line);
     if (m) {
-      const v = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      // Giá trị không quote: comment nội dòng (`v2  # note`) không thuộc giá trị, như Compose.
+      let v = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      if (!/^["']/.test(m[1])) v = v.replace(/\s+#.*$/, "").trim();
       if (v) return v;
     }
   }
   return "latest";
 }
 
-/** currentTag là tag image của stack dev trên máy này. */
-function currentTag() {
+/**
+ * currentTag là tag image mà stack trên máy này chạy: shell, rồi `deploy/dev/.env`, mặc định `latest`.
+ * Mọi nơi dựng image hoặc đặt `MINIBOX_TAG` cho compose đều lấy qua đây để luôn khớp nhau.
+ * @returns {string}
+ */
+export function currentTag() {
   return imageTag(process.env, existsSync(ENV_FILE) ? readFileSync(ENV_FILE, "utf8") : "");
 }
 
-/** composeFiles trả cờ `-f` của hai lớp compose và `--env-file` khi có deploy/dev/.env. */
-function composeFiles() {
+/**
+ * composeFiles trả cờ `-f` của hai lớp compose và `--env-file` khi có deploy/dev/.env.
+ * Export để runner khác (vd. E2E) dùng cùng một bộ file compose với stack dev.
+ * @returns {string[]}
+ */
+export function composeFiles() {
   return [
     "-f", path.join(root, "deploy", "compose.yaml"),
     "-f", path.join(root, "deploy", "dev", "compose.yaml"),
@@ -57,8 +67,14 @@ function composeFiles() {
   ];
 }
 
-/** stackEnv là biến môi trường compose dùng để nội suy file. */
-function stackEnv({ project, ports, secretsDir }, extra = {}) {
+/**
+ * stackEnv là biến môi trường compose dùng để nội suy file.
+ * Export để runner khác dựng cùng một bộ biến (project, cổng, thư mục secret, tag) với `stackUp`/`stackDown`.
+ * @param {{project: string, ports: {admin: number, postgres: number}, secretsDir: string}} options
+ * @param {NodeJS.ProcessEnv} [extra]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function stackEnv({ project, ports, secretsDir }, extra = {}) {
   return {
     ...process.env,
     COMPOSE_PROJECT_NAME: project,

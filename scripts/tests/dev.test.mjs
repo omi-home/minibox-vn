@@ -174,6 +174,13 @@ test("imageTag: shell trước, rồi deploy/dev/.env, mặc định latest", ()
   assert.equal(imageTag({}, "# MINIBOX_TAG=khong\n"), "latest");
 });
 
+test("imageTag bỏ comment nội dòng sau giá trị không quote, như Compose; giá trị quote giữ nguyên", () => {
+  assert.equal(imageTag({}, "MINIBOX_TAG=v2  # note\n"), "v2");
+  assert.equal(imageTag({}, "MINIBOX_TAG=v2 #note\n"), "v2");
+  assert.equal(imageTag({}, "MINIBOX_TAG='v2 #kept'\n"), "v2 #kept");
+  assert.equal(imageTag({}, "MINIBOX_TAG=v2\n"), "v2");
+});
+
 test("up dựng image đúng tag mà stack chạy", async () => {
   const saved = process.env.MINIBOX_TAG;
   process.env.MINIBOX_TAG = "thu-1";
