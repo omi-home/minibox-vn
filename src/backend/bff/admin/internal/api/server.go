@@ -30,6 +30,9 @@ const (
 	maxIdentityBody = 64 << 10
 )
 
+// meTimeout giới hạn lần gọi GET /me khi đọc phiên; biến để test rút ngắn.
+var meTimeout = 2 * time.Second
+
 var (
 	errInvalidRequest = apperr.New(apperr.Validation, "invalid_request", "Yêu cầu không hợp lệ.")
 	errRouteNotFound  = apperr.New(apperr.NotFound, "not_found", "Không tìm thấy đường dẫn.")
@@ -219,7 +222,8 @@ func (s *server) Logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetSession trả trạng thái phiên: làm mới access token khi cần, phiên hết hạn thì xóa cookie
-// và trả anonymous; identity lỗi thì trả 503 và giữ nguyên cookie.
+// và trả anonymous. Cặp token vừa xoay luôn được ghi vào cookie ngay sau khi làm mới, kể cả khi
+// bước sau lỗi; identity lỗi thì trả 503 và không bao giờ xóa phiên.
 func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.deps.Sessions.Read(r)
 	if !ok {
@@ -239,8 +243,18 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, r, err)
 		return
 	}
+	if changed {
+		if err := s.deps.Sessions.Write(w, fresh); err != nil {
+			slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
+			httpx.WriteProblem(w, r, err)
+			return
+		}
+	}
 
-	resp, err := s.deps.Identity.GetMe(r.Context(), func(_ context.Context, req *http.Request) error {
+	// Giới hạn riêng cho GET /me: app admin chỉ chờ 3 giây.
+	ctx, cancel := context.WithTimeout(r.Context(), meTimeout)
+	defer cancel()
+	resp, err := s.deps.Identity.GetMe(ctx, func(_ context.Context, req *http.Request) error {
 		req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
 		return nil
 	})
@@ -262,13 +276,6 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, r, err)
 		return
 	}
-	if changed {
-		if err := s.deps.Sessions.Write(w, fresh); err != nil {
-			slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
-			httpx.WriteProblem(w, r, err)
-			return
-		}
-	}
 	writeSession(w, gen.Session{State: gen.SignedIn, User: &gen.User{
 		Id:          me.Id,
 		Email:       me.Email,
@@ -277,8 +284,9 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-// anonymous xóa cookie phiên rồi trả state anonymous.
+// anonymous xóa cookie phiên rồi trả state anonymous; cookie vừa ghi trong request này bị bỏ.
 func (s *server) anonymous(w http.ResponseWriter) {
+	w.Header().Del("Set-Cookie")
 	s.deps.Sessions.Clear(w)
 	writeSession(w, gen.Session{State: gen.Anonymous})
 }

@@ -531,3 +531,51 @@ func TestRejectsInvalidRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionKeepsRotatedPairWhenMeFails(t *testing.T) {
+	cases := map[string]func(http.ResponseWriter, *http.Request){
+		"me lỗi": failing,
+		"me quá chậm": func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		},
+	}
+	for name, h := range cases {
+		t.Run(name, func(t *testing.T) {
+			prev := meTimeout
+			meTimeout = 50 * time.Millisecond
+			t.Cleanup(func() { meTimeout = prev })
+			e := newEnv(t)
+			e.f.set("GET /me", h)
+			d := freshData()
+			d.AccessTokenExpiresAt = time.Now().Add(-time.Minute)
+			res := e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, d)))
+			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+			c := sessionCookie(res)
+			if c == nil || c.Value == "" {
+				t.Fatalf("cặp token mới phải được ghi vào cookie, có %+v", c)
+			}
+			if n := len(res.Header.Values("Set-Cookie")); n != 1 {
+				t.Errorf("Set-Cookie %d lần", n)
+			}
+			req := httptest.NewRequest("GET", "/", nil)
+			req.AddCookie(c)
+			got, ok := e.codec.Read(req)
+			if !ok || got.AccessToken != "AT-new" || got.RefreshToken != "RT-new" {
+				t.Errorf("cookie = %+v, ok = %v", got, ok)
+			}
+		})
+	}
+}
+
+func TestSessionRotatedThenRejectedClearsOnce(t *testing.T) {
+	e := newEnv(t)
+	e.f.set("GET /me", func(w http.ResponseWriter, _ *http.Request) { problem(w, http.StatusUnauthorized, "unauthorized") })
+	d := freshData()
+	d.AccessTokenExpiresAt = time.Now().Add(-time.Minute)
+	res := e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, d)))
+	wantSession(t, res, "anonymous")
+	wantCleared(t, res)
+	if n := len(res.Header.Values("Set-Cookie")); n != 1 {
+		t.Errorf("Set-Cookie %d lần", n)
+	}
+}
