@@ -100,7 +100,7 @@ func (r *Refresher) refresh(ctx context.Context, refreshToken string) (Data, err
 	if err != nil {
 		return Data{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
