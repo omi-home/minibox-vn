@@ -1,0 +1,82 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+var validKey = base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+
+func exec(args ...string) (code int, stderr string) {
+	var o, e bytes.Buffer
+	code = run(context.Background(), args, &o, &e)
+	return code, e.String()
+}
+
+func setConfig(t *testing.T, url, origin, key string) {
+	t.Helper()
+	t.Setenv("IDENTITY_URL", url)
+	t.Setenv("ADMIN_ORIGIN", origin)
+	t.Setenv("ADMIN_SESSION_KEY", key)
+}
+
+func TestMissingConfigNamesEveryVariable(t *testing.T) {
+	setConfig(t, "", "", "")
+	code, errOut := exec()
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	for _, name := range []string{"IDENTITY_URL", "ADMIN_ORIGIN", "ADMIN_SESSION_KEY"} {
+		if !strings.Contains(errOut, name) {
+			t.Errorf("stderr %q không nêu %s", errOut, name)
+		}
+	}
+}
+
+func TestBadSessionKeyExits(t *testing.T) {
+	for name, key := range map[string]string{
+		"không phải base64": "!!!không-phải-base64!!!",
+		"thiếu byte":        base64.StdEncoding.EncodeToString(make([]byte, 16)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			setConfig(t, "http://identity:8080", "https://admin.minibox.test", key)
+			code, errOut := exec()
+			if code != 1 || !strings.Contains(errOut, "ADMIN_SESSION_KEY") {
+				t.Fatalf("code = %d, stderr = %q", code, errOut)
+			}
+			if strings.Contains(errOut, key) {
+				t.Errorf("stderr lộ khóa: %q", errOut)
+			}
+		})
+	}
+}
+
+func TestBadFlagExits(t *testing.T) {
+	if code, _ := exec("--khong-co"); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestHandlerFromConfigServesSession(t *testing.T) {
+	setConfig(t, "http://127.0.0.1:1", "https://admin.minibox.test", validKey)
+	h, err := newHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/session", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"anonymous"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("logout không Origin: %d", rec.Code)
+	}
+}
