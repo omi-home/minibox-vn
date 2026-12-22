@@ -176,8 +176,8 @@ func TestVerifyClockSkew(t *testing.T) {
 		issued time.Time
 		ok     bool
 	}{
-		{"iat sớm hơn 2 giây", now.Add(2 * time.Second), true},
-		{"iat sớm hơn 10 giây", now.Add(10 * time.Second), false},
+		{"iat muộn hơn 2 giây", now.Add(2 * time.Second), true},
+		{"iat muộn hơn 10 giây", now.Add(10 * time.Second), false},
 		{"hết hạn 3 giây trước", now.Add(-5*time.Minute - 3*time.Second), true},
 		{"hết hạn 10 giây trước", now.Add(-5*time.Minute - 10*time.Second), false},
 	}

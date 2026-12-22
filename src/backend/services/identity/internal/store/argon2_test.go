@@ -45,8 +45,8 @@ func TestArgon2HashFormat(t *testing.T) {
 	}
 }
 
-// TestArgon2VerifyFixture bắt lỗi Verify không đọc được hash do công cụ khác tạo.
-// Fixture độc lập (RFC 9106, Argon2id v=19): password "password", muối 0x00..0x0f,
+// TestArgon2VerifyFixture bắt lỗi Verify không đọc được hash không do hasher hiện hành tạo.
+// Fixture độc lập (Argon2id v=19): password "password", muối 0x00..0x0f,
 // t=3, m=65536 KiB (đúng 64 MiB), p=4, khóa 32 byte bd4ace85…20fd58.
 // Khóa chứa '+' và '/' nên chỉ giải được bằng RawStdEncoding, không phải URL encoding.
 func TestArgon2VerifyFixture(t *testing.T) {

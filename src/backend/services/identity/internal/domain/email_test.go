@@ -54,6 +54,9 @@ func TestNormalizeEmailInvalid(t *testing.T) {
 		strings.Repeat("a", 60) + "@" + strings.Repeat("a", 200) + ".vn",
 		"chu@minibox_vn.vn",
 		"chu@[127.0.0.1]",
+		"chu@a-.vn",
+		"chu@sub.-minibox.vn",
+		"chu@" + strings.Repeat("a", 64) + ".vn",
 	}
 	for _, tc := range cases {
 		_, err := domain.NormalizeEmail(tc)

@@ -142,4 +142,12 @@ func TestRequestLogSkipsHealth(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Fatalf("health bị log: %s", logs.String())
 	}
+
+	for _, p := range []string{"/health/", "/health/live/x", "/health/readyx"} {
+		logs.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", p, nil))
+		if logs.Len() == 0 {
+			t.Fatalf("%s không được bỏ qua log", p)
+		}
+	}
 }

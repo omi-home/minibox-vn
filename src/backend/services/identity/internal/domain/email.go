@@ -12,29 +12,28 @@ import (
 func NormalizeEmail(raw string) (string, error) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	addr, err := mail.ParseAddress(s)
-	if err != nil || addr.Address != s {
-		return "", apperr.New(apperr.Validation, "email_invalid", "Địa chỉ email không hợp lệ.")
-	}
-	if len(s) > 254 {
-		return "", apperr.New(apperr.Validation, "email_invalid", "Địa chỉ email không hợp lệ.")
-	}
 	at := strings.LastIndexByte(s, '@')
-	if at <= 0 || at == len(s)-1 || !validEmailParts(s[:at], s[at+1:]) {
+	if err != nil || addr.Address != s || len(s) > 254 || !validEmailParts(s, at) {
 		return "", apperr.New(apperr.Validation, "email_invalid", "Địa chỉ email không hợp lệ.")
 	}
 	return s, nil
 }
 
-func validEmailParts(local, dom string) bool {
+func validEmailParts(s string, at int) bool {
+	if at <= 0 || at == len(s)-1 {
+		return false
+	}
+	local, dom := s[:at], s[at+1:]
 	if len(local) == 0 || len(local) > 64 || len(dom) == 0 || len(dom) > 253 {
 		return false
 	}
 	if strings.HasPrefix(local, ".") || strings.HasSuffix(local, ".") || strings.Contains(local, "..") {
 		return false
 	}
-	if strings.HasPrefix(dom, ".") || strings.HasSuffix(dom, ".") || strings.HasPrefix(dom, "-") ||
-		strings.HasSuffix(dom, "-") || strings.Contains(dom, "..") {
-		return false
+	for _, label := range strings.Split(dom, ".") {
+		if len(label) == 0 || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
 	}
 	for _, r := range local {
 		if r > 127 || !isAtomChar(r) {

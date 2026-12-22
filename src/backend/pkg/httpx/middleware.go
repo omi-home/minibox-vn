@@ -56,10 +56,10 @@ func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // RequestLog log mỗi request bằng slog.Default: method, path, status, aborted,
 // thời gian và trace_id. Request bị panic được log status 500 với aborted=true
-// rồi panic được ném tiếp. Request tới /health/ không được log. Không log query string, Authorization hay Cookie. Đặt ngoài Recover.
+// rồi panic được ném tiếp. Request tới /health/live và /health/ready không được log. Không log query string, Authorization hay Cookie. Đặt ngoài Recover.
 func RequestLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/health/") {
+		if r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" {
 			next.ServeHTTP(w, r)
 			return
 		}

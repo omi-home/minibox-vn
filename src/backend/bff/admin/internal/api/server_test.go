@@ -553,7 +553,7 @@ func TestSessionRotatedThenRejectedClearsOnce(t *testing.T) {
 	}
 }
 
-func TestHealthIgnoresIdentityOriginAndLogs(t *testing.T) {
+func TestHealthSkipsIdentityOriginAndLog(t *testing.T) {
 	e := newEnv(t)
 	e.f.srv.Close() // identity ngừng: bff vẫn sống
 	var logs bytes.Buffer

@@ -40,7 +40,8 @@ type AccountRepository interface {
 type SessionRepository interface {
 	// Add thêm phiên cùng refresh token đầu tiên.
 	Add(ctx context.Context, s domain.Session, tokenHash []byte) error
-	// ForUpdate đọc và khóa phiên theo băm refresh token; used báo token đã đổi lấy token mới.
+	// ForUpdate đọc và khóa phiên cùng dòng token theo băm refresh token; used báo token đã đổi lấy token mới.
+	// Token được đọc sau khi đã giữ khóa, để lần gọi chờ khóa thấy used mới nhất.
 	// Không thấy token trả apperr.NotFound.
 	ForUpdate(ctx context.Context, tokenHash []byte) (s domain.Session, used bool, err error)
 	// Rotate lưu phiên, đánh dấu oldHash đã dùng và thêm newHash.

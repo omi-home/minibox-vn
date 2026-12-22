@@ -25,7 +25,7 @@ func TestStateDiffReportsMissingColumn(t *testing.T) {
 	}
 }
 
-func TestStateDiffEmptyWhenEqual(t *testing.T) {
+func TestStateDiffEmptyWhenEqualWithoutPrePost(t *testing.T) {
 	diff, err := stateDiff(t, "identity", mapFS(accountSQL, accountSQL))
 	if err != nil || diff != "" {
 		t.Fatalf("hai bên giống nhau nhưng diff = %q, err = %v", diff, err)
@@ -57,11 +57,5 @@ func TestStateDiffRequiresMigrationsAndTables(t *testing.T) {
 				t.Fatal("cần lỗi")
 			}
 		})
-	}
-}
-
-func TestStateDiffAllowsMissingPrePost(t *testing.T) {
-	if _, err := stateDiff(t, "identity", mapFS(accountSQL, accountSQL)); err != nil {
-		t.Fatal(err)
 	}
 }

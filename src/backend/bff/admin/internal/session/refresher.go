@@ -31,6 +31,7 @@ var ErrExpired = errors.New("session: phiên đã hết hạn")
 var ErrUnavailable = errors.New("session: identity không sẵn sàng")
 
 // Refresher làm mới access token sắp hết hạn, gom các lần làm mới đồng thời của cùng một phiên thành một.
+// Các cặp đã làm mới chỉ sống trong một process; shortcut: bff-admin chạy một replica cho tới khi chuyển sang lưu trữ dùng chung.
 type Refresher struct {
 	client  identity.ClientInterface
 	now     func() time.Time

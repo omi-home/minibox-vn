@@ -24,6 +24,36 @@ func TestHealthReady(t *testing.T) {
 	}
 }
 
+func TestHealthRejectsNonGet(t *testing.T) {
+	h := Health(nil)
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{"POST", "/health/live"},
+		{"POST", "/health/ready"},
+		{"PUT", "/health/live"},
+		{"DELETE", "/health/ready"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != 405 {
+			t.Errorf("%s %s: %d, muốn 405", tc.method, tc.path, rec.Code)
+		}
+		if allow := rec.Header().Get("Allow"); allow != "GET, HEAD" {
+			t.Errorf("%s %s: Allow = %q, muốn %q", tc.method, tc.path, allow, "GET, HEAD")
+		}
+	}
+	for _, method := range []string{"GET", "HEAD"} {
+		for _, p := range []string{"/health/live", "/health/ready"} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(method, p, nil))
+			if rec.Code != 200 {
+				t.Errorf("%s %s: %d, muốn 200", method, p, rec.Code)
+			}
+		}
+	}
+}
+
 func TestCheckHealth(t *testing.T) {
 	ok := httptest.NewServer(Health(nil))
 	if err := CheckHealth(context.Background(), ok.URL+"/health/ready"); err != nil {

@@ -41,16 +41,3 @@ func CheckPassword(password string) error {
 	}
 	return nil
 }
-
-// CommonPasswordsForTest trả về danh sách mật khẩu phổ biến đã nhúng, bỏ qua dòng chú thích.
-func CommonPasswordsForTest() []string {
-	var out []string
-	for _, line := range strings.Split(commonPasswordsText, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		out = append(out, line)
-	}
-	return out
-}

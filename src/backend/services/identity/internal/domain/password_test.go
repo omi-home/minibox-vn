@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -85,9 +86,17 @@ func TestCheckPasswordCommon(t *testing.T) {
 }
 
 func TestCommonPasswordsList(t *testing.T) {
+	raw, err := os.ReadFile("common_passwords.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]bool{}
 	count := 0
-	for _, w := range domain.CommonPasswordsForTest() {
+	for _, w := range strings.Split(string(raw), "\n") {
+		w = strings.TrimRight(w, "\r")
+		if w == "" || strings.HasPrefix(w, "#") {
+			continue
+		}
 		count++
 		if len([]rune(w)) < 10 {
 			t.Fatalf("mật khẩu phổ biến %q ngắn hơn 10 ký tự", w)

@@ -23,19 +23,18 @@ func TestMapErr(t *testing.T) {
 		{"không có dòng", pgx.ErrNoRows, errNotFound},
 		{"không có dòng bọc", fmt.Errorf("x: %w", pgx.ErrNoRows), errNotFound},
 		{"vi phạm duy nhất", &pgconn.PgError{Code: "23505"}, errConflict},
-		{"vi phạm khác", &pgconn.PgError{Code: "23514"}, nil},
+		{"vi phạm khác giữ nguyên", &pgconn.PgError{Code: "23514"}, nil},
 		{"lỗi khác", other, other},
 		{"không lỗi", nil, nil},
 	}
 	for _, c := range cases {
 		got := mapErr(c.in)
-		switch {
-		case c.want == nil && c.name == "vi phạm khác":
-			if got != error(c.in) {
-				t.Errorf("%s: mapErr = %v, muốn giữ nguyên", c.name, got)
-			}
-		case got != c.want:
-			t.Errorf("%s: mapErr = %v, muốn %v", c.name, got, c.want)
+		want := c.want
+		if want == nil {
+			want = c.in
+		}
+		if got != want {
+			t.Errorf("%s: mapErr = %v, muốn %v", c.name, got, want)
 		}
 	}
 	var ae *apperr.Error
