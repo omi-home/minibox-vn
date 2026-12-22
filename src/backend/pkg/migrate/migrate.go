@@ -72,6 +72,11 @@ func Run(ctx context.Context, connString, schema string, scripts fs.FS) (applied
 		applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return nil, fmt.Errorf("migrate: tạo journal: %w", err)
 	}
+	// Default privileges cấp DML cho <schema>_app trên mọi bảng mới; journal
+	// thì app không được đụng. Chạy cả khi bảng đã có để sửa journal cũ.
+	if _, err := conn.Exec(ctx, `REVOKE ALL ON `+ident+`.schema_version FROM `+pgx.Identifier{schema + "_app"}.Sanitize()); err != nil {
+		return nil, fmt.Errorf("migrate: thu hồi quyền journal: %w", err)
+	}
 
 	rows, err := conn.Query(ctx, `SELECT script, checksum FROM `+ident+`.schema_version`)
 	if err != nil {

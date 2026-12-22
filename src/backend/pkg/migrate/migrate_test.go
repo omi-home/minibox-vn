@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"minibox/internal/pgtest"
 )
@@ -204,5 +206,47 @@ func TestRunIfRequested(t *testing.T) {
 	}
 	if got := journal(t, db); !slices.Equal(got, []string{"0001_a.sql"}) {
 		t.Errorf("journal: %v", got)
+	}
+}
+
+func TestRunHidesJournalFromAppRole(t *testing.T) {
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts := fstest.MapFS{"migrations/0001_a.sql": file(`CREATE TABLE a (id int);`)}
+	if _, err := Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatal(err)
+	}
+
+	// Journal cũ đã cấp quyền cho app: lần Run sau phải thu hồi lại.
+	mig, err := pgx.Connect(ctx, db.MigratorURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mig.Close(ctx)
+	if _, err := mig.Exec(ctx, `GRANT ALL ON identity.schema_version TO identity_app`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := pgx.Connect(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close(ctx)
+	for _, stmt := range []string{
+		`INSERT INTO identity.schema_version (script, checksum) VALUES ('x.sql', 'x')`,
+		`UPDATE identity.schema_version SET checksum = 'x'`,
+		`DELETE FROM identity.schema_version`,
+	} {
+		_, err := app.Exec(ctx, stmt)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Errorf("%s: lỗi %v, muốn SQLSTATE 42501", stmt, err)
+		}
+	}
+	if _, err := app.Exec(ctx, `INSERT INTO identity.a VALUES (1); UPDATE identity.a SET id = 2; DELETE FROM identity.a`); err != nil {
+		t.Errorf("app dùng bảng do migration tạo: %v", err)
 	}
 }
