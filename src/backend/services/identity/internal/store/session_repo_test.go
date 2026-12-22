@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
@@ -138,4 +140,89 @@ func TestSessionForUpdateBlocksSecondTx(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("transaction thứ hai không được mở khóa")
 	}
+}
+
+// Transaction chờ khóa của cùng token phải thấy used = true sau khi transaction trước đã xoay token.
+func TestSessionForUpdateWaiterSeesRotatedToken(t *testing.T) {
+	pool, u := setup(t)
+	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "w@x.vn")
+	now := a.CreatedAt()
+	s := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	_, h1 := domain.NewSecret()
+	_, h2 := domain.NewSecret()
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		return sessions.Add(ctx, s, h1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- u.Do(ctx, func(ctx context.Context) error {
+			got, _, err := sessions.ForUpdate(ctx, h1)
+			if err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			if err := got.Refresh(now.Add(time.Minute)); err != nil {
+				return err
+			}
+			return sessions.Rotate(ctx, got, h1, h2)
+		})
+	}()
+	<-held
+	type result struct {
+		used bool
+		err  error
+	}
+	second := make(chan result, 1)
+	go func() {
+		var r result
+		r.err = u.Do(ctx, func(ctx context.Context) error {
+			_, used, err := sessions.ForUpdate(ctx, h1)
+			r.used = used
+			return err
+		})
+		second <- r
+	}()
+	waitForLockWaiter(t, pool)
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-second:
+		if r.err != nil || !r.used {
+			t.Fatalf("transaction chờ khóa: used=%v err=%v; cần used=true", r.used, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("transaction thứ hai không được mở khóa")
+	}
+}
+
+// waitForLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng.
+func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("không có transaction nào chờ khóa")
 }

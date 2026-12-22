@@ -34,11 +34,6 @@ func (r *Refresh) Handle(ctx context.Context, refreshToken string) (app.Tokens, 
 	reused := false
 	err := r.tx.Do(ctx, func(ctx context.Context) error {
 		now := r.clock.Now()
-		if _, _, err := lockSession(ctx, r.sessions, oldHash); err != nil {
-			return err
-		}
-		// Đọc lại sau khi đã giữ khóa: ForUpdate chỉ khóa phiên, nên lần đọc phải chờ khóa có thể
-		// thấy used cũ của token vừa được giao dịch khác đổi. Câu lệnh mới lấy snapshot mới.
 		s, used, err := lockSession(ctx, r.sessions, oldHash)
 		if err != nil {
 			return err

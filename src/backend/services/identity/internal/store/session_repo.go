@@ -34,7 +34,8 @@ func (r *SessionRepo) addToken(ctx context.Context, s domain.Session, hash []byt
 	}))
 }
 
-// ForUpdate đọc và khóa phiên theo băm refresh token; used báo token đã đổi lấy token mới.
+// ForUpdate đọc và khóa phiên cùng dòng token theo băm refresh token; used báo token đã đổi lấy token mới.
+// Khóa cả dòng token để transaction chờ khóa đọc lại used mới nhất thay vì giá trị lúc bắt đầu chờ.
 // Không thấy token trả NotFound.
 func (r *SessionRepo) ForUpdate(ctx context.Context, tokenHash []byte) (domain.Session, bool, error) {
 	row, err := queries(ctx).GetSessionByTokenForUpdate(ctx, hashStr(tokenHash))

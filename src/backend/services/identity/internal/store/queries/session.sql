@@ -12,7 +12,7 @@ SELECT s.id, s.account_id, s.authenticated_at, s.last_refreshed_at, s.expires_at
 FROM refresh_token t
 JOIN refresh_session s ON s.id = t.session_id
 WHERE t.token_hash = $1
-FOR UPDATE OF s;
+FOR UPDATE OF s, t;
 
 -- name: UpdateSession :exec
 UPDATE refresh_session
