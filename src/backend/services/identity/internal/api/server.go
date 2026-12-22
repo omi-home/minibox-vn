@@ -57,7 +57,7 @@ type Deps struct {
 }
 
 // server cài gen.StrictServerInterface; lỗi trả nguyên cho httpx.WriteProblem.
-type server struct{ Deps }
+type server struct{ deps Deps }
 
 // NewHandler dựng http.Handler của identity, gồm cả /.well-known/jwks.json.
 // Spec sai là lỗi lập trình nên NewHandler panic.
@@ -131,7 +131,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // jwks trả JWKS công khai; đây là response duy nhất được cache.
 func (s *server) jwks(w http.ResponseWriter, r *http.Request) {
-	b, err := s.Keys.JWKS()
+	b, err := s.deps.Keys.JWKS()
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -152,7 +152,7 @@ func tokenPair(t app.Tokens) gen.TokenPair {
 
 // Activate đặt mật khẩu bằng link kích hoạt.
 func (s *server) Activate(ctx context.Context, req gen.ActivateRequestObject) (gen.ActivateResponseObject, error) {
-	err := s.Deps.Activate.Handle(ctx, command.ActivateInput{Token: req.Body.Token, Password: req.Body.Password})
+	err := s.deps.Activate.Handle(ctx, command.ActivateInput{Token: req.Body.Token, Password: req.Body.Password})
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func (s *server) Activate(ctx context.Context, req gen.ActivateRequestObject) (g
 
 // Login đăng nhập bằng email và mật khẩu.
 func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
-	t, err := s.Deps.Login.Handle(ctx, command.LoginInput{Identifier: req.Body.Identifier, Password: req.Body.Password})
+	t, err := s.deps.Login.Handle(ctx, command.LoginInput{Identifier: req.Body.Identifier, Password: req.Body.Password})
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 
 // Refresh đổi refresh token lấy cặp token mới.
 func (s *server) Refresh(ctx context.Context, req gen.RefreshRequestObject) (gen.RefreshResponseObject, error) {
-	t, err := s.Deps.Refresh.Handle(ctx, req.Body.RefreshToken)
+	t, err := s.deps.Refresh.Handle(ctx, req.Body.RefreshToken)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (s *server) Refresh(ctx context.Context, req gen.RefreshRequestObject) (gen
 
 // Logout hủy phiên; token lạ hay đã hết hiệu lực vẫn trả 204.
 func (s *server) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
-	if err := s.Deps.Logout.Handle(ctx, req.Body.RefreshToken); err != nil {
+	if err := s.deps.Logout.Handle(ctx, req.Body.RefreshToken); err != nil {
 		return nil, err
 	}
 	return gen.Logout204Response{}, nil
@@ -191,7 +191,7 @@ func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 	if !ok {
 		return nil, apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
 	}
-	m, err := s.Deps.Me.Handle(ctx, u.ID)
+	m, err := s.deps.Me.Handle(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
