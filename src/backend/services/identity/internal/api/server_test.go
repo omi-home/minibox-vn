@@ -286,7 +286,9 @@ func TestErrorsFollowSpec(t *testing.T) {
 	}{
 		{"activate thiếu trường", "/auth/activate", map[string]string{"token": "x"}, 400, "invalid_request"},
 		{"activate mật khẩu ngắn", "/auth/activate", map[string]string{"token": "x", "password": "ngan"}, 400, "password_too_short"},
-		{"activate mật khẩu quá dài", "/auth/activate", map[string]string{"token": "x", "password": strings.Repeat("a", 1025)}, 400, "invalid_request"},
+		{"activate mật khẩu quá dài (129 ký tự)", "/auth/activate", map[string]string{"token": "x", "password": strings.Repeat("ă", 129)}, 400, "password_too_long"},
+		{"activate mật khẩu quá phổ biến", "/auth/activate", map[string]string{"token": "x", "password": "password123"}, 400, "password_too_common"},
+		{"activate mật khẩu vượt giới hạn hợp đồng", "/auth/activate", map[string]string{"token": "x", "password": strings.Repeat("a", 1025)}, 400, "invalid_request"},
 		{"activate link lạ", "/auth/activate", map[string]string{"token": "khong-ton-tai", "password": ownerPassword}, 410, "activation_link_invalid"},
 		{"login thiếu mật khẩu", "/auth/login", map[string]string{"identifier": ownerEmail}, 400, "invalid_request"},
 		{"login mật khẩu rỗng", "/auth/login", map[string]string{"identifier": ownerEmail, "password": ""}, 400, "invalid_request"},
