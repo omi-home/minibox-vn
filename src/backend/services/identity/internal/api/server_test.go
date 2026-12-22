@@ -1,0 +1,359 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"minibox/internal/pgtest"
+	"minibox/pkg/authn"
+	"minibox/pkg/migrate"
+	"minibox/pkg/uow"
+	"minibox/services/identity/database"
+	"minibox/services/identity/internal/api"
+	"minibox/services/identity/internal/app/command"
+	"minibox/services/identity/internal/app/query"
+	"minibox/services/identity/internal/store"
+)
+
+const (
+	issuer         = "https://identity.test"
+	ownerEmail     = "chu@minibox.vn"
+	ownerPassword  = "ngựa-vằn-ăn-cỏ-2026"
+	specPath       = "../../../../../../contracts/openapi/identity.yaml"
+	problemContent = "application/problem+json"
+)
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+// syncBuffer là bộ đệm log an toàn khi nhiều goroutine ghi.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type env struct {
+	srv           *httptest.Server
+	logs          *syncBuffer
+	activationTok string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pool, err := pgxpool.New(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tx := uow.New(pool)
+	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), realClock{}
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := command.NewCreateOwner(tx, accounts, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logs := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	h := api.NewHandler(api.Deps{
+		Spec:     spec,
+		Verifier: authn.NewVerifierWithKeys(issuer, "minibox", signer),
+		Keys:     signer,
+		Activate: command.NewActivate(tx, accounts, hasher, clock),
+		Login:    login,
+		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock),
+		Logout:   command.NewLogout(tx, sessions, clock),
+		Me:       query.NewMe(tx, accounts),
+	})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return &env{srv: srv, logs: logs, activationTok: out.ActivationToken}
+}
+
+type result struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func (r result) json(t *testing.T) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(r.body, &m); err != nil {
+		t.Fatalf("body không phải JSON: %q", r.body)
+	}
+	return m
+}
+
+func (e *env) do(t *testing.T, method, path, contentType, token string, body io.Reader) result {
+	t.Helper()
+	req, err := http.NewRequest(method, e.srv.URL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return result{resp.StatusCode, resp.Header, b}
+}
+
+func (e *env) post(t *testing.T, path string, body any) result {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.do(t, http.MethodPost, path, "application/json", "", bytes.NewReader(b))
+}
+
+// wantProblem kiểm status, content type, type URN và code của một lỗi RFC 9457.
+func wantProblem(t *testing.T, r result, status int, code string) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("status = %d, muốn %d (body %s)", r.status, status, r.body)
+	}
+	if ct := r.header.Get("Content-Type"); ct != problemContent {
+		t.Errorf("Content-Type = %q, muốn %q", ct, problemContent)
+	}
+	m := r.json(t)
+	if m["code"] != code || m["type"] != "urn:minibox:error:"+code || int(m["status"].(float64)) != status {
+		t.Errorf("problem = %v, muốn code %q", m, code)
+	}
+	if r.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, muốn no-store", r.header.Get("Cache-Control"))
+	}
+}
+
+func (e *env) activate(t *testing.T) {
+	t.Helper()
+	r := e.post(t, "/auth/activate", map[string]string{"token": e.activationTok, "password": ownerPassword})
+	if r.status != http.StatusNoContent {
+		t.Fatalf("activate: %d %s", r.status, r.body)
+	}
+}
+
+func (e *env) login(t *testing.T) map[string]any {
+	t.Helper()
+	r := e.post(t, "/auth/login", map[string]string{"identifier": "  CHU@minibox.vn ", "password": ownerPassword})
+	if r.status != http.StatusOK {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	return r.json(t)
+}
+
+func TestAuthFlow(t *testing.T) {
+	e := setup(t)
+
+	r := e.post(t, "/auth/activate", map[string]string{"token": e.activationTok, "password": ownerPassword})
+	if r.status != http.StatusNoContent || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("activate: %d %v", r.status, r.header)
+	}
+
+	r = e.post(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword})
+	if r.status != http.StatusOK || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("login: %d %s", r.status, r.body)
+	}
+	tok := r.json(t)
+	access, refresh := tok["accessToken"].(string), tok["refreshToken"].(string)
+	if access == "" || refresh == "" || tok["accessTokenExpiresAt"] == nil || tok["sessionExpiresAt"] == nil {
+		t.Fatalf("TokenPair thiếu trường: %v", tok)
+	}
+
+	r = e.do(t, http.MethodGet, "/me", "", access, nil)
+	if r.status != http.StatusOK || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("me: %d %s", r.status, r.body)
+	}
+	if me := r.json(t); me["email"] != ownerEmail || me["displayName"] != "Chủ shop" || me["kind"] != "staff" || me["id"] == "" {
+		t.Fatalf("me = %v", me)
+	}
+
+	r = e.post(t, "/auth/refresh", map[string]string{"refreshToken": refresh})
+	if r.status != http.StatusOK {
+		t.Fatalf("refresh: %d %s", r.status, r.body)
+	}
+	next := r.json(t)
+	newRefresh := next["refreshToken"].(string)
+	if newRefresh == refresh {
+		t.Fatal("refresh token không đổi sau khi làm mới")
+	}
+
+	if r = e.post(t, "/auth/logout", map[string]string{"refreshToken": newRefresh}); r.status != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", r.status, r.body)
+	}
+	wantProblem(t, e.post(t, "/auth/refresh", map[string]string{"refreshToken": newRefresh}), http.StatusUnauthorized, "session_expired")
+	if r = e.post(t, "/auth/logout", map[string]string{"refreshToken": newRefresh}); r.status != http.StatusNoContent {
+		t.Fatalf("logout lần hai: %d %s", r.status, r.body)
+	}
+
+	logs := e.logs.String()
+	if !strings.Contains(logs, "/auth/login") {
+		t.Fatalf("log không ghi request nào: %q", logs)
+	}
+	for name, secret := range map[string]string{
+		"mật khẩu": ownerPassword, "link kích hoạt": e.activationTok, "access token": access,
+		"access token mới": next["accessToken"].(string), "refresh token": refresh, "refresh token mới": newRefresh,
+	} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("log chứa %s", name)
+		}
+	}
+}
+
+func TestErrorsFollowSpec(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	tok := e.login(t)
+
+	cases := []struct {
+		name   string
+		path   string
+		body   any
+		status int
+		code   string
+	}{
+		{"activate thiếu trường", "/auth/activate", map[string]string{"token": "x"}, 400, "invalid_request"},
+		{"activate mật khẩu ngắn", "/auth/activate", map[string]string{"token": "x", "password": "ngan"}, 400, "password_too_short"},
+		{"activate mật khẩu quá dài", "/auth/activate", map[string]string{"token": "x", "password": strings.Repeat("a", 1025)}, 400, "invalid_request"},
+		{"activate link lạ", "/auth/activate", map[string]string{"token": "khong-ton-tai", "password": ownerPassword}, 410, "activation_link_invalid"},
+		{"login thiếu mật khẩu", "/auth/login", map[string]string{"identifier": ownerEmail}, 400, "invalid_request"},
+		{"login mật khẩu rỗng", "/auth/login", map[string]string{"identifier": ownerEmail, "password": ""}, 400, "invalid_request"},
+		{"login sai mật khẩu", "/auth/login", map[string]string{"identifier": ownerEmail, "password": "sai-mat-khau-2026"}, 401, "invalid_credentials"},
+		{"login email lạ", "/auth/login", map[string]string{"identifier": "la@minibox.vn", "password": ownerPassword}, 401, "invalid_credentials"},
+		{"refresh thiếu token", "/auth/refresh", map[string]string{}, 400, "invalid_request"},
+		{"refresh token lạ", "/auth/refresh", map[string]string{"refreshToken": "la"}, 401, "session_expired"},
+		{"logout thiếu token", "/auth/logout", map[string]string{}, 400, "invalid_request"},
+		{"trường lạ ở login", "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword, "extra": "x"}, 400, "invalid_request"},
+		{"trường lạ ở refresh", "/auth/refresh", map[string]string{"refreshToken": tok["refreshToken"].(string), "extra": "x"}, 400, "invalid_request"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { wantProblem(t, e.post(t, c.path, c.body), c.status, c.code) })
+	}
+
+	t.Run("body không phải JSON", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodPost, "/auth/login", "application/json", "", strings.NewReader("{")), 400, "invalid_request")
+	})
+	t.Run("sai content type", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodPost, "/auth/login", "text/plain", "", strings.NewReader(`{"identifier":"a","password":"b"}`)), 400, "invalid_request")
+	})
+	t.Run("đường dẫn lạ", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodGet, "/khong-co", "", "", nil), 404, "not_found")
+	})
+	t.Run("me không token", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodGet, "/me", "", "", nil), 401, "unauthorized")
+	})
+	t.Run("me token hỏng", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodGet, "/me", "", "khong.phai.jwt", nil), 401, "unauthorized")
+	})
+	t.Run("dùng lại refresh token cũ", func(t *testing.T) {
+		old := tok["refreshToken"].(string)
+		if r := e.post(t, "/auth/refresh", map[string]string{"refreshToken": old}); r.status != 200 {
+			t.Fatalf("refresh: %d %s", r.status, r.body)
+		}
+		wantProblem(t, e.post(t, "/auth/refresh", map[string]string{"refreshToken": old}), 401, "session_expired")
+	})
+}
+
+func TestBodyOver8KiBIs413(t *testing.T) {
+	e := setup(t)
+	big := `{"identifier":"` + strings.Repeat("a", 8<<10) + `","password":"x"}`
+
+	t.Run("có Content-Length", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodPost, "/auth/login", "application/json", "", strings.NewReader(big)), 413, "request_too_large")
+	})
+	t.Run("không có Content-Length", func(t *testing.T) {
+		wantProblem(t, e.do(t, http.MethodPost, "/auth/login", "application/json", "", io.MultiReader(strings.NewReader(big))), 413, "request_too_large")
+	})
+}
+
+func TestJWKSIsPublicAndCacheable(t *testing.T) {
+	e := setup(t)
+	r := e.do(t, http.MethodGet, "/.well-known/jwks.json", "", "", nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("jwks: %d %s", r.status, r.body)
+	}
+	if cc := r.header.Get("Cache-Control"); cc == "" || strings.Contains(cc, "no-store") {
+		t.Errorf("Cache-Control = %q, muốn cho phép cache", cc)
+	}
+	var set struct {
+		Keys []map[string]any `json:"keys"`
+	}
+	if err := json.Unmarshal(r.body, &set); err != nil || len(set.Keys) != 1 {
+		t.Fatalf("JWKS = %s (%v)", r.body, err)
+	}
+	if _, private := set.Keys[0]["d"]; private || set.Keys[0]["alg"] != "ES256" {
+		t.Errorf("khóa = %v", set.Keys[0])
+	}
+}

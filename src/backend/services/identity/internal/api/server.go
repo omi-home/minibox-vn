@@ -1,0 +1,199 @@
+// Package api phục vụ HTTP của identity: ánh xạ server sinh từ hợp đồng OpenAPI sang use case.
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	middleware "github.com/oapi-codegen/nethttp-middleware"
+	"github.com/oapi-codegen/runtime/types"
+
+	"minibox/pkg/apperr"
+	"minibox/pkg/authn"
+	"minibox/pkg/currentuser"
+	"minibox/pkg/httpx"
+	"minibox/services/identity/internal/api/gen"
+	"minibox/services/identity/internal/app"
+	"minibox/services/identity/internal/app/command"
+	"minibox/services/identity/internal/app/query"
+)
+
+// maxBodyBytes là kích thước body tối đa của một request.
+const maxBodyBytes = 8 << 10
+
+var (
+	errInvalidRequest = apperr.New(apperr.Validation, "invalid_request", "Yêu cầu không hợp lệ.")
+	errRouteNotFound  = apperr.New(apperr.NotFound, "not_found", "Không tìm thấy đường dẫn.")
+)
+
+// KeySet cung cấp JWKS công khai để service khác kiểm access token.
+type KeySet interface {
+	// JWKS trả JWKS dạng JSON của các khóa còn dùng được.
+	JWKS() ([]byte, error)
+}
+
+// Deps là các thành phần NewHandler cần.
+type Deps struct {
+	// Spec là nội dung contracts/openapi/identity.yaml; mọi request được kiểm theo đó trước khi tới handler.
+	Spec []byte
+	// Verifier kiểm access token của các route cần đăng nhập.
+	Verifier *authn.Verifier
+	// Keys cung cấp JWKS cho /.well-known/jwks.json.
+	Keys KeySet
+	// Activate là use case kích hoạt tài khoản.
+	Activate *command.Activate
+	// Login là use case đăng nhập.
+	Login *command.Login
+	// Refresh là use case làm mới phiên.
+	Refresh *command.Refresh
+	// Logout là use case đăng xuất.
+	Logout *command.Logout
+	// Me là use case đọc hồ sơ người dùng hiện tại.
+	Me *query.Me
+}
+
+// server cài gen.StrictServerInterface; lỗi trả nguyên cho httpx.WriteProblem.
+type server struct{ Deps }
+
+// NewHandler dựng http.Handler của identity, gồm cả /.well-known/jwks.json.
+// Spec sai là lỗi lập trình nên NewHandler panic.
+func NewHandler(deps Deps) http.Handler {
+	spec, err := openapi3.NewLoader().LoadFromData(deps.Spec)
+	if err != nil {
+		panic("identity api: đọc OpenAPI: " + err.Error())
+	}
+	s := &server{deps}
+	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  func(w http.ResponseWriter, r *http.Request, _ error) { httpx.WriteProblem(w, r, errInvalidRequest) },
+		ResponseErrorHandlerFunc: writeError,
+	})
+	mux := http.NewServeMux()
+	gen.HandlerWithOptions(authed{ServerInterface: strict, verifier: deps.Verifier}, gen.StdHTTPServerOptions{BaseRouter: mux})
+
+	validate := middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
+		Options:               openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}, // token do authed kiểm
+		ErrorHandlerWithOpts:  invalidRequest,
+		SilenceServersWarning: true,
+	})
+	api := httpx.LimitBody(maxBodyBytes)(validate(mux))
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /.well-known/jwks.json", s.jwks)
+	root.Handle("/", noStore(api))
+	return httpx.RequestLog(httpx.Recover(root))
+}
+
+// authed bọc GetMe bằng kiểm access token; các route còn lại không cần đăng nhập.
+type authed struct {
+	gen.ServerInterface
+	verifier *authn.Verifier
+}
+
+func (a authed) GetMe(w http.ResponseWriter, r *http.Request) {
+	a.verifier.Middleware(http.HandlerFunc(a.ServerInterface.GetMe)).ServeHTTP(w, r)
+}
+
+// noStore đặt Cache-Control: no-store cho mọi response, kể cả lỗi.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// invalidRequest đổi lỗi của bộ kiểm request thành problem: 404 khi không có route,
+// 413 khi body vượt giới hạn, còn lại 400 invalid_request. Chi tiết lỗi không trả ra ngoài.
+func invalidRequest(_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts middleware.ErrorHandlerOpts) {
+	var mbe *http.MaxBytesError
+	switch {
+	case errors.As(err, &mbe):
+		httpx.WriteProblem(w, r, mbe)
+	case opts.MatchedRoute == nil:
+		httpx.WriteProblem(w, r, errRouteNotFound)
+	default:
+		httpx.WriteProblem(w, r, errInvalidRequest)
+	}
+}
+
+// writeError ghi lỗi của handler; lỗi ngoài apperr được log (không kèm dữ liệu request) và thành 500.
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *apperr.Error
+	var mbe *http.MaxBytesError
+	if !errors.As(err, &ae) && !errors.As(err, &mbe) {
+		slog.Error("identity api", "error", err, "trace_id", httpx.TraceID(r.Context()))
+	}
+	httpx.WriteProblem(w, r, err)
+}
+
+// jwks trả JWKS công khai; đây là response duy nhất được cache.
+func (s *server) jwks(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Keys.JWKS()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(b)
+}
+
+func tokenPair(t app.Tokens) gen.TokenPair {
+	return gen.TokenPair{
+		AccessToken:          t.AccessToken,
+		AccessTokenExpiresAt: t.AccessTokenExpiresAt,
+		RefreshToken:         t.RefreshToken,
+		SessionExpiresAt:     t.SessionExpiresAt,
+	}
+}
+
+// Activate đặt mật khẩu bằng link kích hoạt.
+func (s *server) Activate(ctx context.Context, req gen.ActivateRequestObject) (gen.ActivateResponseObject, error) {
+	err := s.Deps.Activate.Handle(ctx, command.ActivateInput{Token: req.Body.Token, Password: req.Body.Password})
+	if err != nil {
+		return nil, err
+	}
+	return gen.Activate204Response{}, nil
+}
+
+// Login đăng nhập bằng email và mật khẩu.
+func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
+	t, err := s.Deps.Login.Handle(ctx, command.LoginInput{Identifier: req.Body.Identifier, Password: req.Body.Password})
+	if err != nil {
+		return nil, err
+	}
+	return gen.Login200JSONResponse(tokenPair(t)), nil
+}
+
+// Refresh đổi refresh token lấy cặp token mới.
+func (s *server) Refresh(ctx context.Context, req gen.RefreshRequestObject) (gen.RefreshResponseObject, error) {
+	t, err := s.Deps.Refresh.Handle(ctx, req.Body.RefreshToken)
+	if err != nil {
+		return nil, err
+	}
+	return gen.Refresh200JSONResponse(tokenPair(t)), nil
+}
+
+// Logout hủy phiên; token lạ hay đã hết hiệu lực vẫn trả 204.
+func (s *server) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
+	if err := s.Deps.Logout.Handle(ctx, req.Body.RefreshToken); err != nil {
+		return nil, err
+	}
+	return gen.Logout204Response{}, nil
+}
+
+// GetMe trả hồ sơ của người dùng trong access token.
+func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
+	u, ok := currentuser.From(ctx)
+	if !ok {
+		return nil, apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
+	}
+	m, err := s.Deps.Me.Handle(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetMe200JSONResponse{Id: types.UUID(m.ID), Email: m.Email, DisplayName: m.DisplayName, Kind: gen.MeKind(m.Kind)}, nil
+}
