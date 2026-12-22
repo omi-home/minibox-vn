@@ -125,3 +125,21 @@ func TestRequestLogAbortedPanic(t *testing.T) {
 		t.Errorf("log %v", m)
 	}
 }
+
+func TestRequestLogSkipsHealth(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	h := RequestLog(Health(nil))
+	for _, p := range []string{"/health/live", "/health/ready"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", p, rec.Code)
+		}
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("health bị log: %s", logs.String())
+	}
+}

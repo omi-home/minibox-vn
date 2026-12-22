@@ -23,3 +23,22 @@ func TestHealthReady(t *testing.T) {
 		t.Fatal("ready lỗi phải 503, live vẫn 200")
 	}
 }
+
+func TestCheckHealth(t *testing.T) {
+	ok := httptest.NewServer(Health(nil))
+	if err := CheckHealth(context.Background(), ok.URL+"/health/ready"); err != nil {
+		t.Fatalf("server khỏe: %v", err)
+	}
+	if err := CheckHealth(context.Background(), ok.URL+"/khong-co"); err == nil {
+		t.Fatal("404 phải lỗi")
+	}
+	bad := httptest.NewServer(Health(func(context.Context) error { return errors.New("down") }))
+	defer bad.Close()
+	if err := CheckHealth(context.Background(), bad.URL+"/health/ready"); err == nil {
+		t.Fatal("503 phải lỗi")
+	}
+	ok.Close()
+	if err := CheckHealth(context.Background(), ok.URL+"/health/ready"); err == nil {
+		t.Fatal("server đã dừng phải lỗi")
+	}
+}

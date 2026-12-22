@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -548,5 +550,24 @@ func TestSessionRotatedThenRejectedClearsOnce(t *testing.T) {
 	wantCleared(t, res)
 	if n := len(res.Header.Values("Set-Cookie")); n != 1 {
 		t.Errorf("Set-Cookie %d lần", n)
+	}
+}
+
+func TestHealthIgnoresIdentityOriginAndLogs(t *testing.T) {
+	e := newEnv(t)
+	e.f.srv.Close() // identity ngừng: bff vẫn sống
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	for _, p := range []string{"/health/live", "/health/ready"} {
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	if logs.Len() != 0 {
+		t.Errorf("health bị log: %s", logs.String())
 	}
 }

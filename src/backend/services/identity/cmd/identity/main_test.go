@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/internal/pgtest"
+	"minibox/pkg/httpx"
 	"minibox/pkg/migrate"
 	"minibox/services/identity/database"
 )
@@ -161,4 +164,35 @@ func openPool(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// serveHealth chạy máy chủ health giả trên cổng ngẫu nhiên và trỏ --healthcheck vào đó.
+func serveHealth(t *testing.T, ready func(context.Context) error) (stop func()) {
+	t.Helper()
+	srv := httptest.NewServer(httpx.Health(ready))
+	prev := healthURL
+	healthURL = srv.URL + "/health/ready"
+	t.Cleanup(func() { healthURL = prev })
+	return srv.Close
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
+		t.Setenv(k, "") // không cần cấu hình
+	}
+	stop := serveHealth(t, nil)
+	if code, _, errOut := exec("--healthcheck"); code != 0 {
+		t.Fatalf("server chạy: code = %d, stderr = %q", code, errOut)
+	}
+	stop()
+	if code, _, _ := exec("--healthcheck"); code != 1 {
+		t.Fatalf("server dừng: code = %d, muốn 1", code)
+	}
+}
+
+func TestHealthcheckNotReady(t *testing.T) {
+	serveHealth(t, func(context.Context) error { return errors.New("db down") })
+	if code, _, _ := exec("--healthcheck"); code != 1 {
+		t.Fatalf("code = %d, muốn 1", code)
+	}
 }

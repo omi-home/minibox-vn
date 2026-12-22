@@ -33,6 +33,9 @@ const (
 	listenAddr = ":8080"
 )
 
+// healthURL là địa chỉ --healthcheck gọi; biến để test trỏ sang cổng khác.
+var healthURL = "http://127.0.0.1:8080/health/ready"
+
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now() }
@@ -52,12 +55,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	createOwner := fl.Bool("create-owner", false, "tạo chủ shop và in link kích hoạt")
 	email := fl.String("email", "", "email của chủ shop (dùng với --create-owner)")
 	name := fl.String("name", "", "tên hiển thị của chủ shop (mặc định: phần trước @ của email)")
+	healthcheck := fl.Bool("healthcheck", false, "gọi /health/ready của chính service rồi thoát (0 khi sẵn sàng)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
 
 	var err error
 	switch {
+	case *healthcheck:
+		err = httpx.CheckHealth(ctx, healthURL)
 	case *doMigrate:
 		err = runMigrate(ctx)
 	case *createOwner:
@@ -140,6 +146,7 @@ func runServer(ctx context.Context) error {
 		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock),
 		Logout:   command.NewLogout(tx, sessions, clock),
 		Me:       query.NewMe(tx, accounts),
+		Ping:     pool.Ping,
 	})
 	return httpx.Serve(ctx, listenAddr, h)
 }

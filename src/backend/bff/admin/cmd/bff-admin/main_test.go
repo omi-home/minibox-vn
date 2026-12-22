@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"minibox/pkg/httpx"
 )
 
 var validKey = base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
@@ -78,5 +81,31 @@ func TestHandlerFromConfigServesSession(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("logout không Origin: %d", rec.Code)
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	setConfig(t, "", "", "") // không cần cấu hình
+	srv := httptest.NewServer(httpx.Health(nil))
+	prev := healthURL
+	healthURL = srv.URL + "/health/ready"
+	t.Cleanup(func() { healthURL = prev })
+	if code, errOut := exec("--healthcheck"); code != 0 {
+		t.Fatalf("server chạy: code = %d, stderr = %q", code, errOut)
+	}
+	srv.Close()
+	if code, _ := exec("--healthcheck"); code != 1 {
+		t.Fatalf("server dừng: code = %d, muốn 1", code)
+	}
+}
+
+func TestHealthcheckNotReady(t *testing.T) {
+	srv := httptest.NewServer(httpx.Health(func(context.Context) error { return errors.New("không sẵn sàng") }))
+	defer srv.Close()
+	prev := healthURL
+	healthURL = srv.URL + "/health/ready"
+	t.Cleanup(func() { healthURL = prev })
+	if code, _ := exec("--healthcheck"); code != 1 {
+		t.Fatalf("code = %d, muốn 1", code)
 	}
 }

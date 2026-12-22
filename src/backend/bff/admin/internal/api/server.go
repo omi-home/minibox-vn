@@ -73,7 +73,12 @@ func NewHandler(deps Deps) http.Handler {
 		SilenceServersWarning: true,
 	})
 	h := requireOrigin(deps.Origin)(httpx.LimitBody(maxBodyBytes)(validate(mux)))
-	return httpx.RequestLog(noStore(httpx.Recover(h)))
+
+	// Health đứng ngoài kiểm Origin, hợp đồng và phiên; ready không phụ thuộc identity.
+	root := http.NewServeMux()
+	root.Handle("/health/", httpx.Health(nil))
+	root.Handle("/", noStore(h))
+	return httpx.RequestLog(httpx.Recover(root))
 }
 
 // ForwardTrace là identity.RequestEditorFn đặt traceparent cho request tới identity,

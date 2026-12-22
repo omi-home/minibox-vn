@@ -27,6 +27,9 @@ const (
 	identityTimeout = 10 * time.Second
 )
 
+// healthURL là địa chỉ --healthcheck gọi; biến để test trỏ sang cổng khác.
+var healthURL = "http://127.0.0.1:8080/health/ready"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -38,11 +41,16 @@ func main() {
 func run(ctx context.Context, args []string, _, stderr io.Writer) int {
 	fl := flag.NewFlagSet("bff-admin", flag.ContinueOnError)
 	fl.SetOutput(stderr)
+	healthcheck := fl.Bool("healthcheck", false, "gọi /health/ready của chính service rồi thoát (0 khi sẵn sàng)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
-	h, err := newHandler()
-	if err == nil {
+	var err error
+	if *healthcheck {
+		err = httpx.CheckHealth(ctx, healthURL)
+	} else if h, herr := newHandler(); herr != nil {
+		err = herr
+	} else {
 		err = httpx.Serve(ctx, listenAddr, h)
 	}
 	if err != nil {

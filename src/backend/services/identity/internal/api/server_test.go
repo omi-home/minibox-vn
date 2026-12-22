@@ -64,6 +64,7 @@ func (s *syncBuffer) String() string {
 type env struct {
 	srv           *httptest.Server
 	logs          *syncBuffer
+	pool          *pgxpool.Pool
 	activationTok string
 }
 
@@ -121,10 +122,11 @@ func setup(t *testing.T) *env {
 		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock),
 		Logout:   command.NewLogout(tx, sessions, clock),
 		Me:       query.NewMe(tx, accounts),
+		Ping:     pool.Ping,
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, logs: logs, activationTok: out.ActivationToken}
+	return &env{srv: srv, logs: logs, pool: pool, activationTok: out.ActivationToken}
 }
 
 type result struct {
@@ -350,5 +352,44 @@ func TestJWKSIsPublicAndCacheable(t *testing.T) {
 	}
 	if _, private := set.Keys[0]["d"]; private || set.Keys[0]["alg"] != "ES256" {
 		t.Errorf("khóa = %v", set.Keys[0])
+	}
+}
+
+func TestHealth(t *testing.T) {
+	e := setup(t)
+	get := func(p string) int {
+		t.Helper()
+		res, err := http.Get(e.srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if get("/health/live") != 200 || get("/health/ready") != 200 {
+		t.Fatal("có database: live và ready phải 200")
+	}
+	e.pool.Close() // database không còn trả lời
+	if got := get("/health/ready"); got != 503 {
+		t.Errorf("ready khi database lỗi = %d, muốn 503", got)
+	}
+	if got := get("/health/live"); got != 200 {
+		t.Errorf("live khi database lỗi = %d, muốn 200", got)
+	}
+	if strings.Contains(e.logs.String(), "/health/") {
+		t.Errorf("health bị log: %s", e.logs.String())
+	}
+}
+
+func TestReadyWithoutDatabase(t *testing.T) {
+	h := api.NewHandler(api.Deps{Ping: func(ctx context.Context) error {
+		<-ctx.Done() // database treo: phải bị cắt sau 2 giây
+		return ctx.Err()
+	}})
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/health/ready", nil))
+	if rec.Code != 503 || time.Since(start) > 3*time.Second {
+		t.Fatalf("%d sau %v", rec.Code, time.Since(start))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	middleware "github.com/oapi-codegen/nethttp-middleware"
@@ -23,6 +24,9 @@ import (
 
 // maxBodyBytes là kích thước body tối đa của một request.
 const maxBodyBytes = 8 << 10
+
+// readyTimeout là thời gian tối đa chờ database trả lời ping.
+const readyTimeout = 2 * time.Second
 
 var (
 	errInvalidRequest = apperr.New(apperr.Validation, "invalid_request", "Yêu cầu không hợp lệ.")
@@ -51,6 +55,8 @@ type Deps struct {
 	Logout *command.Logout
 	// Me là use case đọc hồ sơ người dùng hiện tại.
 	Me *query.Me
+	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
+	Ping func(context.Context) error
 }
 
 // server cài gen.StrictServerInterface; lỗi trả nguyên cho httpx.WriteProblem.
@@ -81,6 +87,14 @@ func NewHandler(deps Deps) http.Handler {
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /.well-known/jwks.json", s.jwks)
+	root.Handle("/health/", httpx.Health(func(ctx context.Context) error {
+		if deps.Ping == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+		defer cancel()
+		return deps.Ping(ctx)
+	}))
 	root.Handle("/", noStore(api))
 	return httpx.RequestLog(httpx.Recover(root))
 }
