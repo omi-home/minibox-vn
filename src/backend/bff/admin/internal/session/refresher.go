@@ -55,6 +55,7 @@ func NewRefresher(client identity.ClientInterface, now func() time.Time) *Refres
 
 // Ensure trả d nguyên vẹn khi access token còn trên 30 giây; nếu không, trả phiên đã làm mới với changed = true.
 // Các lần gọi cùng refresh token trong lúc đang làm mới hoặc trong 30 giây sau đó nhận chung một kết quả.
+// Giới hạn: nếu identity đã xoay token mà phản hồi bị mất (timeout, lỗi mạng), lần sau dùng lại token cũ bị thu hồi và người dùng phải đăng nhập lại.
 func (r *Refresher) Ensure(ctx context.Context, d Data) (fresh Data, changed bool, err error) {
 	if d.AccessTokenExpiresAt.Sub(r.now()) > refreshBefore {
 		return d, false, nil
