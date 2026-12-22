@@ -66,7 +66,7 @@ type server struct{ deps Deps }
 // Mọi request được kiểm theo hợp đồng OpenAPI nhúng trong gói gen trước khi tới handler.
 // Hợp đồng nhúng hỏng là lỗi lập trình nên NewHandler panic.
 func NewHandler(deps Deps) http.Handler {
-	spec, err := gen.GetSwagger()
+	spec, err := gen.GetSpec()
 	if err != nil {
 		panic("identity api: đọc OpenAPI: " + err.Error())
 	}
