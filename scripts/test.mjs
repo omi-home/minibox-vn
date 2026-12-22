@@ -1,0 +1,87 @@
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { GROUPS } from "./lib/groups.mjs";
+import { run, assertRan } from "./lib/run.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const at = (...p) => path.join(root, ...p);
+
+function hasGo(dir) {
+  if (!existsSync(dir)) return false;
+  return readdirSync(dir, { withFileTypes: true, recursive: true }).some(
+    (e) => e.isFile() && e.name.endsWith(".go"),
+  );
+}
+
+async function goTests() {
+  const cwd = at("src", "backend");
+  if (!hasGo(cwd)) return null;
+  if ((await run("go", ["vet", "./..."], { cwd })) !== 0) return 1;
+  let count = 0;
+  let buf = "";
+  const feed = (line) => {
+    try {
+      const ev = JSON.parse(line);
+      if (ev.Test && (ev.Action === "pass" || ev.Action === "fail")) count++;
+    } catch {
+      process.stdout.write(line + "\n");
+    }
+  };
+  const code = await run("go", ["test", "-json", "./..."], {
+    cwd,
+    onStdout: (s) => {
+      buf += s;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      lines.forEach(feed);
+    },
+  });
+  if (buf) feed(buf);
+  if (code !== 0) return code;
+  assertRan("go", count);
+  return 0;
+}
+
+// Mỗi nhóm trả null khi chưa có mã nguồn, ngược lại trả mã thoát.
+const runners = {
+  scripts: () =>
+    existsSync(at("scripts", "tests"))
+      ? run(process.execPath, ["--test", "scripts/tests/*.test.mjs"], { cwd: root })
+      : null,
+  contracts: () =>
+    existsSync(at("scripts", "contracts.mjs"))
+      ? run(process.execPath, ["scripts/contracts.mjs"], { cwd: root })
+      : null,
+  go: goTests,
+  frontend: () =>
+    existsSync(at("src", "frontend", "package.json"))
+      ? run("pnpm", ["-r", "test"], { cwd: at("src", "frontend") })
+      : null,
+  e2e: () =>
+    existsSync(at("scripts", "e2e.mjs")) ? run(process.execPath, ["scripts/e2e.mjs"], { cwd: root }) : null,
+};
+
+const wanted = process.argv.slice(2);
+const bad = wanted.filter((g) => !GROUPS.includes(g));
+if (bad.length) {
+  console.error(`nhóm không hợp lệ: ${bad.join(", ")} (có: ${GROUPS.join(", ")})`);
+  process.exit(2);
+}
+
+let failed = false;
+for (const g of wanted.length ? GROUPS.filter((x) => wanted.includes(x)) : GROUPS) {
+  let code;
+  try {
+    code = await runners[g]();
+  } catch (e) {
+    console.error(e.message);
+    code = 1;
+  }
+  if (code === null) console.log(`bỏ qua ${g}`);
+  else if (code !== 0) {
+    failed = true;
+    console.error(`nhóm ${g} thất bại (mã ${code})`);
+  }
+}
+process.exit(failed ? 1 : 0);
