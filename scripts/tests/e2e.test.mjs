@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { E2E, E2E_PROJECT, runE2e } from "../e2e.mjs";
@@ -29,7 +30,8 @@ function fakeDeps(playwrightCode = 0, { upFails = false, downFails = false } = {
       calls.createOwner.push({ project, secretsDir });
       return `http://localhost:${3111}/activate#token=test-token`;
     },
-    tmpdir: async () => mkdtemp(path.join(os.tmpdir(), "e2e-")),
+    // Chuỗi cố định, không chạm đĩa: thư mục giả không tồn tại để test ghi nhận việc gọi removeDir.
+    tmpdir: async () => "/tmp/e2e-fake",
     removeDir: async (dir) => {
       calls.removed.push(dir);
     },
@@ -113,9 +115,23 @@ test("xóa thư mục secret tạm sau khi hạ stack, kể cả khi Playwright 
   const { calls, deps } = fakeDeps(0, { downFails: true });
   await runE2e([], deps);
   assert.equal(calls.removed.length, 1);
-  // Thư mục thật được xóa khỏi đĩa.
-  const dir = await mkdtemp(path.join(os.tmpdir(), "e2e-clean-"));
-  await rm(dir, { recursive: true, force: true });
-  assert.equal(calls.removed[0].startsWith(path.join(os.tmpdir(), "e2e-")), true);
+  assert.equal(calls.removed[0], "/tmp/e2e-fake");
+});
+
+test("removeDir thật xóa thư mục khỏi đĩa sau khi chạy", async () => {
+  const { deps } = fakeDeps(0);
+  // Không ghi đè removeDir: dùng bản thật của runE2e. tmpdir ghi lại đường dẫn thật để kiểm tra.
+  const { removeDir: _ignored, ...realDeps } = deps;
+  let captured = "";
+  const code = await runE2e([], {
+    ...realDeps,
+    tmpdir: async () => {
+      captured = await mkdtemp(path.join(os.tmpdir(), "e2e-real-"));
+      return captured;
+    },
+  });
+  assert.equal(code, 0);
+  assert.ok(captured.length > 0, "tmpdir thật phải trả một đường dẫn");
+  assert.equal(existsSync(captured), false, "thư mục secret tạm phải bị xóa khỏi đĩa");
 });
 
