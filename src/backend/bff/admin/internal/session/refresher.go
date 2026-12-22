@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ const (
 	refreshBefore  = 30 * time.Second
 	refreshTimeout = 5 * time.Second
 	refreshKeep    = 30 * time.Second
+	maxDrain       = 64 << 10
 )
 
 // ErrExpired báo phiên đã hết hiệu lực: identity từ chối refresh token, người dùng phải đăng nhập lại.
@@ -101,6 +103,10 @@ func (r *Refresher) refresh(ctx context.Context, refreshToken string) (Data, err
 		return Data{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		// Đọc bỏ phần body (tối đa 64 KiB) để kết nối được dùng lại.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+	}
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:

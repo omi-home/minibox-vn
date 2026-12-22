@@ -261,3 +261,42 @@ func TestRefresherUnavailableIsNotKept(t *testing.T) {
 		t.Fatalf("got %+v changed=%v err=%v", got, changed, err)
 	}
 }
+
+// trackedBody ghi lại số byte đã đọc và việc đóng body.
+type trackedBody struct {
+	r      io.Reader
+	read   int
+	closed bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.read += n
+	return n, err
+}
+
+func (b *trackedBody) Close() error { b.closed = true; return nil }
+
+func TestRefresherDrainsNon200Body(t *testing.T) {
+	cases := map[string]struct {
+		status, size, wantRead int
+	}{
+		"5xx nhỏ đọc hết":    {http.StatusBadGateway, 1000, 1000},
+		"401 nhỏ đọc hết":    {http.StatusUnauthorized, 1000, 1000},
+		"5xx lớn dừng 64KiB": {http.StatusBadGateway, 200 << 10, 64 << 10},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body := &trackedBody{r: strings.NewReader(strings.Repeat("x", tc.size))}
+			f := &fakeIdentity{respond: func(context.Context, int32) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: body}, nil
+			}}
+			if _, _, err := newTestRefresher(f).Ensure(context.Background(), staleData()); err == nil {
+				t.Fatal("want error")
+			}
+			if body.read != tc.wantRead || !body.closed {
+				t.Fatalf("read=%d closed=%v", body.read, body.closed)
+			}
+		})
+	}
+}
