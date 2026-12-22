@@ -9,6 +9,7 @@ const rules = [
   [/^scripts\//, ["scripts"]],
   [/^deploy\//, ["e2e"]],
   [/^src\/frontend\/e2e\//, ["e2e"]],
+  [/^src\/frontend\/package\.json$/, ["scripts", "frontend"]],
   [/^src\/frontend\//, ["frontend"]],
 ];
 

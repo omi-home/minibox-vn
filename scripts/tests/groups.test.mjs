@@ -12,6 +12,7 @@ test("groupsFor chọn nhóm theo đường dẫn", () => {
 
 test("groupsFor gộp nhóm theo thứ tự cố định", () => {
   assert.deepEqual(groupsFor(["src/frontend/e2e/a.spec.ts"]), ["e2e"]);
+  assert.deepEqual(groupsFor(["src/frontend/package.json"]), ["scripts", "frontend"]);
   assert.deepEqual(groupsFor(["src/frontend/apps/admin/a.ts"]), ["frontend"]);
   assert.deepEqual(groupsFor(["deploy/x.yml", "scripts/a.mjs"]), ["scripts", "e2e"]);
   assert.deepEqual(groupsFor(["database/a.sql"]), ["go"]);
