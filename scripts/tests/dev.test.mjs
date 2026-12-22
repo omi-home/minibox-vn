@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { stackUp, stackDown, reset, main } from "../dev.mjs";
+import { stackUp, stackDown, reset, main, imageTag } from "../dev.mjs";
 import { ensureDevSecrets } from "../lib/devSecrets.mjs";
 
 const tmp = () => mkdtemp(path.join(os.tmpdir(), "dev-"));
@@ -162,5 +162,31 @@ test("down, reset và create-owner truyền file compose tuyệt đối và env 
     assert.match(files[1], /deploy[\\/]dev[\\/]compose\.yaml$/);
     assert.ok(args.indexOf("-f") < args.indexOf(args.includes("down") ? "down" : "exec"));
     assert.ok(opts.env.SECRETS_DIR && opts.env.ADMIN_PORT && opts.env.POSTGRES_PORT && opts.env.COMPOSE_PROJECT_NAME);
+  }
+});
+
+test("imageTag: shell trước, rồi deploy/dev/.env, mặc định latest", () => {
+  assert.equal(imageTag({ MINIBOX_TAG: "shell" }, "MINIBOX_TAG=file\n"), "shell");
+  assert.equal(imageTag({}, "# x\nJWT_ISSUER=a\nMINIBOX_TAG=file\n"), "file");
+  assert.equal(imageTag({}, "MINIBOX_TAG = \"quoted\"\r\n"), "quoted");
+  assert.equal(imageTag({ MINIBOX_TAG: "" }, ""), "latest");
+  assert.equal(imageTag({}, "# MINIBOX_TAG=khong\n"), "latest");
+});
+
+test("up dựng image đúng tag mà stack chạy", async () => {
+  const saved = process.env.MINIBOX_TAG;
+  process.env.MINIBOX_TAG = "thu-1";
+  try {
+    const { deps } = fakeDeps();
+    assert.equal(await main(["up"], { ...deps, stack: await options() }), 0);
+    const [build, ...compose] = deps.calls;
+    assert.equal(build.cmd, process.execPath);
+    assert.match(build.args[0], /images\.mjs$/);
+    assert.deepEqual(build.args.slice(1), ["--tag", "thu-1"]);
+    assert.ok(compose.length > 0);
+    for (const c of compose) assert.equal(c.opts.env.MINIBOX_TAG, "thu-1");
+  } finally {
+    if (saved === undefined) delete process.env.MINIBOX_TAG;
+    else process.env.MINIBOX_TAG = saved;
   }
 });

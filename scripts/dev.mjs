@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -22,13 +22,39 @@ export const DEV = {
 /** WAIT_SECONDS là thời gian tối đa chờ một bước của stack khỏe. */
 const WAIT_SECONDS = 180;
 
+/** ENV_FILE là file cấu hình tùy chọn của stack dev. */
+const ENV_FILE = path.join(root, "deploy", "dev", ".env");
+
+/**
+ * imageTag tìm tag image như compose: biến `MINIBOX_TAG` của shell, sau đó dòng
+ * `MINIBOX_TAG=` trong nội dung deploy/dev/.env, mặc định `latest`.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} envFileText
+ * @returns {string}
+ */
+export function imageTag(env, envFileText) {
+  if (env.MINIBOX_TAG) return env.MINIBOX_TAG;
+  for (const line of envFileText.split(/\r?\n/)) {
+    const m = /^\s*MINIBOX_TAG\s*=\s*(.*?)\s*$/.exec(line);
+    if (m) {
+      const v = m[1].replace(/^(["'])(.*)\1$/, "$2");
+      if (v) return v;
+    }
+  }
+  return "latest";
+}
+
+/** currentTag là tag image của stack dev trên máy này. */
+function currentTag() {
+  return imageTag(process.env, existsSync(ENV_FILE) ? readFileSync(ENV_FILE, "utf8") : "");
+}
+
 /** composeFiles trả cờ `-f` của hai lớp compose và `--env-file` khi có deploy/dev/.env. */
 function composeFiles() {
-  const envFile = path.join(root, "deploy", "dev", ".env");
   return [
     "-f", path.join(root, "deploy", "compose.yaml"),
     "-f", path.join(root, "deploy", "dev", "compose.yaml"),
-    ...(existsSync(envFile) ? ["--env-file", envFile] : []),
+    ...(existsSync(ENV_FILE) ? ["--env-file", ENV_FILE] : []),
   ];
 }
 
@@ -41,6 +67,8 @@ function stackEnv({ project, ports, secretsDir }, extra = {}) {
     ADMIN_PORT: String(ports.admin),
     POSTGRES_PORT: String(ports.postgres),
     ADMIN_ORIGIN: `http://localhost:${ports.admin}`,
+    // Đặt rõ để compose và `scripts/images.mjs --tag` luôn dùng cùng một tag.
+    MINIBOX_TAG: currentTag(),
     ...extra,
   };
 }
@@ -82,6 +110,7 @@ const defaultDeps = {
   bootstrap: (project, secretsDir) => bootstrap("dev", secretsDir, psqlInto(project)),
   ask: askLine,
   log: console.log,
+  stack: DEV,
 };
 
 /**
@@ -158,10 +187,11 @@ export async function main(argv, deps = {}) {
   try {
     switch (cmd) {
       case "up": {
-        const built = await d.run(process.execPath, [path.join(root, "scripts", "images.mjs")], { cwd: root });
+        const images = [path.join(root, "scripts", "images.mjs"), "--tag", currentTag()];
+        const built = await d.run(process.execPath, images, { cwd: root });
         if (built !== 0) return built;
-        await stackUp(DEV, d);
-        d.log(`Admin: http://localhost:${DEV.ports.admin}\nPostgreSQL: 127.0.0.1:${DEV.ports.postgres}`);
+        await stackUp(d.stack, d);
+        d.log(`Admin: http://localhost:${d.stack.ports.admin}\nPostgreSQL: 127.0.0.1:${d.stack.ports.postgres}`);
         return 0;
       }
       case "down":
