@@ -7,13 +7,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// TestGeneratedCodeMatchesSpec sinh lại code cho mọi generate.go vào thư mục tạm
-// rồi so từng byte với *.gen.go đã commit. Mỗi chỉ thị go:generate phải có dạng
-// "... -o <file>.gen.go ..."; test thay <file> bằng đường dẫn tạm.
+// isSqlcGenerate cho biết chỉ thị go:generate chạy "sqlc generate".
+func isSqlcGenerate(args []string) bool {
+	return len(args) > 1 && args[len(args)-1] == "generate" && strings.Contains(strings.Join(args, " "), "/cmd/sqlc")
+}
+
+// checkSqlc chạy "sqlc diff" bằng đúng lệnh và bản ghim của dòng generate, trong thư mục của generate.go.
+func checkSqlc(t *testing.T, dir string, args []string) {
+	t.Helper()
+	diff := append(slices.Clone(args[:len(args)-1]), "diff")
+	cmd := exec.Command(diff[0], diff[1:]...)
+	cmd.Dir = dir
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("code sqlc đã commit lệch so với truy vấn và schema; chạy go generate: %v\n%s", err, b)
+	}
+}
+
+// TestGeneratedCodeMatchesSpec kiểm tra code sinh của mọi generate.go. Dòng go:generate
+// chạy "sqlc generate" được kiểm bằng "sqlc diff". Dòng khác phải có dạng
+// "... -o <file>.gen.go ..."; test sinh lại vào đường dẫn tạm thay <file> rồi so từng byte
+// với *.gen.go đã commit.
 func TestGeneratedCodeMatchesSpec(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -52,6 +70,11 @@ func TestGeneratedCodeMatchesSpec(t *testing.T) {
 				continue
 			}
 			args := strings.Fields(rest)
+			if isSqlcGenerate(args) {
+				found++
+				t.Run(filepath.Join(rel, "sqlc"), func(t *testing.T) { checkSqlc(t, dir, args) })
+				continue
+			}
 			out := -1
 			for i, a := range args {
 				if a == "-o" && i+1 < len(args) {
@@ -59,7 +82,7 @@ func TestGeneratedCodeMatchesSpec(t *testing.T) {
 				}
 			}
 			if out < 0 || !strings.HasSuffix(args[out], ".gen.go") {
-				t.Errorf("%s: chỉ thị go:generate thiếu -o <file>.gen.go: %q", rel, line)
+				t.Errorf("%s: chỉ thị go:generate không được hỗ trợ: cần \"sqlc generate\" hoặc \"-o <file>.gen.go\": %q", rel, line)
 				continue
 			}
 			found++
