@@ -6,7 +6,7 @@ import tseslint from "typescript-eslint";
  * Cấu hình ESLint flat dùng chung: TypeScript khuyến nghị và TSDoc cho mọi export.
  */
 export default [
-  { ignores: ["**/dist/**", "**/coverage/**", "**/*.gen.ts"] },
+  { ignores: ["**/dist/**", "**/coverage/**", "**/*.gen.ts", "**/.next/**", "**/next-env.d.ts"] },
   ...tseslint.configs.recommended,
   {
     files: ["**/*.{ts,tsx}"],
