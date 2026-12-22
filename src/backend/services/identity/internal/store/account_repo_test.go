@@ -1,0 +1,230 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"minibox/internal/pgtest"
+	"minibox/pkg/apperr"
+	"minibox/pkg/migrate"
+	"minibox/pkg/uow"
+	"minibox/services/identity/database"
+	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/store"
+
+	"uuid"
+)
+
+// setup dựng database đã migrate và pool của role identity_app.
+func setup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
+	t.Helper()
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	cfg, err := pgxpool.ParseConfig(db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = "identity"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool, uow.New(pool)
+}
+
+func newAccount(t *testing.T, email string) *domain.Account {
+	t.Helper()
+	norm, err := domain.NormalizeEmail(email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.NewAccount(uuid.NewV7(), domain.KindStaff, email, norm, "Tên", time.Now().UTC().Truncate(time.Microsecond))
+}
+
+func wantKind(t *testing.T, err error, kind apperr.Kind, code string) {
+	t.Helper()
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Kind != kind || ae.Code != code {
+		t.Fatalf("cần lỗi %s/%d, nhận %v", code, kind, err)
+	}
+}
+
+func TestAccountRoundTrip(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "Chu@Shop.vn")
+	if err := a.Activate("hash-mat-khau", a.UpdatedAt().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	tok := domain.NewActivationToken(uuid.NewV7(), a.ID(), domain.HashSecret("bi-mat"), a.CreatedAt())
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := repo.Add(ctx, a); err != nil {
+			return err
+		}
+		return repo.AddActivation(ctx, tok)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		for _, id := range []string{a.EmailNormalized()} {
+			got, err := repo.ByIdentifier(ctx, id)
+			if err != nil {
+				return err
+			}
+			if *got != *a {
+				t.Errorf("ByIdentifier = %+v, cần %+v", got, a)
+			}
+		}
+		got, err := repo.ByID(ctx, a.ID())
+		if err != nil {
+			return err
+		}
+		if *got != *a {
+			t.Errorf("ByID = %+v, cần %+v", got, a)
+		}
+		staff, err := repo.Staff(ctx)
+		if err != nil || staff == nil || staff.ID() != a.ID() {
+			t.Errorf("Staff = %v, %v", staff, err)
+		}
+		gt, err := repo.ActivationForUpdate(ctx, tok.TokenHash())
+		if err != nil {
+			return err
+		}
+		if gt.ID() != tok.ID() || gt.AccountID() != a.ID() || string(gt.TokenHash()) != string(tok.TokenHash()) ||
+			!gt.ExpiresAt().Equal(tok.ExpiresAt()) || gt.UsedAt() != nil {
+			t.Errorf("token = %+v, cần %+v", gt, tok)
+		}
+		if err := gt.Use(a.CreatedAt().Add(time.Hour)); err != nil {
+			return err
+		}
+		return repo.SaveActivation(ctx, gt)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		gt, err := repo.ActivationForUpdate(ctx, tok.TokenHash())
+		if err != nil || gt.UsedAt() == nil {
+			t.Errorf("token đã dùng: %v, %v", gt, err)
+		}
+		if err := repo.DeleteActivations(ctx, a.ID()); err != nil {
+			return err
+		}
+		_, err = repo.ActivationForUpdate(ctx, tok.TokenHash())
+		wantKind(t, err, apperr.NotFound, "not_found")
+		_, err = repo.ByID(ctx, uuid.NewV7())
+		wantKind(t, err, apperr.NotFound, "not_found")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountStaffEmpty(t *testing.T) {
+	pool, u := setup(t)
+	err := u.Do(context.Background(), func(ctx context.Context) error {
+		a, err := store.NewAccountRepo(pool).Staff(ctx)
+		if a != nil || err != nil {
+			t.Errorf("Staff = %v, %v; cần nil, nil", a, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountUpdateOptimisticLock(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "a@x.vn")
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	stale := newAccount(t, "a@x.vn")
+	*stale = *a
+	a.SetPasswordHash("moi", a.UpdatedAt().Add(time.Second))
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := repo.Update(ctx, a); err != nil {
+			return err
+		}
+		if a.Version() != 2 {
+			t.Errorf("version = %d, cần 2", a.Version())
+		}
+		return repo.Update(ctx, a) // cùng đối tượng, vẫn đúng version
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error { return repo.Update(ctx, stale) })
+	wantKind(t, err, apperr.Conflict, "conflict")
+}
+
+func TestAccountDuplicateEmailConflict(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, newAccount(t, "Dup@X.vn")) }); err != nil {
+		t.Fatal(err)
+	}
+	err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, newAccount(t, "dup@x.VN")) })
+	wantKind(t, err, apperr.Conflict, "conflict")
+}
+
+func TestLockOwnerCreationBlocksSecondTx(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- u.Do(ctx, func(ctx context.Context) error {
+			if err := repo.LockOwnerCreation(ctx); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	acquired := make(chan error, 1)
+	go func() {
+		acquired <- u.Do(ctx, func(ctx context.Context) error { return repo.LockOwnerCreation(ctx) })
+	}()
+	select {
+	case err := <-acquired:
+		t.Fatalf("transaction thứ hai không được chờ: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-acquired:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("transaction thứ hai không được mở khóa")
+	}
+}

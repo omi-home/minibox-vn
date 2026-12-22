@@ -1,0 +1,141 @@
+package store_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"minibox/pkg/apperr"
+	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/store"
+
+	"uuid"
+)
+
+func TestSessionRoundTripAndRotate(t *testing.T) {
+	pool, u := setup(t)
+	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "s@x.vn")
+	now := a.CreatedAt()
+	s := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	plain1, h1 := domain.NewSecret()
+	_, h2 := domain.NewSecret()
+
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		return sessions.Add(ctx, s, h1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		got, used, err := sessions.ForUpdate(ctx, h1)
+		if err != nil {
+			return err
+		}
+		if got != s || used {
+			t.Errorf("ForUpdate = %+v, used=%v; cần %+v, false", got, used, s)
+		}
+		if err := got.Refresh(now.Add(time.Minute)); err != nil {
+			return err
+		}
+		return sessions.Rotate(ctx, got, h1, h2)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		old, used, err := sessions.ForUpdate(ctx, h1)
+		if err != nil || !used {
+			t.Errorf("token cũ: used=%v err=%v", used, err)
+		}
+		cur, used, err := sessions.ForUpdate(ctx, h2)
+		if err != nil || used {
+			t.Errorf("token mới: used=%v err=%v", used, err)
+		}
+		if old != cur || !cur.LastRefreshedAt().Equal(now.Add(time.Minute)) {
+			t.Errorf("phiên cũ %+v khác mới %+v", old, cur)
+		}
+		cur.Revoke(now.Add(2 * time.Minute))
+		if err := sessions.Save(ctx, cur); err != nil {
+			return err
+		}
+		got, _, err := sessions.ForUpdate(ctx, h2)
+		if err != nil || got.RevokedAt() == nil {
+			t.Errorf("sau Save: %+v, %v", got, err)
+		}
+		_, _, err = sessions.ForUpdate(ctx, []byte("khong-co"))
+		wantKind(t, err, apperr.NotFound, "not_found")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bảng chỉ chứa băm, không chứa token dạng gốc.
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM refresh_token WHERE token_hash = $1`, plain1).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("refresh_token chứa token dạng gốc")
+	}
+}
+
+func TestSessionForUpdateBlocksSecondTx(t *testing.T) {
+	pool, u := setup(t)
+	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "l@x.vn")
+	s := domain.NewSession(uuid.NewV7(), a.ID(), a.CreatedAt())
+	_, h := domain.NewSecret()
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		return sessions.Add(ctx, s, h)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- u.Do(ctx, func(ctx context.Context) error {
+			if _, _, err := sessions.ForUpdate(ctx, h); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	second := make(chan error, 1)
+	go func() {
+		second <- u.Do(ctx, func(ctx context.Context) error {
+			_, _, err := sessions.ForUpdate(ctx, h)
+			return err
+		})
+	}()
+	select {
+	case err := <-second:
+		t.Fatalf("transaction thứ hai không được chờ: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("transaction thứ hai không được mở khóa")
+	}
+}
