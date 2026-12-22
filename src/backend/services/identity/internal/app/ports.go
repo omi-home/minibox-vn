@@ -1,0 +1,87 @@
+// Package app chứa use case của identity và các port mà adapter phải cài.
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"minibox/services/identity/internal/domain"
+)
+
+// AccountRepository lưu tài khoản và token kích hoạt. Mọi method chạy trong transaction của ctx.
+// ByID, ByIdentifier và ActivationForUpdate trả apperr.NotFound khi không có dòng.
+type AccountRepository interface {
+	// Add thêm tài khoản mới; email trùng trả apperr.Conflict.
+	Add(ctx context.Context, a *domain.Account) error
+	// Update lưu tài khoản theo khóa lạc quan; version cũ trả apperr.Conflict.
+	Update(ctx context.Context, a *domain.Account) error
+	// ByID đọc tài khoản theo id.
+	ByID(ctx context.Context, id uuid.UUID) (*domain.Account, error)
+	// ByIdentifier đọc tài khoản theo email đã chuẩn hóa hoặc tên đăng nhập.
+	ByIdentifier(ctx context.Context, normalized string) (*domain.Account, error)
+	// Staff trả tài khoản nhân viên đầu tiên, hoặc (nil, nil) khi chưa có.
+	Staff(ctx context.Context) (*domain.Account, error)
+	// LockOwnerCreation khóa việc tạo chủ shop đến hết transaction.
+	LockOwnerCreation(ctx context.Context) error
+	// AddActivation thêm token kích hoạt.
+	AddActivation(ctx context.Context, t *domain.ActivationToken) error
+	// ActivationForUpdate đọc và khóa token kích hoạt theo băm.
+	ActivationForUpdate(ctx context.Context, hash []byte) (*domain.ActivationToken, error)
+	// SaveActivation lưu token kích hoạt đã đổi.
+	SaveActivation(ctx context.Context, t *domain.ActivationToken) error
+	// DeleteActivations xóa mọi token kích hoạt của tài khoản.
+	DeleteActivations(ctx context.Context, accountID uuid.UUID) error
+}
+
+// SessionRepository lưu phiên và chuỗi refresh token. Mọi method chạy trong transaction của ctx.
+type SessionRepository interface {
+	// Add thêm phiên cùng refresh token đầu tiên.
+	Add(ctx context.Context, s domain.Session, tokenHash []byte) error
+	// ForUpdate đọc và khóa phiên theo băm refresh token; used báo token đã đổi lấy token mới.
+	// Không thấy token trả apperr.NotFound.
+	ForUpdate(ctx context.Context, tokenHash []byte) (s domain.Session, used bool, err error)
+	// Rotate lưu phiên, đánh dấu oldHash đã dùng và thêm newHash.
+	Rotate(ctx context.Context, s domain.Session, oldHash, newHash []byte) error
+	// Save lưu phiên, ví dụ sau khi thu hồi.
+	Save(ctx context.Context, s domain.Session) error
+}
+
+// PasswordHasher băm và kiểm tra mật khẩu.
+type PasswordHasher interface {
+	// Hash băm mật khẩu bằng tham số hiện hành.
+	Hash(password string) (string, error)
+	// Verify kiểm tra mật khẩu; needsRehash báo hash dùng tham số cũ.
+	Verify(hash, password string) (ok, needsRehash bool, err error)
+}
+
+// TokenIssuer cấp access token.
+type TokenIssuer interface {
+	// Issue cấp access token cho tài khoản, trả token và thời điểm hết hạn.
+	Issue(a domain.Account, authTime time.Time) (string, time.Time, error)
+}
+
+// Clock cung cấp thời gian hiện tại.
+type Clock interface {
+	// Now trả thời điểm hiện tại.
+	Now() time.Time
+}
+
+// Transactor chạy một khối việc trong một transaction.
+type Transactor interface {
+	// Do chạy fn trong transaction; fn lỗi thì rollback, ngược lại commit.
+	Do(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// Tokens là cặp token trả cho client sau khi đăng nhập hoặc làm mới.
+type Tokens struct {
+	// AccessToken là access token ngắn hạn.
+	AccessToken string
+	// AccessTokenExpiresAt là thời điểm access token hết hạn.
+	AccessTokenExpiresAt time.Time
+	// RefreshToken là refresh token dạng gốc, chỉ trả một lần.
+	RefreshToken string
+	// SessionExpiresAt là thời điểm hết hạn tuyệt đối của phiên.
+	SessionExpiresAt time.Time
+}
