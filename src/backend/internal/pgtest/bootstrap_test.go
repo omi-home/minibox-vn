@@ -1,0 +1,141 @@
+package pgtest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func connect(t *testing.T, url string) *pgx.Conn {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("kết nối: %v", err)
+	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	return conn
+}
+
+func queryStrings(t *testing.T, conn *pgx.Conn, sql string, args ...any) []string {
+	t.Helper()
+	rows, err := conn.Query(context.Background(), sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func wantRoles() []string {
+	var roles []string
+	for _, svc := range Services {
+		roles = append(roles, svc+"_app", svc+"_migrator")
+	}
+	slices.Sort(roles)
+	return roles
+}
+
+func TestBootstrapCreatesSchemasAndRoles(t *testing.T) {
+	db := New(t)
+	conn := connect(t, db.AdminURL())
+
+	if len(Services) != 12 {
+		t.Fatalf("Services có %d phần tử, muốn 12", len(Services))
+	}
+	for _, svc := range Services {
+		owner := queryStrings(t, conn,
+			`SELECT pg_get_userbyid(nspowner)::text FROM pg_namespace WHERE nspname = $1`, svc)
+		if len(owner) != 1 || owner[0] != svc+"_migrator" {
+			t.Errorf("schema %s: chủ %v, muốn %s_migrator", svc, owner, svc)
+		}
+	}
+
+	roles := queryStrings(t, conn,
+		`SELECT rolname::text FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname`, wantRoles())
+	if !slices.Equal(roles, wantRoles()) {
+		t.Errorf("role: %v, muốn %v", roles, wantRoles())
+	}
+
+	exts := queryStrings(t, conn, `
+		SELECT e.extname::text FROM pg_extension e
+		JOIN pg_namespace n ON n.oid = e.extnamespace
+		WHERE n.nspname = 'extensions' ORDER BY e.extname`)
+	if !slices.Equal(exts, []string{"pg_trgm", "unaccent"}) {
+		t.Errorf("extension trong schema extensions: %v", exts)
+	}
+}
+
+func TestBootstrapIsIdempotent(t *testing.T) {
+	db := New(t)
+	before := db.dumpSchema(t)
+	db.bootstrap(t)
+	after := db.dumpSchema(t)
+	if before != after {
+		t.Errorf("chạy bootstrap lần hai làm đổi schema\n--- trước\n%s\n--- sau\n%s", before, after)
+	}
+}
+
+func requireSQLState(t *testing.T, err error, code string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != code {
+		t.Errorf("lỗi %v, muốn SQLSTATE %s", err, code)
+	}
+}
+
+func TestAppRoleIsConfined(t *testing.T) {
+	ctx := context.Background()
+	db := New(t)
+
+	mig := connect(t, db.MigratorURL("localization"))
+	if _, err := mig.Exec(ctx, `CREATE TABLE localization.probe (id int)`); err != nil {
+		t.Fatalf("localization_migrator tạo bảng: %v", err)
+	}
+
+	app := connect(t, db.AppURL("identity"))
+	_, err := app.Exec(ctx, `CREATE TABLE identity.probe (id int)`)
+	requireSQLState(t, err, "42501")
+	_, err = app.Exec(ctx, `SELECT * FROM localization.probe`)
+	requireSQLState(t, err, "42501")
+
+	admin := connect(t, db.AdminURL())
+	bad := queryStrings(t, admin, `
+		SELECT rolname::text FROM pg_roles
+		WHERE rolname = ANY($1)
+		  AND (rolsuper OR has_database_privilege(oid, current_database(), 'CREATE'))`, wantRoles())
+	if len(bad) > 0 {
+		t.Errorf("role là superuser hoặc có CREATE trên database: %v", bad)
+	}
+}
+
+func TestAppRoleUsesOwnSchema(t *testing.T) {
+	ctx := context.Background()
+	db := New(t)
+
+	mig := connect(t, db.MigratorURL("catalog"))
+	if _, err := mig.Exec(ctx, `
+		CREATE TABLE catalog.probe (id bigint GENERATED ALWAYS AS IDENTITY, name text);
+		SELECT extensions.unaccent('Cà phê')`); err != nil {
+		t.Fatalf("catalog_migrator: %v", err)
+	}
+
+	app := connect(t, db.AppURL("catalog"))
+	if _, err := app.Exec(ctx, `
+		INSERT INTO catalog.probe (name) VALUES (extensions.unaccent('Cà phê'));
+		UPDATE catalog.probe SET name = name;
+		DELETE FROM catalog.probe`); err != nil {
+		t.Errorf("catalog_app làm DML trên bảng của mình: %v", err)
+	}
+
+	other := connect(t, db.AppURL("identity"))
+	_, err := other.Exec(ctx, `SELECT extensions.unaccent('a')`)
+	requireSQLState(t, err, "42501")
+}
