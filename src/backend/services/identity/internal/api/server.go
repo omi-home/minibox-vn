@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	middleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/oapi-codegen/runtime/types"
@@ -38,8 +37,6 @@ type KeySet interface {
 
 // Deps là các thành phần NewHandler cần.
 type Deps struct {
-	// Spec là nội dung contracts/openapi/identity.yaml; mọi request được kiểm theo đó trước khi tới handler.
-	Spec []byte
 	// Verifier kiểm access token của các route cần đăng nhập.
 	Verifier *authn.Verifier
 	// Keys cung cấp JWKS cho /.well-known/jwks.json.
@@ -60,9 +57,10 @@ type Deps struct {
 type server struct{ deps Deps }
 
 // NewHandler dựng http.Handler của identity, gồm cả /.well-known/jwks.json.
-// Spec sai là lỗi lập trình nên NewHandler panic.
+// Mọi request được kiểm theo hợp đồng OpenAPI nhúng trong gói gen trước khi tới handler.
+// Hợp đồng nhúng hỏng là lỗi lập trình nên NewHandler panic.
 func NewHandler(deps Deps) http.Handler {
-	spec, err := openapi3.NewLoader().LoadFromData(deps.Spec)
+	spec, err := gen.GetSwagger()
 	if err != nil {
 		panic("identity api: đọc OpenAPI: " + err.Error())
 	}

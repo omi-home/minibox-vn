@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +36,6 @@ const (
 	issuer         = "https://identity.test"
 	ownerEmail     = "chu@minibox.vn"
 	ownerPassword  = "ngựa-vằn-ăn-cỏ-2026"
-	specPath       = "../../../../../../contracts/openapi/identity.yaml"
 	problemContent = "application/problem+json"
 )
 
@@ -98,10 +96,6 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := os.ReadFile(specPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), realClock{}
@@ -120,7 +114,6 @@ func setup(t *testing.T) *env {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	h := api.NewHandler(api.Deps{
-		Spec:     spec,
 		Verifier: authn.NewVerifierWithKeys(issuer, "minibox", signer),
 		Keys:     signer,
 		Activate: command.NewActivate(tx, accounts, hasher, clock),
