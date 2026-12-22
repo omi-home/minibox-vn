@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stackDown, stackUp } from "./dev.mjs";
+import { composeFiles, currentTag, stackDown, stackEnv, stackUp } from "./dev.mjs";
 import { run } from "./lib/run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,12 +38,11 @@ async function playwrightCommand(args, opts = {}) {
 }
 
 /**
- * buildImages dựng image đúng tag mà stack E2E chạy (đồng bộ với `stackUp`).
+ * buildImages dựng image đúng tag mà stack E2E chạy (đồng bộ với `stackUp`, kể cả tag trong `deploy/dev/.env`).
  * @returns {Promise<number>}
  */
 async function buildImages() {
-  const tag = process.env.MINIBOX_TAG || "latest";
-  return run(process.execPath, [path.join(root, "scripts", "images.mjs"), "--tag", tag], { cwd: root });
+  return run(process.execPath, [path.join(root, "scripts", "images.mjs"), "--tag", currentTag()], { cwd: root });
 }
 
 /**
@@ -57,24 +56,8 @@ async function buildImages() {
 function createOwnerLink(project, secretsDir) {
   const r = spawnSync(
     "docker",
-    [
-      "compose", "-p", project,
-      "-f", path.join(root, "deploy", "compose.yaml"),
-      "-f", path.join(root, "deploy", "dev", "compose.yaml"),
-      "exec", "-T", "identity", "/app", "--create-owner", "--email", EMAIL,
-    ],
-    {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        COMPOSE_PROJECT_NAME: project,
-        SECRETS_DIR: secretsDir,
-        ADMIN_PORT: String(E2E.ports.admin),
-        POSTGRES_PORT: String(E2E.ports.postgres),
-        ADMIN_ORIGIN: `http://localhost:${E2E.ports.admin}`,
-        MINIBOX_TAG: process.env.MINIBOX_TAG || "latest",
-      },
-    },
+    ["compose", "-p", project, ...composeFiles(), "exec", "-T", "identity", "/app", "--create-owner", "--email", EMAIL],
+    { encoding: "utf8", env: stackEnv({ project, ports: E2E.ports, secretsDir }) },
   );
   if (r.status !== 0) throw new Error(r.stderr?.trim() || "create-owner thất bại");
   const link = r.stdout.trim();
@@ -89,6 +72,7 @@ const defaultDeps = {
   buildImages,
   activationLink: (project, secretsDir) => createOwnerLink(project, secretsDir),
   tmpdir: () => mkdtemp(path.join(os.tmpdir(), "minibox-e2e-")),
+  removeDir: (dir) => rm(dir, { recursive: true, force: true }),
   log: console.log,
 };
 
@@ -108,7 +92,7 @@ export async function runE2e(argv = [], deps = {}) {
     if ((await d.buildImages()) !== 0) throw new Error("dựng image thất bại");
     await d.stackUp(stack);
     const link = d.activationLink(E2E_PROJECT, secretsDir);
-    playwrightCode = await d.playwright(["--trace=on-first-retry", ...argv], {
+    playwrightCode = await d.playwright([...argv], {
       env: {
         E2E_BASE_URL: `http://localhost:${E2E.ports.admin}`,
         E2E_ACTIVATION_URL: link,
@@ -125,6 +109,12 @@ export async function runE2e(argv = [], deps = {}) {
       await d.stackDown({ project: E2E_PROJECT, volumes: true });
     } catch (e) {
       d.log(`hạ stack e2e lỗi: ${e.message}`);
+    }
+    // Secret tạm chứa mật khẩu DB và khóa ký: xóa sau khi hạ stack, kể cả khi hạ stack hỏng.
+    try {
+      await d.removeDir(secretsDir);
+    } catch (e) {
+      d.log(`xóa thư mục secret e2e lỗi: ${e.message}`);
     }
   }
 }
