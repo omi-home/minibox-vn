@@ -1,0 +1,20 @@
+{
+  "name": "@minibox/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./eslint": "./eslint.mjs",
+    "./tsconfig.base.json": "./tsconfig.base.json"
+  },
+  "scripts": {
+    "test": "node --test eslint.test.mjs"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "eslint-plugin-jsdoc": "65.9.1",
+    "eslint-plugin-tsdoc": "0.5.4",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
+  }
+}

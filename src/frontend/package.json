@@ -1,0 +1,9 @@
+{
+  "name": "minibox-frontend",
+  "private": true,
+  "scripts": {
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test"
+  }
+}
