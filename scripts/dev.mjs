@@ -1,0 +1,194 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { bootstrap } from "../database/bootstrap/run.mjs";
+import { databaseUrl, ensureDevSecrets, readPassword } from "./lib/devSecrets.mjs";
+import { run } from "./lib/run.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** DEV_PROJECT là project compose của môi trường dev; `reset` chỉ nhắm project này. */
+export const DEV_PROJECT = "minibox-dev";
+
+/** DEV là cấu hình stack dev: admin ở http://localhost:3101, PostgreSQL ở 127.0.0.1:5433. */
+export const DEV = {
+  project: DEV_PROJECT,
+  ports: { admin: 3101, postgres: 5433 },
+  secretsDir: path.join(root, "deploy", "dev", "secrets"),
+};
+
+/** WAIT_SECONDS là thời gian tối đa chờ một bước của stack khỏe. */
+const WAIT_SECONDS = 180;
+
+/** composeFiles trả cờ `-f` của hai lớp compose và `--env-file` khi có deploy/dev/.env. */
+function composeFiles() {
+  const envFile = path.join(root, "deploy", "dev", ".env");
+  return [
+    "-f", path.join(root, "deploy", "compose.yaml"),
+    "-f", path.join(root, "deploy", "dev", "compose.yaml"),
+    ...(existsSync(envFile) ? ["--env-file", envFile] : []),
+  ];
+}
+
+/** stackEnv là biến môi trường compose dùng để nội suy file. */
+function stackEnv({ project, ports, secretsDir }, extra = {}) {
+  return {
+    ...process.env,
+    COMPOSE_PROJECT_NAME: project,
+    SECRETS_DIR: secretsDir,
+    ADMIN_PORT: String(ports.admin),
+    POSTGRES_PORT: String(ports.postgres),
+    ADMIN_ORIGIN: `http://localhost:${ports.admin}`,
+    ...extra,
+  };
+}
+
+/**
+ * psqlInto trả hàm exec cho `bootstrap`: chạy docker, đưa SQL qua stdin, và đổi
+ * container `minibox-dev-database-postgres` thành container của project.
+ * @param {string} project
+ * @returns {(args: string[], input: string) => Promise<number>}
+ */
+function psqlInto(project) {
+  return (args, input) =>
+    new Promise((resolve) => {
+      const argv = args.map((a) => (a === `${DEV_PROJECT}-database-postgres` ? `${project}-database-postgres` : a));
+      const child = spawn("docker", argv, { stdio: ["pipe", "inherit", "inherit"], shell: false });
+      child.on("error", (e) => {
+        console.error(`không chạy được docker: ${e.message}`);
+        resolve(1);
+      });
+      child.on("close", (code) => resolve(code ?? 1));
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
+    });
+}
+
+/** askLine hỏi một câu trên terminal và trả câu trả lời. */
+async function askLine(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+const defaultDeps = {
+  run,
+  ensureSecrets: ensureDevSecrets,
+  bootstrap: (project, secretsDir) => bootstrap("dev", secretsDir, psqlInto(project)),
+  ask: askLine,
+  log: console.log,
+};
+
+/**
+ * stackUp dựng stack theo thứ tự: secret → PostgreSQL → bootstrap → migrate → phần còn lại.
+ * Mỗi bước `up` chờ healthcheck tối đa 3 phút; bước lỗi thì in log của stack và báo lỗi.
+ * @param {{project: string, ports: {admin: number, postgres: number}, secretsDir: string}} options
+ * @param {Partial<typeof defaultDeps>} [deps]
+ * @returns {Promise<void>}
+ */
+export async function stackUp(options, deps = {}) {
+  const d = { ...defaultDeps, ...deps };
+  const compose = (args, extra) =>
+    d.run("docker", ["compose", "-p", options.project, ...composeFiles(), ...args], { env: stackEnv(options, extra) });
+  const fail = async (message) => {
+    await compose(["logs", "--no-color", "--tail", "200"]);
+    throw new Error(message);
+  };
+  const up = ["up", "--detach", "--wait", "--wait-timeout", String(WAIT_SECONDS)];
+
+  await d.ensureSecrets(options.secretsDir);
+  if ((await compose([...up, "database-postgres"])) !== 0) await fail("PostgreSQL chưa khỏe sau 3 phút");
+  await d.bootstrap(options.project, options.secretsDir);
+  // Mật khẩu migrator đi qua biến môi trường: `-e TÊN` không có giá trị lấy từ env của docker.
+  const migrator = databaseUrl("identity_migrator", await readPassword(options.secretsDir, "identity_migrator"));
+  const migrate = ["run", "--rm", "--no-deps", "-e", "MINIBOX_MIGRATOR_CONNECTION", "identity", "--migrate"];
+  if ((await compose(migrate, { MINIBOX_MIGRATOR_CONNECTION: migrator })) !== 0) await fail("migrate identity thất bại");
+  if ((await compose(up)) !== 0) await fail("stack chưa khỏe sau 3 phút");
+}
+
+/**
+ * stackDown dừng và xóa container của project; `volumes` thì xóa cả dữ liệu.
+ * @param {{project: string, volumes: boolean}} options
+ * @param {Partial<typeof defaultDeps>} [deps]
+ * @returns {Promise<void>}
+ */
+export async function stackDown({ project, volumes }, deps = {}) {
+  const d = { ...defaultDeps, ...deps };
+  const args = ["compose", "-p", project, "down", "--remove-orphans", ...(volumes ? ["--volumes"] : [])];
+  if ((await d.run("docker", args)) !== 0) throw new Error(`không dừng được ${project}`);
+}
+
+/**
+ * reset xóa stack và dữ liệu của project minibox-dev (không nhận project khác).
+ * Không có `--yes` thì hỏi trước; trả false khi người dùng không đồng ý.
+ * @param {string[]} argv
+ * @param {Partial<typeof defaultDeps>} [deps]
+ * @returns {Promise<boolean>}
+ */
+export async function reset(argv, deps = {}) {
+  const d = { ...defaultDeps, ...deps };
+  if (!argv.includes("--yes")) {
+    const answer = await d.ask(`Xóa container và toàn bộ dữ liệu của project ${DEV_PROJECT}? Gõ "y" để tiếp tục: `);
+    if (!/^(y|yes|có)$/i.test(answer.trim())) {
+      d.log("Đã hủy.");
+      return false;
+    }
+  }
+  await stackDown({ project: DEV_PROJECT, volumes: true }, d);
+  return true;
+}
+
+const USAGE = "Cách dùng: node scripts/dev.mjs [up|down|reset [--yes]] | create-owner <email>";
+
+/**
+ * main chạy một lệnh của dev.mjs và trả mã thoát (2 khi sai cách dùng).
+ * @param {string[]} argv
+ * @param {Partial<typeof defaultDeps>} [deps]
+ * @returns {Promise<number>}
+ */
+export async function main(argv, deps = {}) {
+  const d = { ...defaultDeps, ...deps };
+  const [cmd = "up", ...rest] = argv;
+  try {
+    switch (cmd) {
+      case "up": {
+        const built = await d.run(process.execPath, [path.join(root, "scripts", "images.mjs")], { cwd: root });
+        if (built !== 0) return built;
+        await stackUp(DEV, d);
+        d.log(`Admin: http://localhost:${DEV.ports.admin}\nPostgreSQL: 127.0.0.1:${DEV.ports.postgres}`);
+        return 0;
+      }
+      case "down":
+        await stackDown({ project: DEV_PROJECT, volumes: false }, d);
+        return 0;
+      case "reset":
+        await reset(rest, d);
+        return 0;
+      case "create-owner": {
+        const email = rest[0] ?? "";
+        // Chỉ ký tự an toàn: trên Windows lệnh đi qua cmd.exe.
+        if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/.test(email)) {
+          console.error(USAGE);
+          return 2;
+        }
+        const args = ["compose", "-p", DEV_PROJECT, ...composeFiles(), "exec", "-T", "identity", "/app", "--create-owner", "--email", email];
+        return await d.run("docker", args, { env: stackEnv(DEV) });
+      }
+      default:
+        console.error(USAGE);
+        return 2;
+    }
+  } catch (e) {
+    console.error(e.message);
+    return 1;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then((c) => process.exit(c));
+}

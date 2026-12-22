@@ -1,0 +1,90 @@
+# Stack dùng chung cho mọi môi trường; file của từng môi trường (deploy/<env>/compose.yaml)
+# thêm cổng và cấu hình riêng. Chạy qua `node scripts/dev.mjs`, không gọi trực tiếp:
+# script đặt COMPOSE_PROJECT_NAME, SECRETS_DIR và tạo secret trước.
+
+x-healthcheck: &healthcheck
+  interval: 3s
+  timeout: 5s
+  retries: 20
+  start_period: 30s
+
+services:
+  database-postgres:
+    image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    # Lệnh bootstrap (database/bootstrap/run.mjs) tìm container theo tên này.
+    container_name: ${COMPOSE_PROJECT_NAME:?}-database-postgres
+    environment:
+      POSTGRES_DB: minibox
+      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+    secrets: [POSTGRES_PASSWORD]
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "minibox"]
+    restart: unless-stopped
+
+  identity:
+    image: minibox/identity:${MINIBOX_TAG:-latest}
+    pull_policy: never
+    depends_on:
+      database-postgres:
+        condition: service_healthy
+    environment:
+      JWT_ISSUER: ${JWT_ISSUER:-http://identity:8080}
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:?}
+    secrets:
+      - source: identity_database_url
+        target: DATABASE_URL
+      - JWT_SIGNING_KEY
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/app", "--healthcheck"]
+    restart: unless-stopped
+
+  bff-admin:
+    image: minibox/bff-admin:${MINIBOX_TAG:-latest}
+    pull_policy: never
+    depends_on:
+      identity:
+        condition: service_healthy
+    environment:
+      IDENTITY_URL: http://identity:8080
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:?}
+    secrets: [ADMIN_SESSION_KEY]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/app", "--healthcheck"]
+    restart: unless-stopped
+
+  admin:
+    image: minibox/admin:${MINIBOX_TAG:-latest}
+    pull_policy: never
+    depends_on:
+      bff-admin:
+        condition: service_healthy
+    environment:
+      BFF_ADMIN_URL: http://bff-admin:8080
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:?}
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+
+# Docker secret: service đọc /run/secrets/<TÊN> (pkg/config). File do scripts/lib/devSecrets.mjs tạo.
+secrets:
+  POSTGRES_PASSWORD:
+    file: ${SECRETS_DIR:?}/POSTGRES_PASSWORD
+  identity_database_url:
+    file: ${SECRETS_DIR:?}/identity.DATABASE_URL
+  JWT_SIGNING_KEY:
+    file: ${SECRETS_DIR:?}/JWT_SIGNING_KEY
+  ADMIN_SESSION_KEY:
+    file: ${SECRETS_DIR:?}/ADMIN_SESSION_KEY
