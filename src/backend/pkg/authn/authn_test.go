@@ -222,12 +222,18 @@ func TestMiddleware(t *testing.T) {
 		})
 	}
 
-	rec := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/me", nil)
-	r.Header.Set("Authorization", "Bearer "+sign(t, key, kid, c))
-	h.ServeHTTP(rec, r)
-	if rec.Code != http.StatusNoContent || seen.ID.String() != c["sub"] {
-		t.Fatalf("got %d, user %+v", rec.Code, seen)
+	token := sign(t, key, kid, c)
+	for _, scheme := range []string{"Bearer", "bearer", "BEARER"} {
+		t.Run(scheme, func(t *testing.T) {
+			seen = currentuser.User{}
+			rec := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/me", nil)
+			r.Header.Set("Authorization", scheme+" "+token)
+			h.ServeHTTP(rec, r)
+			if rec.Code != http.StatusNoContent || seen.ID.String() != c["sub"] {
+				t.Fatalf("got %d, user %+v", rec.Code, seen)
+			}
+		})
 	}
 }
 

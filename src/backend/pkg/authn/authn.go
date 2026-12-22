@@ -104,8 +104,9 @@ func (v *Verifier) Verify(ctx context.Context, token string) (currentuser.User, 
 // vào context bằng currentuser.With; ngược lại trả lỗi RFC 9457 (401, hoặc 503 khi không lấy được khóa).
 func (v *Verifier) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || token == "" {
+		// Tên scheme không phân biệt hoa thường (RFC 9110 §11.1).
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || token == "" {
 			httpx.WriteProblem(w, r, errUnauthorized)
 			return
 		}
