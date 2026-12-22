@@ -1,11 +1,16 @@
 "use client";
+import { LockKeyIcon, PrinterIcon, ReceiptIcon, WarehouseIcon } from "@phosphor-icons/react";
 import { Box, BrandScene, Logo, type ThemeMode, ThemeToggle } from "@minibox/ui";
 import { type ReactNode, useState } from "react";
 import { messages } from "@/shared/messages";
 import { THEME_COOKIE } from "@/shared/theme";
 import { BrandArt, OrbitStage } from "./BrandArt";
 
-const highlights = [messages.auth.orders, messages.auth.production, messages.auth.warehouse];
+const highlights = [
+  { icon: ReceiptIcon, text: messages.auth.orders },
+  { icon: PrinterIcon, text: messages.auth.production },
+  { icon: WarehouseIcon, text: messages.auth.warehouse },
+];
 
 /**
  * Khung màn hình xác thực: panel thương hiệu với hệ hộp quay bên trái (từ 1024px); bên phải là cảnh nền, form đặt trên thẻ bề mặt.
@@ -37,14 +42,19 @@ export const AuthCard = ({ title, description, theme: initialTheme, children }: 
             <p className="text-sm text-brand-muted">{messages.auth.lead}</p>
           </div>
           <ul className="space-y-3 text-sm">
-            {highlights.map((text) => (
+            {highlights.map(({ icon: Icon, text }) => (
               <li key={text} className="flex items-center gap-3">
-                <span aria-hidden className="size-2 shrink-0 rounded-full bg-brand-foreground/60" />
+                <span className="grid size-8 shrink-0 place-items-center rounded-box bg-brand-foreground/12">
+                  <Icon aria-hidden className="size-4.5" />
+                </span>
                 {text}
               </li>
             ))}
           </ul>
-          <p className="border-t border-brand-border pt-5 text-xs text-brand-muted">{messages.auth.notice}</p>
+          <p className="flex items-center gap-2 border-t border-brand-border pt-5 text-xs text-brand-muted">
+            <LockKeyIcon aria-hidden className="size-4 shrink-0" />
+            {messages.auth.notice}
+          </p>
         </div>
       </aside>
       <main className="relative flex flex-col items-center justify-center px-4 pt-20 pb-10 sm:px-8">

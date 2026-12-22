@@ -1,7 +1,13 @@
 import { Toaster } from "@minibox/ui";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import HomePage from "@/app/page";
 import { Shell } from "./Shell";
+
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
+vi.mock("@/shared/bff", () => ({
+  getSession: async () => ({ state: "signed_in", user: { id: "1", email: "mai@minibox.test", displayName: "Mai Anh", kind: "staff" } }),
+}));
 
 const router = { replace: vi.fn(), refresh: vi.fn(), push: vi.fn() };
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -56,4 +62,14 @@ test("đăng xuất lỗi thì hiện thông báo và ở lại trang", async ()
   fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
   expect(await screen.findByText("Chưa đăng xuất được")).toBeTruthy();
   expect(router.replace).not.toHaveBeenCalled();
+});
+
+test("trang chủ: h1 chào tên, email làm mô tả, trạng thái trống và mục menu Trang chủ", async () => {
+  render(await HomePage());
+  expect(screen.getByRole("heading", { level: 1, name: "Xin chào, Mai Anh" })).toBeTruthy();
+  expect(screen.getAllByText("mai@minibox.test").length).toBeGreaterThan(0);
+  expect(screen.getByText("Chưa có mục quản lý nào")).toBeTruthy();
+  expect(screen.getByText("Các mục sẽ hiện ở đây khi tính năng được bật và bạn có quyền dùng.")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: /Trang chủ/ }).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Tổng quan")).toBeNull();
 });

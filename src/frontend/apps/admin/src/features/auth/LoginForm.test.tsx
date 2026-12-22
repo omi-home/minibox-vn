@@ -79,5 +79,7 @@ test("lỗi mạng hiện thông báo gián đoạn và cho gửi lại", async 
 
 test("activated hiện dòng báo đã đặt mật khẩu", () => {
   render(<LoginForm activated />);
-  expect(screen.getByText("Đã đặt mật khẩu. Hãy đăng nhập.")).toBeTruthy();
+  const alert = screen.getByText("Đã đặt mật khẩu. Hãy đăng nhập.").closest('[role="status"]');
+  expect(alert).toBeTruthy();
+  expect(alert?.className).toContain("success");
 });

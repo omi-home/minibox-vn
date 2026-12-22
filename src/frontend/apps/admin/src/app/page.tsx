@@ -1,3 +1,4 @@
+import { EmptyState, PageHeader } from "@minibox/ui";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Shell } from "@/features/shell/Shell";
@@ -16,7 +17,10 @@ const HomePage = async () => {
   const { displayName, email } = session.user;
   return (
     <Shell displayName={displayName} email={email} theme={themeOf((await cookies()).get(THEME_COOKIE)?.value)}>
-      <h1 className="text-2xl font-bold tracking-tight">{messages.shell.greeting(displayName)}</h1>
+      <div className="flex w-full flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+        <PageHeader title={messages.shell.greeting(displayName)} description={email} />
+        <EmptyState title={messages.shell.emptyTitle} description={messages.shell.emptyDescription} />
+      </div>
     </Shell>
   );
 };

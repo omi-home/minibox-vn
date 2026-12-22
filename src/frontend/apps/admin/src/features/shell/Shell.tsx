@@ -1,4 +1,5 @@
 "use client";
+import { HouseIcon, SignOutIcon } from "@phosphor-icons/react";
 import { AdminShell, type ThemeMode, toast } from "@minibox/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,7 +27,7 @@ export const Shell = ({ displayName, email, theme: initialTheme, children }: { d
   };
   return (
     <AdminShell
-      nav={[{ href: "/", label: messages.shell.home, current: true }]}
+      nav={[{ href: "/", label: messages.shell.home, icon: <HouseIcon />, current: true }]}
       link={Link}
       onNavigate={(href) => router.push(href)}
       theme={{
@@ -38,7 +39,7 @@ export const Shell = ({ displayName, email, theme: initialTheme, children }: { d
           else document.documentElement.dataset.theme = mode;
         },
       }}
-      user={{ name: displayName, detail: email, menu: [{ label: messages.shell.signOut, tone: "danger", onSelect: signOut }] }}
+      user={{ name: displayName, detail: email, menu: [{ label: messages.shell.signOut, icon: <SignOutIcon />, tone: "danger", onSelect: signOut }] }}
     >
       {children}
     </AdminShell>

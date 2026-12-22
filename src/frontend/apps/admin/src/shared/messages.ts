@@ -25,8 +25,10 @@ export const messages = {
     unavailable: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.",
   },
   shell: {
-    home: "Tổng quan",
+    home: "Trang chủ",
     greeting: (displayName: string) => `Xin chào, ${displayName}`,
+    emptyTitle: "Chưa có mục quản lý nào",
+    emptyDescription: "Các mục sẽ hiện ở đây khi tính năng được bật và bạn có quyền dùng.",
     signOut: "Đăng xuất",
     signOutFailedTitle: "Chưa đăng xuất được",
     signOutFailedDescription: "Kiểm tra kết nối rồi thử lại.",

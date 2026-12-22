@@ -1,5 +1,5 @@
 "use client";
-import { Button, Input } from "@minibox/ui";
+import { Alert, Button, Input } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { messages } from "@/shared/messages";
@@ -56,9 +56,7 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
   return (
     <form onSubmit={submit} className="space-y-5">
       {activated && (
-        <p role="status" className="text-sm text-muted">
-          {messages.auth.activated}
-        </p>
+        <Alert tone="success" title={messages.auth.activated} />
       )}
       <Input label={messages.auth.email} name="identifier" type="email" autoComplete="username" autoFocus required />
       <Input ref={password} label={messages.auth.password} name="password" type="password" autoComplete="current-password" required error={error} />
