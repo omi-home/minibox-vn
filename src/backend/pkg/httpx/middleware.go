@@ -1,0 +1,111 @@
+package httpx
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type ctxKey struct{}
+
+// TraceID trả trace_id của request, hoặc chuỗi rỗng khi chưa qua RequestLog.
+func TraceID(ctx context.Context) string {
+	s, _ := ctx.Value(ctxKey{}).(string)
+	return s
+}
+
+// traceFrom lấy trace_id từ header traceparent (W3C), thiếu hoặc sai thì sinh mới.
+func traceFrom(h string) string {
+	parts := strings.Split(h, "-")
+	if len(parts) == 4 && len(parts[1]) == 32 && parts[1] != strings.Repeat("0", 32) {
+		if _, err := hex.DecodeString(parts[1]); err == nil {
+			return strings.ToLower(parts[1])
+		}
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// statusWriter ghi nhớ mã trạng thái đã gửi.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+// Unwrap cho phép http.ResponseController truy cập writer gốc.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// RequestLog log mỗi request bằng slog.Default: method, path, status, thời gian
+// và trace_id. Không log query string, Authorization hay Cookie. Đặt ngoài Recover.
+func RequestLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		trace := traceFrom(r.Header.Get("traceparent"))
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, trace))
+		sw := &statusWriter{ResponseWriter: w}
+		defer func() {
+			if sw.status == 0 {
+				sw.status = http.StatusOK
+			}
+			slog.Info("request",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", sw.status,
+				"duration_ms", time.Since(start).Milliseconds(),
+				"trace_id", trace,
+			)
+		}()
+		next.ServeHTTP(sw, r)
+	})
+}
+
+// Recover biến panic thành 500 application/problem+json, không lộ chi tiết.
+func Recover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			slog.Error("panic", "panic", v, "trace_id", TraceID(r.Context()))
+			WriteProblem(w, r, nil)
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// LimitBody giới hạn body tối đa n byte; vượt quá thì trả 413.
+func LimitBody(n int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ContentLength > n {
+				WriteProblem(w, r, &http.MaxBytesError{Limit: n})
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, n)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
