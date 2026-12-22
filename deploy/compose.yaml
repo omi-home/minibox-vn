@@ -65,7 +65,6 @@ services:
         condition: service_healthy
     environment:
       BFF_ADMIN_URL: http://bff-admin:8080
-      ADMIN_ORIGIN: ${ADMIN_ORIGIN:?}
     healthcheck:
       <<: *healthcheck
       test:
