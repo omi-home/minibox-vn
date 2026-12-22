@@ -148,3 +148,23 @@ func TestTxOutsideDoPanics(t *testing.T) {
 	}()
 	uow.Tx(context.Background())
 }
+
+func TestNestedPanicRecoveredByOuterStillRollsBack(t *testing.T) {
+	u, pool := setup(t)
+	err := u.Do(context.Background(), func(ctx context.Context) error {
+		if err := insert(ctx); err != nil {
+			return err
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_ = u.Do(ctx, func(ctx context.Context) error { panic("boom") })
+		}()
+		return nil
+	})
+	if !errors.Is(err, uow.ErrNestedFailed) {
+		t.Fatalf("err = %v, want ErrNestedFailed", err)
+	}
+	if n := count(t, pool); n != 0 {
+		t.Fatalf("count = %d, want 0", n)
+	}
+}

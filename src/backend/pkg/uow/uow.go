@@ -32,13 +32,19 @@ func New(pool *pgxpool.Pool) *UnitOfWork {
 
 // Do chạy fn trong một transaction: commit khi fn trả nil, rollback khi fn trả
 // lỗi hoặc panic (panic được ném lại). Do lồng trong Do khác dùng chung
-// transaction; lỗi của Do lồng làm Do ngoài rollback dù fn ngoài có nuốt lỗi.
-func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+// transaction; lỗi hoặc panic của Do lồng làm Do ngoài rollback dù fn ngoài có nuốt chúng.
+func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error) error {
 	if s, ok := ctx.Value(ctxKey{}).(*state); ok {
+		done := false
+		defer func() {
+			if !done { // fn trả lỗi hoặc panic
+				s.failed = true
+			}
+		}()
 		if err := fn(ctx); err != nil {
-			s.failed = true
 			return err
 		}
+		done = true
 		return nil
 	}
 
