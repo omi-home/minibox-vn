@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ensurePasswords, bootstrap, ROLES } from "../../database/bootstrap/run.mjs";
+
+const tmp = () => mkdtemp(path.join(os.tmpdir(), "bootstrap-"));
+
+test("env ngoài dev|staging|production bị từ chối", async () => {
+  for (const env of ["prod", "", undefined, "dev; drop"]) {
+    await assert.rejects(bootstrap(env, await tmp(), async () => 0), /env/);
+  }
+});
+
+test("mật khẩu mới là 32 byte ngẫu nhiên base64url, quyền 600", async () => {
+  const dir = await tmp();
+  await ensurePasswords(dir, ["a_app", "b_app"]);
+  const a = (await readFile(path.join(dir, "a_app.password"), "utf8")).trim();
+  const b = (await readFile(path.join(dir, "b_app.password"), "utf8")).trim();
+  assert.match(a, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(Buffer.from(a, "base64url").length, 32);
+  assert.notEqual(a, b);
+  if (process.platform !== "win32") {
+    assert.equal((await stat(path.join(dir, "a_app.password"))).mode & 0o777, 0o600);
+  }
+});
+
+test("gọi lần hai không đổi file", async () => {
+  const dir = await tmp();
+  await ensurePasswords(dir, ["a_app"]);
+  const first = await readFile(path.join(dir, "a_app.password"), "utf8");
+  await ensurePasswords(dir, ["a_app"]);
+  assert.equal(await readFile(path.join(dir, "a_app.password"), "utf8"), first);
+});
+
+test("mật khẩu đi qua stdin, không nằm trong tham số dòng lệnh", async () => {
+  const dir = await tmp();
+  const calls = [];
+  await bootstrap("dev", dir, async (args, input) => (calls.push({ args, input }), 0));
+  assert.equal(ROLES.length, 24);
+  assert.equal(calls.length, 1);
+  const { args, input } = calls[0];
+  assert.ok(args.includes("minibox-dev-database-postgres"));
+  for (const role of ROLES) {
+    const pw = (await readFile(path.join(dir, `${role}.password`), "utf8")).trim();
+    assert.ok(input.includes(pw), `stdin thiếu mật khẩu ${role}`);
+    assert.ok(!args.join(" ").includes(pw));
+  }
+  assert.match(input, /CREATE SCHEMA IF NOT EXISTS extensions/);
+});
+
+test("psql lỗi thì bootstrap báo lỗi", async () => {
+  await assert.rejects(bootstrap("dev", await tmp(), async () => 2), /psql/);
+});
