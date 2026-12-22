@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ActivateForm } from "./ActivateForm";
 
@@ -87,4 +88,47 @@ test("503 hiện thông báo gián đoạn", async () => {
   fill();
   submit();
   expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
+});
+
+test("StrictMode không làm mất token", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  render(
+    <StrictMode>
+      <ActivateForm />
+    </StrictMode>,
+  );
+  await screen.findByLabelText(/Mật khẩu mới/);
+  fill();
+  submit();
+  await waitFor(() => expect(router.replace).toHaveBeenCalled());
+  expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string).token).toBe("tok-123");
+});
+
+test("link không hiệu lực rồi mở link mới cùng tab: form trở lại và gửi token mới", async () => {
+  fetchMock.mockResolvedValueOnce(problem(410, "activation_link_invalid")).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  render(<ActivateForm />);
+  await screen.findByLabelText(/Mật khẩu mới/);
+  fill();
+  submit();
+  await screen.findByText("Link không còn hiệu lực");
+  act(() => {
+    window.history.replaceState(null, "", "/activate#token=tok-new");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await screen.findByLabelText(/Mật khẩu mới/);
+  expect(screen.queryByText("Link không còn hiệu lực")).toBeNull();
+  expect(window.location.hash).toBe("");
+  fill();
+  submit();
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login?activated=1"));
+  expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string).token).toBe("tok-new");
+});
+
+test("hash bị xóa không bị coi là không có token", async () => {
+  render(<ActivateForm />);
+  await screen.findByLabelText(/Mật khẩu mới/);
+  act(() => {
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByLabelText(/Mật khẩu mới/)).toBeTruthy();
 });

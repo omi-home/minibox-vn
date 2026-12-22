@@ -30,8 +30,19 @@ export const ActivateForm = () => {
   const sending = useRef(false);
 
   useEffect(() => {
-    setToken(new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "");
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    // Hash không có token (đã xóa, hoặc lần chạy thứ hai của StrictMode) không được ghi đè token đang giữ.
+    const read = () => {
+      const found = new URLSearchParams(window.location.hash.slice(1)).get("token");
+      if (found) {
+        setToken(found);
+        setInvalid(false);
+        setError(undefined);
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      } else setToken((current) => current ?? "");
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
   }, []);
 
   if (token === undefined) return null;
@@ -68,6 +79,8 @@ export const ActivateForm = () => {
       }
       const { code = "" } = (await res.json().catch(() => ({}))) as { code?: string };
       if (code === LINK_INVALID) {
+        sending.current = false;
+        setBusy(false);
         setInvalid(true);
         return;
       }
