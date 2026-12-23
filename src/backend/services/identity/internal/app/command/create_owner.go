@@ -26,16 +26,18 @@ type CreateOwnerOutput struct {
 }
 
 // CreateOwner tạo tài khoản chủ shop chưa kích hoạt và cấp link kích hoạt.
-// Ở L1 chủ shop là tài khoản staff bất kỳ.
+// Ở L1 chủ shop là tài khoản staff bất kỳ. Chủ shop mới được giao vai trò
+// Chủ shop toàn hệ thống cùng transaction.
 type CreateOwner struct {
-	tx       app.Transactor
-	accounts app.AccountRepository
-	clock    app.Clock
+	tx          app.Transactor
+	accounts    app.AccountRepository
+	assignments app.AssignmentRepository
+	clock       app.Clock
 }
 
 // NewCreateOwner tạo use case CreateOwner.
-func NewCreateOwner(tx app.Transactor, accounts app.AccountRepository, clock app.Clock) *CreateOwner {
-	return &CreateOwner{tx: tx, accounts: accounts, clock: clock}
+func NewCreateOwner(tx app.Transactor, accounts app.AccountRepository, assignments app.AssignmentRepository, clock app.Clock) *CreateOwner {
+	return &CreateOwner{tx: tx, accounts: accounts, assignments: assignments, clock: clock}
 }
 
 // Handle tạo chủ shop, hoặc cấp link mới và hủy link cũ khi chủ shop cùng email chưa kích hoạt.
@@ -60,6 +62,9 @@ func (c *CreateOwner) Handle(ctx context.Context, in CreateOwnerInput) (CreateOw
 			owner = domain.NewAccount(uuid.NewV7(), domain.KindStaff, strings.TrimSpace(in.Email), norm,
 				strings.TrimSpace(in.DisplayName), now)
 			if err := c.accounts.Add(ctx, owner); err != nil {
+				return err
+			}
+			if err := c.assignments.Replace(ctx, owner.ID(), []domain.Assignment{{RoleCode: domain.OwnerRole}}, now); err != nil {
 				return err
 			}
 		case owner.EmailNormalized() != norm || owner.Status() != domain.StatusPending:

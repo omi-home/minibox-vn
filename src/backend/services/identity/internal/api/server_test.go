@@ -105,7 +105,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := command.NewCreateOwner(tx, accounts, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
+	out, err := command.NewCreateOwner(tx, accounts, assignments, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
