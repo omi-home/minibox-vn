@@ -2640,7 +2640,7 @@ type GetRoleResponse struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *Role
 	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *Problem
+	ApplicationproblemJSON400 *InvalidRequest
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Problem
 	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
@@ -2655,7 +2655,7 @@ func (r GetRoleResponse) GetJSON200() *Role {
 }
 
 // GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r GetRoleResponse) GetApplicationproblemJSON400() *Problem {
+func (r GetRoleResponse) GetApplicationproblemJSON400() *InvalidRequest {
 	return r.ApplicationproblemJSON400
 }
 
@@ -4168,7 +4168,7 @@ func ParseGetRoleResponse(rsp *http.Response) (*GetRoleResponse, error) {
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest Problem
+		var dest InvalidRequest
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

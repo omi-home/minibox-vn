@@ -628,11 +628,7 @@ paths:
             pattern: "^[a-z0-9_-]+$"
       responses:
         "400":
-          description: Yêu cầu không hợp lệ (`invalid_request`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
+          $ref: "#/components/responses/InvalidRequest"
         "200":
           description: Thông tin vai trò kèm người giữ.
           content:
