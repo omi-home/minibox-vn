@@ -39,7 +39,8 @@ async function writeOnce(file, make) {
 /**
  * ensureDevSecrets tạo secret còn thiếu của stack dev trong dir (quyền 700):
  * mật khẩu 24 role, `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY` (PEM EC P-256),
- * `ADMIN_SESSION_KEY` (32 byte, base64) và `identity.DATABASE_URL`.
+ * `ADMIN_SESSION_KEY` và `MFA_ENCRYPTION_KEY` (32 byte, base64),
+ * và `identity.DATABASE_URL`.
  * Secret đã có được giữ nguyên. File gắn vào container có quyền 644 vì
  * service chạy bằng user không phải chủ file; thư mục 700 chặn người khác trên máy.
  * @param {string} dir
@@ -51,6 +52,7 @@ export async function ensureDevSecrets(dir) {
   await ensurePasswords(dir, ROLES);
   await writeOnce(path.join(dir, "POSTGRES_PASSWORD"), () => randomBytes(32).toString("base64url") + "\n");
   await writeOnce(path.join(dir, "ADMIN_SESSION_KEY"), () => randomBytes(32).toString("base64") + "\n");
+  await writeOnce(path.join(dir, "MFA_ENCRYPTION_KEY"), () => randomBytes(32).toString("base64") + "\n");
   await writeOnce(path.join(dir, "JWT_SIGNING_KEY"), () =>
     generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }),
   );

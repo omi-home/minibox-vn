@@ -37,6 +37,7 @@ services:
       - source: identity_database_url
         target: DATABASE_URL
       - JWT_SIGNING_KEY
+      - MFA_ENCRYPTION_KEY
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "/app", "--healthcheck"]
@@ -87,3 +88,5 @@ secrets:
     file: ${SECRETS_DIR:?}/JWT_SIGNING_KEY
   ADMIN_SESSION_KEY:
     file: ${SECRETS_DIR:?}/ADMIN_SESSION_KEY
+  MFA_ENCRYPTION_KEY:
+    file: ${SECRETS_DIR:?}/MFA_ENCRYPTION_KEY

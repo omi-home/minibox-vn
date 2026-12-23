@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { stackUp, stackDown, reset, main, imageTag } from "../dev.mjs";
 import { ensureDevSecrets } from "../lib/devSecrets.mjs";
 
@@ -199,6 +200,18 @@ test("up dựng image đúng tag mà stack chạy", async () => {
     if (saved === undefined) delete process.env.MINIBOX_TAG;
     else process.env.MINIBOX_TAG = saved;
   }
+});
+
+test("compose.yaml khai MFA_ENCRYPTION_KEY cho identity", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const compose = await readFile(path.join(root, "deploy", "compose.yaml"), "utf8");
+  const lines = compose.split("\n");
+  const identityAt = lines.findIndex((l) => /^  identity:/.test(l));
+  const secretsAt = lines.findIndex((l, i) => i > identityAt && /^    secrets:/.test(l));
+  const nextServiceAt = lines.findIndex((l, i) => i > secretsAt && /^  [a-z-]+:/.test(l) && !/^    /.test(l));
+  const identitySecrets = lines.slice(secretsAt, nextServiceAt === -1 ? undefined : nextServiceAt).join("\n");
+  assert.match(identitySecrets, /MFA_ENCRYPTION_KEY/);
+  assert.match(compose, /^  MFA_ENCRYPTION_KEY:\n    file: \$\{SECRETS_DIR:\?\}\/MFA_ENCRYPTION_KEY$/m);
 });
 
 test("bootstrap nhắm container PostgreSQL của project", async () => {

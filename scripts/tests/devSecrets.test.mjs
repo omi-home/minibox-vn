@@ -27,6 +27,22 @@ test("ADMIN_SESSION_KEY giải base64 đủ 32 byte", async () => {
   assert.equal(Buffer.from(raw, "base64").length, 32);
 });
 
+test("MFA_ENCRYPTION_KEY giải base64 đủ 32 byte", async () => {
+  const dir = await tmp();
+  await ensureDevSecrets(dir);
+  const raw = (await read(dir, "MFA_ENCRYPTION_KEY")).trim();
+  assert.match(raw, /^[A-Za-z0-9+/]+=*$/);
+  assert.equal(Buffer.from(raw, "base64").length, 32);
+});
+
+test("MFA_ENCRYPTION_KEY giữ nguyên khi chạy lần hai", async () => {
+  const dir = await tmp();
+  await ensureDevSecrets(dir);
+  const before = await read(dir, "MFA_ENCRYPTION_KEY");
+  await ensureDevSecrets(dir);
+  assert.equal(await read(dir, "MFA_ENCRYPTION_KEY"), before);
+});
+
 test("có mật khẩu role, mật khẩu postgres và DATABASE_URL của identity", async () => {
   const dir = await tmp();
   await ensureDevSecrets(dir);
