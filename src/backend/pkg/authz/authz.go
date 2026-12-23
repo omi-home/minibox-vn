@@ -23,14 +23,14 @@ var (
 )
 
 // MFA kiểm người dùng trong ctx đã xác thực đầy đủ: chưa có người dùng trả
-// Unauthorized; nhân viên (staff) thiếu "mfa" trong amr trả Forbidden
-// "mfa_required"; customer được miễn.
+// Unauthorized; mọi Kind khác "customer" thiếu "mfa" trong amr trả Forbidden
+// "mfa_required"; chỉ customer được miễn.
 func MFA(ctx context.Context) error {
 	u, ok := currentuser.From(ctx)
 	if !ok {
 		return errUnauthorized
 	}
-	if u.Kind == "staff" && !hasMethod(u, "mfa") {
+	if u.Kind != "customer" && !hasMethod(u, "mfa") {
 		return errMFARequired
 	}
 	return nil

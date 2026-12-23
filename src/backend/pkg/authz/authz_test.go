@@ -65,6 +65,10 @@ func TestMFAGatesStaff(t *testing.T) {
 	if err := authz.MFA(customer); err != nil {
 		t.Fatalf("customer được miễn mfa, got %v", err)
 	}
+
+	// Kind lạ khác "customer" cũng cần mfa: mặc định chặn, chỉ customer được miễn (F-34).
+	unknownKind := ctxWith(currentuser.User{ID: uuid.NewV7(), Kind: "support", AuthenticatedAt: now, AuthenticationMethods: []string{"pwd"}})
+	assertApperr(t, authz.MFA(unknownKind), apperr.Forbidden, "mfa_required")
 }
 
 func TestEnsureScopeMatrix(t *testing.T) {
@@ -90,7 +94,6 @@ func TestEnsureScopeMatrix(t *testing.T) {
 	assertApperr(t, authz.Ensure(scopedHolder, "identity.staff.read", "*"), apperr.Forbidden, "forbidden")
 	assertApperr(t, authz.Ensure(scopedHolder, "identity.staff.read", "wh:kho-hcm"), apperr.Forbidden, "forbidden")
 
-	// Scope "*" không đạt bằng quyền ở kho cụ thể (không suy ngược toàn cục).
 	// Permission khác mã → Forbidden forbidden dù ở đúng scope.
 	assertApperr(t, authz.Ensure(scopedHolder, "identity.staff.manage", "wh:kho-hn"), apperr.Forbidden, "forbidden")
 	assertApperr(t, authz.Ensure(globalHolder, "identity.staff.manage", "wh:kho-hn"), apperr.Forbidden, "forbidden")
@@ -115,9 +118,9 @@ func TestRecentMFAEdgeCases(t *testing.T) {
 		t.Fatalf("cách đúng 5 phút phải đạt, got %v", err)
 	}
 
-	// Quá 5 phút → StepUpRequired step_up_required.
-	atSix := ctxWith(staffWith([]string{"pwd", "mfa"}, now.Add(-6*time.Minute), nil))
-	assertApperr(t, authz.RecentMFA(atSix, now, authz.StepUpMaxAge), apperr.StepUpRequired, "step_up_required")
+	// Quá 5 phút 1 nano giây → StepUpRequired step_up_required (F-37).
+	atPast := ctxWith(staffWith([]string{"pwd", "mfa"}, now.Add(-authz.StepUpMaxAge-time.Nanosecond), nil))
+	assertApperr(t, authz.RecentMFA(atPast, now, authz.StepUpMaxAge), apperr.StepUpRequired, "step_up_required")
 
 	// Thiếu "mfa" dù auth_time mới → StepUpRequired step_up_required.
 	noMFAFresh := ctxWith(staffWith([]string{"pwd"}, now, nil))
