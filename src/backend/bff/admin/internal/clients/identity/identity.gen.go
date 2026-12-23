@@ -61,6 +61,25 @@ type ActivateRequest struct {
 	Token    string `json:"token"`
 }
 
+// AssignmentInput defines model for AssignmentInput.
+type AssignmentInput struct {
+	// Farms Mã trang trại giới hạn phạm vi; vắng mặt hoặc rỗng cùng `warehouses` nghĩa là toàn hệ thống.
+	Farms    *[]string `json:"farms,omitempty"`
+	RoleCode string    `json:"roleCode"`
+
+	// Warehouses Mã kho giới hạn phạm vi; vắng mặt hoặc rỗng cùng `farms` nghĩa là toàn hệ thống.
+	Warehouses *[]string `json:"warehouses,omitempty"`
+}
+
+// ChangeAssignmentsRequest defines model for ChangeAssignmentsRequest.
+type ChangeAssignmentsRequest struct {
+	// Assignments Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công.
+	Assignments []AssignmentInput `json:"assignments"`
+
+	// Version Version tài khoản đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+	Version int `json:"version"`
+}
+
 // ChangePasswordRequest defines model for ChangePasswordRequest.
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword"`
@@ -78,6 +97,21 @@ type ConfirmMFARequest struct {
 type ConfirmMFAResponse struct {
 	RecoveryCodes []string  `json:"recoveryCodes"`
 	Tokens        TokenPair `json:"tokens"`
+}
+
+// CreateStaffRequest defines model for CreateStaffRequest.
+type CreateStaffRequest struct {
+	// Assignments Các phân công vai trò kèm phạm vi giao cho nhân viên mới; vắng mặt hoặc rỗng nghĩa là chưa giao phân công nào.
+	Assignments *[]AssignmentInput `json:"assignments,omitempty"`
+	DisplayName string             `json:"displayName"`
+	Email       string             `json:"email"`
+}
+
+// CreatedStaff defines model for CreatedStaff.
+type CreatedStaff struct {
+	// ActivationToken Token kích hoạt dạng gốc; chỉ trả một lần và không được ghi nhật ký.
+	ActivationToken string             `json:"activationToken"`
+	Id              openapi_types.UUID `json:"id"`
 }
 
 // EnrollMFAResponse defines model for EnrollMFAResponse.
@@ -228,6 +262,12 @@ type RefreshJSONRequestBody = RefreshRequest
 
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordRequest
+
+// CreateStaffJSONRequestBody defines body for CreateStaff for application/json ContentType.
+type CreateStaffJSONRequestBody = CreateStaffRequest
+
+// ChangeAssignmentsJSONRequestBody defines body for ChangeAssignments for application/json ContentType.
+type ChangeAssignmentsJSONRequestBody = ChangeAssignmentsRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -416,10 +456,38 @@ type ClientInterface interface {
 	// Corresponds with GET /staff (the `ListStaff` operationId).
 	ListStaff(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateStaffWithBody Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /staff (the `CreateStaff` operationId).
+	CreateStaffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateStaff Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /staff (the `CreateStaff` operationId).
+	CreateStaff(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetStaff Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
 	// Corresponds with GET /staff/{id} (the `GetStaff` operationId).
 	GetStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeAssignmentsWithBody Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+	ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeAssignments Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+	ChangeAssignments(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ActivateWithBody Đặt mật khẩu bằng link kích hoạt.
@@ -705,11 +773,79 @@ func (c *Client) ListStaff(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+// CreateStaffWithBody Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /staff (the `CreateStaff` operationId).
+func (c *Client) CreateStaffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateStaffRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateStaff Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /staff (the `CreateStaff` operationId).
+func (c *Client) CreateStaff(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateStaffRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetStaff Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 //
 // Corresponds with GET /staff/{id} (the `GetStaff` operationId).
 func (c *Client) GetStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetStaffRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeAssignmentsWithBody Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+func (c *Client) ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeAssignmentsRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeAssignments Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+func (c *Client) ChangeAssignments(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeAssignmentsRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1096,6 +1232,46 @@ func NewListStaffRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewCreateStaffRequest calls the generic CreateStaff builder with application/json body
+func NewCreateStaffRequest(server string, body CreateStaffJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateStaffRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateStaffRequestWithBody constructs an http.Request for the CreateStaff method, with any body, and a specified content type
+func NewCreateStaffRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/staff"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetStaffRequest constructs an http.Request for the GetStaff method
 func NewGetStaffRequest(server string, id openapi_types.UUID) (*http.Request, error) {
 	var err error
@@ -1126,6 +1302,53 @@ func NewGetStaffRequest(server string, id openapi_types.UUID) (*http.Request, er
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewChangeAssignmentsRequest calls the generic ChangeAssignments builder with application/json body
+func NewChangeAssignmentsRequest(server string, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChangeAssignmentsRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewChangeAssignmentsRequestWithBody constructs an http.Request for the ChangeAssignments method, with any body, and a specified content type
+func NewChangeAssignmentsRequestWithBody(server string, id openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/staff/" + pathParam0 + "/assignments"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -1293,12 +1516,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /staff (the `ListStaff` operationId).
 	ListStaffWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListStaffResponse, error)
 
+	// CreateStaffWithBodyWithResponse Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /staff (the `CreateStaff` operationId).
+	CreateStaffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
+
+	// CreateStaffWithResponse Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /staff (the `CreateStaff` operationId).
+	CreateStaffWithResponse(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
+
 	// GetStaffWithResponse Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /staff/{id} (the `GetStaff` operationId).
 	GetStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetStaffResponse, error)
+
+	// ChangeAssignmentsWithBodyWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+	ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
+
+	// ChangeAssignmentsWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+	ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
 }
 
 type ActivateResponse struct {
@@ -1921,6 +2172,82 @@ func (r ListStaffResponse) ContentType() string {
 	return ""
 }
 
+type CreateStaffResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedStaff
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Problem
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Problem
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Problem
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Problem
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *RequestTooLarge
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateStaffResponse) GetJSON201() *CreatedStaff {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r CreateStaffResponse) GetApplicationproblemJSON400() *Problem {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r CreateStaffResponse) GetApplicationproblemJSON401() *Problem {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r CreateStaffResponse) GetApplicationproblemJSON403() *Problem {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r CreateStaffResponse) GetApplicationproblemJSON409() *Problem {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r CreateStaffResponse) GetApplicationproblemJSON413() *RequestTooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateStaffResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateStaffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateStaffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateStaffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetStaffResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1984,6 +2311,82 @@ func (r GetStaffResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetStaffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ChangeAssignmentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *Problem
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Problem
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Problem
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *Problem
+	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
+	ApplicationproblemJSON409 *Problem
+	// ApplicationproblemJSON413 the response for an HTTP 413 `application/problem+json` response
+	ApplicationproblemJSON413 *RequestTooLarge
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON400() *Problem {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON401() *Problem {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON403() *Problem {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON404() *Problem {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON409 returns the response for an HTTP 409 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON409() *Problem {
+	return r.ApplicationproblemJSON409
+}
+
+// GetApplicationproblemJSON413 returns the response for an HTTP 413 `application/problem+json` response
+func (r ChangeAssignmentsResponse) GetApplicationproblemJSON413() *RequestTooLarge {
+	return r.ApplicationproblemJSON413
+}
+
+// GetBody returns the raw response body bytes
+func (r ChangeAssignmentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ChangeAssignmentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ChangeAssignmentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ChangeAssignmentsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2211,6 +2614,32 @@ func (c *ClientWithResponses) ListStaffWithResponse(ctx context.Context, reqEdit
 	return ParseListStaffResponse(rsp)
 }
 
+// CreateStaffWithBodyWithResponse Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /staff (the `CreateStaff` operationId).
+func (c *ClientWithResponses) CreateStaffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
+	rsp, err := c.CreateStaffWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateStaffResponse(rsp)
+}
+
+// CreateStaffWithResponse Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /staff (the `CreateStaff` operationId).
+func (c *ClientWithResponses) CreateStaffWithResponse(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
+	rsp, err := c.CreateStaff(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateStaffResponse(rsp)
+}
+
 // GetStaffWithResponse Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -2222,6 +2651,32 @@ func (c *ClientWithResponses) GetStaffWithResponse(ctx context.Context, id opena
 		return nil, err
 	}
 	return ParseGetStaffResponse(rsp)
+}
+
+// ChangeAssignmentsWithBodyWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+func (c *ClientWithResponses) ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
+	rsp, err := c.ChangeAssignmentsWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeAssignmentsResponse(rsp)
+}
+
+// ChangeAssignmentsWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
+func (c *ClientWithResponses) ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
+	rsp, err := c.ChangeAssignments(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeAssignmentsResponse(rsp)
 }
 
 // ParseActivateResponse parses an HTTP response from a ActivateWithResponse call
@@ -2703,6 +3158,67 @@ func ParseListStaffResponse(rsp *http.Response) (*ListStaffResponse, error) {
 	return response, nil
 }
 
+// ParseCreateStaffResponse parses an HTTP response from a CreateStaffWithResponse call
+func ParseCreateStaffResponse(rsp *http.Response) (*CreateStaffResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateStaffResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedStaff
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest RequestTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetStaffResponse parses an HTTP response from a GetStaffWithResponse call
 func ParseGetStaffResponse(rsp *http.Response) (*GetStaffResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2751,6 +3267,70 @@ func ParseGetStaffResponse(rsp *http.Response) (*GetStaffResponse, error) {
 			return nil, err
 		}
 		response.ApplicationproblemJSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseChangeAssignmentsResponse parses an HTTP response from a ChangeAssignmentsWithResponse call
+func ParseChangeAssignmentsResponse(rsp *http.Response) (*ChangeAssignmentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ChangeAssignmentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest RequestTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON413 = &dest
 
 	}
 
