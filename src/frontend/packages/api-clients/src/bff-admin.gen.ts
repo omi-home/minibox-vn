@@ -150,7 +150,8 @@ export interface paths {
         /** Danh sách nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống. */
         get: operations["listStaff"];
         put?: never;
-        post?: never;
+        /** Tạo nhân viên mới; cần phiên đã qua MFA, quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống. Link kích hoạt một lần được dựng từ origin của app admin và chỉ trả về trình duyệt. */
+        post: operations["createStaff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -168,6 +169,74 @@ export interface paths {
         get: operations["getStaff"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/{id}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. */
+        put: operations["changeAssignments"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/{id}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. */
+        post: operations["lockStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/{id}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. */
+        post: operations["unlockStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/{id}/activation-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. Link kích hoạt một lần được dựng từ origin của app admin và chỉ trả về trình duyệt. */
+        post: operations["resetStaff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -231,6 +300,35 @@ export interface components {
             farms: string[];
             /** @description Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
             warehouses: string[];
+        };
+        AssignmentInput: {
+            roleCode: string;
+            /** @description Mã trang trại giới hạn phạm vi; vắng mặt hoặc rỗng cùng `warehouses` nghĩa là toàn hệ thống. */
+            farms?: string[];
+            /** @description Mã kho giới hạn phạm vi; vắng mặt hoặc rỗng cùng `farms` nghĩa là toàn hệ thống. */
+            warehouses?: string[];
+        };
+        CreateStaffRequest: {
+            displayName: string;
+            email: string;
+            /** @description Các phân công vai trò kèm phạm vi giao cho nhân viên mới; vắng mặt hoặc rỗng nghĩa là chưa giao phân công nào. */
+            assignments?: components["schemas"]["AssignmentInput"][];
+        };
+        CreatedStaff: {
+            /** Format: uuid */
+            id: string;
+            /** @description Link kích hoạt một lần dạng `<ADMIN_ORIGIN>/activate#token=<token>`; chỉ trả một lần và không được ghi nhật ký. */
+            activationUrl: string;
+        };
+        StaffActivationLink: {
+            /** @description Link kích hoạt một lần dạng `<ADMIN_ORIGIN>/activate#token=<token>`; chỉ trả một lần và không được ghi nhật ký. */
+            activationUrl: string;
+        };
+        ChangeAssignmentsRequest: {
+            /** @description Version tài khoản đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`. */
+            version: number;
+            /** @description Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công. */
+            assignments: components["schemas"]["AssignmentInput"][];
         };
         Session: {
             /** @enum {string} */
@@ -704,6 +802,68 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    createStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStaffRequest"];
+            };
+        };
+        responses: {
+            /** @description Đã tạo nhân viên; trả id và link kích hoạt một lần. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedStaff"];
+                };
+            };
+            /** @description Yêu cầu không hợp lệ (`invalid_request`), tên hiển thị không hợp lệ (`display_name_invalid`), email không hợp lệ (`email_invalid`) hoặc phân công không hợp lệ (`assignment_invalid`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc giao vai trò vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email đã được sử dụng (`email_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     getStaff: {
         parameters: {
             query?: never;
@@ -752,6 +912,256 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    changeAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeAssignmentsRequest"];
+            };
+        };
+        responses: {
+            /** @description Đã thay phân công; phiên của nhân viên bị đổi không bị thu hồi. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Yêu cầu không hợp lệ (`invalid_request`) hoặc phân công không hợp lệ (`assignment_invalid`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi vai trò vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có nhân viên với id này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    lockStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Đã khóa nhân viên và thu hồi mọi phiên của người đó. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc khóa nhân viên vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có nhân viên với id này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    unlockStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Đã mở khóa nhân viên; không thu hồi phiên nào. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc mở khóa nhân viên vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có nhân viên với id này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    resetStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Đã cấp lại link kích hoạt; trả link một lần và thu hồi mọi phiên của người đó. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffActivationLink"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc cấp lại link của nhân viên vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có nhân viên với id này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
