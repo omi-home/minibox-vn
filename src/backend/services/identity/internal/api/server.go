@@ -193,11 +193,7 @@ func clientAddress(raw *string) string {
 	if addr.Is4() {
 		return addr.String()
 	}
-	prefix, err := addr.Prefix(64)
-	if err != nil {
-		return ""
-	}
-	return prefix.Masked().String()
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }
 
 // Refresh đổi refresh token lấy cặp token mới.
