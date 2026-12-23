@@ -30,23 +30,13 @@ type staffAssignmentJSON struct {
 // staffViewFromRow đổi một dòng SQL thành StaffView, giải mã assignments_json.
 func staffViewFromRow(id uuid.UUID, displayName, email, status string, mfaEnabled bool, lastSignIn pgtype.Timestamptz, version int32, assignmentsJSON []byte, lastActiveOwner bool) (query.StaffView, error) {
 	var raw []staffAssignmentJSON
-	if len(assignmentsJSON) > 0 {
-		if err := json.Unmarshal(assignmentsJSON, &raw); err != nil {
-			return query.StaffView{}, err
-		}
+	if err := json.Unmarshal(assignmentsJSON, &raw); err != nil {
+		return query.StaffView{}, err
 	}
 	assignments := make([]query.AssignmentView, 0, len(raw))
 	for _, a := range raw {
-		farms := a.Farms
-		if farms == nil {
-			farms = []string{}
-		}
-		warehouses := a.Warehouses
-		if warehouses == nil {
-			warehouses = []string{}
-		}
 		assignments = append(assignments, query.AssignmentView{
-			RoleCode: a.RoleCode, RoleName: a.RoleName, Farms: farms, Warehouses: warehouses,
+			RoleCode: a.RoleCode, RoleName: a.RoleName, Farms: a.Farms, Warehouses: a.Warehouses,
 		})
 	}
 	return query.StaffView{
@@ -58,7 +48,7 @@ func staffViewFromRow(id uuid.UUID, displayName, email, status string, mfaEnable
 
 // List trả mọi nhân viên theo tên hiển thị tăng dần trong đúng một truy vấn.
 func (r *StaffReader) List(ctx context.Context) ([]query.StaffView, error) {
-	rows, err := queries(ctx).ListStaff(ctx)
+	rows, err := queries(ctx).ListStaff(ctx, nil)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -74,12 +64,16 @@ func (r *StaffReader) List(ctx context.Context) ([]query.StaffView, error) {
 	return out, nil
 }
 
-// Get trả một nhân viên theo id trong đúng một truy vấn; id của khách trả NotFound.
+// Get trả một nhân viên theo id trong đúng một truy vấn; không có dòng trả NotFound.
 func (r *StaffReader) Get(ctx context.Context, id uuid.UUID) (query.StaffView, error) {
-	row, err := queries(ctx).GetStaff(ctx, id)
+	rows, err := queries(ctx).ListStaff(ctx, &id)
 	if err != nil {
 		return query.StaffView{}, mapErr(err)
 	}
+	if len(rows) == 0 {
+		return query.StaffView{}, errNotFound
+	}
+	row := rows[0]
 	return staffViewFromRow(row.ID, row.DisplayName, row.Email, row.Status,
 		row.MfaEnabled, row.LastSignInAt, row.Version, row.AssignmentsJson, row.LastActiveOwner)
 }

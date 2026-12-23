@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -132,6 +133,14 @@ func getStaff(t *testing.T, u *uow.UnitOfWork, id uuid.UUID) (query.StaffView, e
 	return got, err
 }
 
+// normalizeWant đổi nil thành rỗng để slices.Equal so đúng mã và thứ tự.
+func normalizeWant(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
 // findStaff tìm một nhân viên theo id trong danh sách.
 func findStaff(t *testing.T, list []query.StaffView, id uuid.UUID) query.StaffView {
 	t.Helper()
@@ -147,27 +156,32 @@ func findStaff(t *testing.T, list []query.StaffView, id uuid.UUID) query.StaffVi
 func TestStaffReadStaffOnlyOrderedByName(t *testing.T) {
 	pool, u := setup(t)
 	at := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-	binh := insertStaff(t, pool, "staff", "binh@minibox.vn", "Bình", "active", 3, at)
-	a := insertStaff(t, pool, "staff", "an@minibox.vn", "An", "active", 2, at)
+	// Thứ tự tiếng Việt: An, Ánh, Bình, Cường, Đức, Vy. Không collation
+	// vi-x-icu thì Ánh và Đức rơi xuống cuối theo byte.
+	vy := insertStaff(t, pool, "staff", "vy@minibox.vn", "Vy", "active", 1, at)
+	duc := insertStaff(t, pool, "staff", "duc@minibox.vn", "Đức", "active", 1, at)
 	cu := insertStaff(t, pool, "staff", "cuong@minibox.vn", "Cường", "locked", 5, at)
+	binh := insertStaff(t, pool, "staff", "binh@minibox.vn", "Bình", "active", 3, at)
+	anh := insertStaff(t, pool, "staff", "anh@minibox.vn", "Ánh", "active", 1, at)
+	an := insertStaff(t, pool, "staff", "an@minibox.vn", "An", "active", 2, at)
 	insertStaff(t, pool, "customer", "khach@minibox.vn", "Khách", "active", 1, at)
 
 	list := listStaff(t, u)
-	if len(list) != 3 {
-		t.Fatalf("List có %d phần tử, muốn 3 staff: %+v", len(list), list)
+	if len(list) != 6 {
+		t.Fatalf("List có %d phần tử, muốn 6 staff: %+v", len(list), list)
 	}
-	wantIDs := []uuid.UUID{a, binh, cu}
-	wantNames := []string{"An", "Bình", "Cường"}
+	wantIDs := []uuid.UUID{an, anh, binh, cu, duc, vy}
+	wantNames := []string{"An", "Ánh", "Bình", "Cường", "Đức", "Vy"}
 	for i := range wantIDs {
 		if list[i].ID != wantIDs[i] || list[i].DisplayName != wantNames[i] {
-			t.Fatalf("List[%d] = %+v, muốn %s %s", i, list[i], wantIDs[i], wantNames[i])
+			t.Fatalf("List[%d] = %+v, muốn %s %s (thứ tự tiếng Việt)", i, list[i], wantIDs[i], wantNames[i])
 		}
 	}
 	if list[0].Email != "an@minibox.vn" || list[0].Status != "active" || list[0].Version != 2 {
 		t.Errorf("phần tử An = %+v", list[0])
 	}
-	if list[2].Status != "locked" || list[2].Version != 5 {
-		t.Errorf("phần tử Cường = %+v", list[2])
+	if list[3].Status != "locked" || list[3].Version != 5 {
+		t.Errorf("phần tử Cường = %+v", list[3])
 	}
 	if list[0].Assignments == nil || len(list[0].Assignments) != 0 {
 		t.Fatalf("không phân công: Assignments = %v, muốn rỗng không nil", list[0].Assignments)
@@ -281,12 +295,39 @@ func TestStaffReadLastActiveOwnerScopedAndInactive(t *testing.T) {
 	// Owner pending không tính.
 	pending := insertStaff(t, pool, "staff", "pending@minibox.vn", "Pending", "pending", 1, at)
 	insertAssignment(t, pool, pending, "owner", nil, nil)
+	// Chủ shop đang active, không giới hạn: chính là chủ shop cuối cùng.
+	owner := insertStaff(t, pool, "staff", "owner@minibox.vn", "Owner", "active", 1, at)
+	insertAssignment(t, pool, owner, "owner", nil, nil)
 
 	list := listStaff(t, u)
-	for _, id := range []uuid.UUID{scoped, locked, pending} {
-		if findStaff(t, list, id).LastActiveOwner {
-			t.Fatalf("id %v phải không là LastActiveOwner (phạm vi/khóa/chờ): %+v", id, findStaff(t, list, id))
+	if !findStaff(t, list, owner).LastActiveOwner {
+		t.Fatalf("chủ shop active duy nhất: LastActiveOwner phải true: %+v", findStaff(t, list, owner))
+	}
+	for _, tc := range []struct {
+		label string
+		id    uuid.UUID
+	}{
+		{"giới hạn phạm vi", scoped},
+		{"bị khóa", locked},
+		{"chưa kích hoạt", pending},
+	} {
+		if findStaff(t, list, tc.id).LastActiveOwner {
+			t.Fatalf("%s: LastActiveOwner phải false: %+v", tc.label, findStaff(t, list, tc.id))
 		}
+		got, err := getStaff(t, u, tc.id)
+		if err != nil {
+			t.Fatalf("Get %s: %v", tc.label, err)
+		}
+		if got.LastActiveOwner {
+			t.Fatalf("Get %s: LastActiveOwner phải false: %+v", tc.label, got)
+		}
+	}
+	got, err := getStaff(t, u, owner)
+	if err != nil {
+		t.Fatalf("Get owner: %v", err)
+	}
+	if !got.LastActiveOwner {
+		t.Fatalf("Get owner: LastActiveOwner phải true: %+v", got)
 	}
 }
 
@@ -344,12 +385,12 @@ func TestStaffReadAssignments(t *testing.T) {
 		}
 		if got.Farms == nil {
 			t.Errorf("Assignments[%d].Farms nil, muốn rỗng không nil", i)
-		} else if len(got.Farms) != len(w.farms) {
+		} else if !slices.Equal(got.Farms, normalizeWant(w.farms)) {
 			t.Errorf("Assignments[%d].Farms = %v, muốn %v", i, got.Farms, w.farms)
 		}
 		if got.Warehouses == nil {
 			t.Errorf("Assignments[%d].Warehouses nil, muốn rỗng không nil", i)
-		} else if len(got.Warehouses) != len(w.warehouses) {
+		} else if !slices.Equal(got.Warehouses, normalizeWant(w.warehouses)) {
 			t.Errorf("Assignments[%d].Warehouses = %v, muốn %v", i, got.Warehouses, w.warehouses)
 		}
 	}
