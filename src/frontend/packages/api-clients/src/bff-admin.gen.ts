@@ -86,7 +86,7 @@ export interface components {
         };
         Session: {
             /** @enum {string} */
-            state: "anonymous" | "signed_in";
+            state: "anonymous" | "signed_in" | "mfa_required" | "mfa_setup_required";
             user?: components["schemas"]["User"];
         };
         User: {
@@ -96,6 +96,20 @@ export interface components {
             displayName: string;
             /** @enum {string} */
             kind: "customer" | "staff";
+            /** @description Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token; rỗng khi phiên chưa qua MFA. */
+            permissions: string[];
+            /** @description Các phân công vai trò của tài khoản kèm phạm vi. */
+            roles: components["schemas"]["UserRole"][];
+            /** @description Tài khoản đã đăng ký và xác nhận MFA hay chưa. */
+            mfaEnabled: boolean;
+        };
+        UserRole: {
+            code: string;
+            name: string;
+            /** @description Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            farms: string[];
+            /** @description Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            warehouses: string[];
         };
         /** @description Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`. */
         Problem: {
@@ -160,7 +174,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description `anonymous` khi chưa đăng nhập hoặc phiên hết hạn; `signed_in` kèm thông tin người dùng khi đã đăng nhập. */
+            /** @description `anonymous` khi chưa đăng nhập hoặc phiên hết hạn; `mfa_required` khi đã đăng nhập, đã bật MFA nhưng phiên chưa qua MFA; `mfa_setup_required` khi chưa bật MFA; `signed_in` kèm thông tin người dùng khi phiên đã qua MFA. */
             200: {
                 headers: {
                     [name: string]: unknown;

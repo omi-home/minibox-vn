@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -53,7 +54,7 @@ func newFakeIdentity(t *testing.T) *fakeIdentity {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"id":%q,"email":"chu@minibox.vn","displayName":"Chủ shop","kind":"staff"}`, userID)
+			fmt.Fprintf(w, `{"id":%q,"email":"chu@minibox.vn","displayName":"Chủ shop","kind":"staff","mfaEnabled":true,"mfaVerified":true,"permissions":[],"roles":[]}`, userID)
 		},
 	}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +310,95 @@ func TestForwardsTraceparent(t *testing.T) {
 	parts := strings.Split(e.f.traces[0], "-")
 	if len(parts) != 4 || parts[0] != "00" || parts[1] != traceID || len(parts[2]) != 16 {
 		t.Errorf("traceparent tới identity = %q, muốn trace id %s", e.f.traces[0], traceID)
+	}
+}
+
+// meHandler trả hồ sơ /me với các cờ MFA, quyền và vai trò cho trước.
+func meHandler(mfaVerified bool, mfaEnabled bool, perms []string, withRole bool) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+accessTok {
+			problem(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		roles := "[]"
+		if withRole {
+			roles = `[{"code":"warehouse","name":"Nhân viên kho","farms":[],"warehouses":["kho-hn","kho-hcm"]}]`
+		}
+		p := func() string {
+			b, _ := json.Marshal(perms)
+			return string(b)
+		}()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":%q,"email":"anh@minibox.vn","displayName":"Ánh Đức","kind":"staff","mfaEnabled":%v,"mfaVerified":%v,"permissions":%s,"roles":%s}`,
+			userID, mfaEnabled, mfaVerified, p, roles)
+	}
+}
+
+func TestSessionMFAStates(t *testing.T) {
+	cases := []struct {
+		name        string
+		verified    bool
+		enabled     bool
+		perms       []string
+		withRole    bool
+		wantState   string
+		wantPerms   []string
+		wantRoles   int
+		checkCookie bool
+	}{
+		{"chưa xác minh nhưng đã bật MFA", false, true, []string{"identity.staff.read"}, true, "mfa_required", nil, 0, true},
+		{"chưa bật MFA", false, false, []string{"identity.staff.read"}, true, "mfa_setup_required", nil, 0, true},
+		{"đã xác minh MFA", true, true, []string{"identity.staff.read", "identity.role.read"}, true, "signed_in", []string{"identity.staff.read", "identity.role.read"}, 1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set("GET /me", meHandler(tc.verified, tc.enabled, tc.perms, tc.withRole))
+			res := e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, freshData())))
+			s := wantSession(t, res, tc.wantState)
+			if tc.wantState != "signed_in" {
+				if _, co := s["user"]; co {
+					t.Errorf("trạng thái %s không được kèm user: %v", tc.wantState, s)
+				}
+			} else {
+				u, _ := s["user"].(map[string]any)
+				if u == nil {
+					t.Fatalf("signed_in thiếu user: %v", s)
+				}
+				if u["mfaEnabled"] != true {
+					t.Errorf("mfaEnabled = %v, muốn true", u["mfaEnabled"])
+				}
+				gotPerms, _ := u["permissions"].([]any)
+				got := make([]string, 0, len(gotPerms))
+				for _, p := range gotPerms {
+					got = append(got, p.(string))
+				}
+				if !reflect.DeepEqual(got, tc.wantPerms) {
+					t.Errorf("permissions = %v, muốn %v", got, tc.wantPerms)
+				}
+				roles, _ := u["roles"].([]any)
+				if len(roles) != tc.wantRoles {
+					t.Errorf("roles = %v, muốn %d phần tử", u["roles"], tc.wantRoles)
+				}
+				if len(roles) == 1 {
+					r0, _ := roles[0].(map[string]any)
+					wh, _ := r0["warehouses"].([]any)
+					whStr := make([]string, 0, len(wh))
+					for _, x := range wh {
+						whStr = append(whStr, x.(string))
+					}
+					if r0["code"] != "warehouse" || !reflect.DeepEqual(whStr, []string{"kho-hn", "kho-hcm"}) {
+						t.Errorf("role = %v, muốn warehouse với warehouses [kho-hn kho-hcm]", r0)
+					}
+				}
+			}
+			// Phiên chưa xóa: không được xóa cookie ở hai trạng thái MFA.
+			if tc.checkCookie {
+				if c := sessionCookie(res); c != nil && c.MaxAge < 0 {
+					t.Errorf("cookie bị xóa ở trạng thái %s", tc.wantState)
+				}
+			}
+		})
 	}
 }
 

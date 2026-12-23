@@ -23,14 +23,20 @@ import (
 
 // Defines values for SessionState.
 const (
-	Anonymous SessionState = "anonymous"
-	SignedIn  SessionState = "signed_in"
+	Anonymous        SessionState = "anonymous"
+	MfaRequired      SessionState = "mfa_required"
+	MfaSetupRequired SessionState = "mfa_setup_required"
+	SignedIn         SessionState = "signed_in"
 )
 
 // Valid indicates whether the value is a known member of the SessionState enum.
 func (e SessionState) Valid() bool {
 	switch e {
 	case Anonymous:
+		return true
+	case MfaRequired:
+		return true
+	case MfaSetupRequired:
 		return true
 	case SignedIn:
 		return true
@@ -93,10 +99,31 @@ type User struct {
 	Email       string             `json:"email"`
 	Id          openapi_types.UUID `json:"id"`
 	Kind        UserKind           `json:"kind"`
+
+	// MfaEnabled Tài khoản đã đăng ký và xác nhận MFA hay chưa.
+	MfaEnabled bool `json:"mfaEnabled"`
+
+	// Permissions Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token; rỗng khi phiên chưa qua MFA.
+	Permissions []string `json:"permissions"`
+
+	// Roles Các phân công vai trò của tài khoản kèm phạm vi.
+	Roles []UserRole `json:"roles"`
 }
 
 // UserKind defines model for User.Kind.
 type UserKind string
+
+// UserRole defines model for UserRole.
+type UserRole struct {
+	Code string `json:"code"`
+
+	// Farms Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+	Farms []string `json:"farms"`
+	Name  string   `json:"name"`
+
+	// Warehouses Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+	Warehouses []string `json:"warehouses"`
+}
 
 // InvalidRequest Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
 type InvalidRequest = Problem
@@ -760,29 +787,35 @@ func (sh *strictHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"xFdNb9w2E/4rA77vwUHV/XDWKLo+JS3SBjVaIx+Hoi1WtMSVmJVIhaS2Xhh7KHoIil4a9NBDEcCGEaQJ",
-	"GiBBAgRdHXKQkf/Bf1KQknZl7cZ2jNS5JDK5HD4z88zMwz3k8TjhjDAlUX8PCSITziSxf1xnYxxR/wa5",
-	"mxKpzIrHmSLMfuIkiaiHFeWsnQi+E5H4ozuSM7MnvZDE2Hz9X5Ah6qP/tRfXtItd2d4uTqHpdOogn0hP",
-	"0MSYQ330bf4kBU/PHqUwCvOXLIBQZ4cJRDq7B2suLYANRIHMvdRCUwd9I2hA2Q1yh3iK+BcJ91ZI9ex1",
-	"CiHXs1ceSEzBLdC4sOZy+zUQJbASbRnVW5xvYRGQi4R7lfsTuJvmByaefzJYc8tADhTng8jAKUHeJGJM",
-	"PXKb4TGmEd6JLhTn5zr71QthrLOHQH3CFFUTUHp2EIMKdfaAVuQYhXp2CL7OHrIA1lxZoB6kC9jWn6lT",
-	"YrLsvuIpOsaK1OiNfZ+au3G0LXhChKKmEIY4ksRBSW1pDyVYyh+5sDSL8e4WYYEKUb/bWe85SE0SgvpI",
-	"KkFZYOKo+Iiwxk83uusOiimbH106N3WQSQwVhs3flUacxdU/zE/wHcMtc9MWtzVwHpeKEA8pEQ2k6xu9",
-	"U5A6J8fjXbysoTjF1Yo5/b0Gb7Z09gcFFRION659Bp/2Nj7ZBNecd8HLX4CvZwcsADcVrB9TRnf4bp8I",
-	"wUX/+7TTuex53Cf2i7gt1IyS2TT/L0XAJwrTaOWWVFilsrZFmSIBEWZPURWtNlgs7J3GCrNbmZlf5RQ4",
-	"V4XtJpGSFhV63DNz1F5IWBob05hxNom5NSdpwIg/oKxmcwE1lUScVui3zW+a6Is7V8G8XZo8jtGnMonw",
-	"5Gscr44Zid+WA2qpOeQixgr1UZpSH63wZESZX4+Bl0rFY0tGqfBwuML9JQKjCodzDG9pfNlZY4GyIV9m",
-	"8pd26h3d19nvLIAr29fB09kjDFevXQPsx5TBWqxnrxQoqrOfGCQhzZ8wOLp/9DMLgIV69jQBL+SAk6Q4",
-	"cKkFXxVNsxr1wPJ9Dl6os8cYbI/ZrOyYxV+A6dnzGJTgLACP8xElEOeHEOYvcAlHifxvFoKfTnR2T7Xm",
-	"dOyjneHwY3svctCYiIJ4qNvqtDom2jwhDCcU9dHlVrfVsRWvQpvpNk5oG6cqbOOyUZvVhBdtzXDCTp3r",
-	"PurPWzkqMkGkMiPuhFH1biOqOSmmx1OuRErsQk06rXd6y9k8+i0/NMk0CYv17Kmyg+txakdtr9P5QArL",
-	"yJUVmqpSM3Wky2qsBa7pNC5E+T4sGXHArVq41RYy5GJ5NeIscKvrjm95PI45c8sIXX6bw/PYtxsi0Bzr",
-	"XmhgtygbwSh/6oXWowO1UsGWnKacDSLKRoMycKXs6nXP4GlTQE4dtHGWCK3QdMYLmcYxFhNL0yWGwo6e",
-	"PWcBRE3nClW1qNXIyI+3F6pVJ/9RlR5TPucv0XrnVGG+z0LwTP7mTXG5Hdbr9+TYN15U9lj3Itl5Exth",
-	"ZPmoaHNQLJqAJ4iVYTiSFSXPW3wflsl190oO29EM43y/2YObROapOpHJZv8snNquhrLt/m+e6ezQM93g",
-	"0eT8kV3l5m6qZw/VJkRp/pLBrh3PxbgumWt8VsI8ldY7vZrDcqEIA7LC1y+IqkTjkr+d91a/1RUrWOvO",
-	"lagLo5CCF755hhvkLcdH6WqoZ6+V+feAbYI7F68ujPK/4noFsMAk5AEFP//HviRplaia8db7o+QtUTw+",
-	"VJgf0DlaqrN7zD5tqcnLdPrvAA==",
+	"5FjPbxy3Ff5XHtge5Ha7Wskyiq5OTlq3RpXW9Y9D0QY71Ax3yOwMOSY5Gy2EPQQ9GEUvNXoIiiCotoLh",
+	"Jo0BOwkQdAZFDiP4/+B/UpAzszu7M5JsI5UPOWlFLsn3Pn7v4/v2GPkiTgQnXCs0PEaSqERwRdw/t/kU",
+	"Ryy4Sx6mRGk74guuCXcfcZJEzMeaCb6dSHEYkfjHHyjB7ZzyKYmx/fRDScZoiH6wvTpmu5xV23fKVWg+",
+	"n/dQQJQvWWK3Q0P0++LzFHyTPU1hQouveQjU5KcJRCZ/BFseKwMbyTIy71ofzXvot5KFjN8lHxBfk+Aq",
+	"w71Pmcm+TYEKk33jg8IMvDIaD7Y84T6NZBVYFW2F6n0hDrAMyVWG+44IZvAwLRYWz084bHkVkCMtxCiy",
+	"4VRB3iNyynzygOMpZhE+jK40zp+b/C8+hanJnwALCNdMz0CbbBGDpib/lNXkmFCTnUJg8ic8hC1PlVGP",
+	"0lXYLp95r4rJsfumr9kUa9KgNw4CZs/G0R0pEiI1s4UwxpEiPZQ0ho5RgpX6UEhHsxgfHRAeaoqGO4Pd",
+	"vR7Ss4SgIVJaMh5aHLWYEL7x1Rs7uz0UM75c2lo37yF7MUxaNv+h2qS3Ovr95QpxaLllTzoQrgbeJKUS",
+	"4jEjciPS3Rt7l0TauxiP18myEcUlqdbMGR5v8ObA5B8z0JQIuHvrXfjZ3o2f7oNn13vgF19BYLIFD8FL",
+	"JR/GjLNDcTQkUgo5/GM6GFz3fREQ94l4fbSJkp20f1sIBERjFnVOKY11qhpTjGsSEmnnNNNR94blwPFl",
+	"rLCz9TbLo3plnF2w3SNKsbJC1zOzS92BhKex3RpzwWexcNspFnISjJglYDzGo2UI5b+K6DRZDb7fwZBU",
+	"EXmZGDyw39nMsIyrK5UH1ZbreQRMJRGe/QbH3biS+Lx7Yo6+YyFjrNEQpSmz+bW+NmE8aOLkp0qL2BFW",
+	"aTwed6Yfj/EvuJWioE3Y+8WJ1TJhslMOZ4+LUzh7fPYnK2zFf2FanMBRsfCBU5M94/DerZtA8Qx8+vI5",
+	"7q/iOxQiIpi7YiQyZu6WVfuw36Uzk3/EgTKTP0rtE/DCB5P/AxLqpHXKQIvihNsn95ET2sdOVX/kXYPI",
+	"ZE+sBOf/Buz7RClworQP0uQfOyFmkFBWfM7L8OBhim3ANkymSawuIDrCUuKZ/V+KiHQE/q4FIaHFPzn4",
+	"TvanmIGWxZfgm/wpBt1EcVL8K15ltHb+ZQS8KyLSDqslU6hmUm+NcRU91i+hzmmNBucx2p3fYvW5ujPG",
+	"Mu5A673iFLTEPAQtTbZgEDKTf8LAQsJXyOyvIRoVJ12X71OT/9ldrm8fWs8d6Tlmeh9iSahIFVEenD02",
+	"+UdpRYYexCb/u4YAcwqqWPi0mgC/+JI3hycMO12Obci0+KJ+1otFUj/qPhUQCZdHucnrMYqfpwWr6LsR",
+	"nFDxPQZug/OOghWYNe/WIGwz2m7B+Fi00f2Va+ht4n/jIdy8c7uq4ndu3QIcxIzDVmyybzRo5uSqkpVK",
+	"GJ0WJi47nCTlgmt9+HWZf+1igBcnwl3CZ7hWqqU82ZvhJnsRg5bCIiXEhBGHJS2+wrWoyOILTiGwovlI",
+	"95cv7RAdjsc/ceeiHpoSWb6paLc/6A8skiIhHCcMDdH1/k5/4JoZTR3q2zhh2zjVdBtXPagdTUTZsdmi",
+	"dw317QANl10qKq+CKG279wu68Nfrvjeb4Pn6nWuZEjfQcIW7g732bZ791T1a7sJikz3Trif/LHUuYm8w",
+	"eEvm0TqxDrtYG7VmpG2j2QfPMt5zxd3apAde3Z0626SokO3RSPDQq49bn/JFHAvuVQhdPy/hJfbbG/7W",
+	"Ltu5UmAPGJ/ApHjmU5fRQnea84rTTPBRxPhkVAFXOcq9nVfIdNMbz3voxqsg1GFXnelL4xjLmaNpi6Fw",
+	"aLIXVsE3kysN46pWI+uszi9UZ7z+T1W6ZurevESbyqlpccJp+XotRbEth836vRj7jR+L3LKdq2TnPdsN",
+	"lnzUbPOhWImAL4lzmDhSNSXftPjeLpOb6VUcdv2o6y42NHiTyCLVFzLZzr8Kp+7Uj7JT/5fPTX7qWzV4",
+	"OntzZLvSPEpN9kTvQ5QWX3M4cs9z+VxXzLU52z73FHYHe42E1crshqQj118SXfvhVr6D76x+6yM6WOst",
+	"TbZX9onONq2Tt3o+qlSpyb7VZTe6D17Ti5c7NP1juUGvHDt0nLD2kdOXz3nY6dSqLdf9fDO05S774C1/",
+	"FPBKv9UoPx5aNnzKICj+s24MXSxLX/idFcR9Wf6qo2mxWJ7lPC53vxkyy4r5/H8DAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

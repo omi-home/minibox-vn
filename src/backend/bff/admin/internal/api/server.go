@@ -222,9 +222,11 @@ func (s *server) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GetSession trả trạng thái phiên: làm mới access token khi cần, phiên hết hạn thì xóa cookie
-// và trả anonymous. Cặp token vừa xoay luôn được ghi vào cookie ngay sau khi làm mới, kể cả khi
-// bước sau lỗi; identity lỗi thì trả 503 và không bao giờ xóa phiên.
+// GetSession trả trạng thái phiên suy từ GET /me: làm mới access token khi cần, phiên hết hạn
+// thì xóa cookie và trả anonymous. Phiên chưa qua MFA trả mfa_required khi đã bật MFA hoặc
+// mfa_setup_required khi chưa bật, không kèm user; đã qua MFA trả signed_in kèm quyền và vai
+// trò. Cặp token vừa xoay luôn được ghi vào cookie ngay sau khi làm mới, kể cả khi bước sau
+// lỗi; identity lỗi thì trả 503 và không bao giờ xóa phiên.
 // GET /session trả anonymous thay vì 401 để app admin tự chuyển trang đăng nhập.
 func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 	d, err := s.resolveSession(w, r)
@@ -262,11 +264,40 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 		unavailable(w, r, err)
 		return
 	}
+	// Suy trạng thái phiên từ cờ MFA của /me: chưa qua MFA thì không kèm user,
+	// đã bật MFA là mfa_required, chưa bật là mfa_setup_required.
+	if !me.MfaVerified {
+		if me.MfaEnabled {
+			writeSession(w, gen.Session{State: gen.MfaRequired})
+		} else {
+			writeSession(w, gen.Session{State: gen.MfaSetupRequired})
+		}
+		return
+	}
+	perms := me.Permissions
+	if perms == nil {
+		perms = []string{}
+	}
+	roles := make([]gen.UserRole, 0, len(me.Roles))
+	for _, role := range me.Roles {
+		farms := role.Farms
+		if farms == nil {
+			farms = []string{}
+		}
+		warehouses := role.Warehouses
+		if warehouses == nil {
+			warehouses = []string{}
+		}
+		roles = append(roles, gen.UserRole{Code: role.Code, Name: role.Name, Farms: farms, Warehouses: warehouses})
+	}
 	writeSession(w, gen.Session{State: gen.SignedIn, User: &gen.User{
 		Id:          me.Id,
 		Email:       me.Email,
 		DisplayName: me.DisplayName,
 		Kind:        gen.UserKind(me.Kind),
+		MfaEnabled:  me.MfaEnabled,
+		Permissions: perms,
+		Roles:       roles,
 	}})
 }
 
