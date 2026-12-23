@@ -362,3 +362,35 @@ func TestMFALogsNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestMFABigIdentityBodyIsUnavailable kiểm body thành công vượt giới hạn đọc bị cắt nên decode lỗi thành 503 không đụng cookie.
+func TestMFABigIdentityBodyIsUnavailable(t *testing.T) {
+	cases := []struct {
+		name, path, route string
+	}{
+		{"confirm", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm"},
+		{"verify", "/api/auth/mfa/verify", "POST /auth/mfa/verify"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				// JSON hợp lệ về hình dạng nhưng padding dài làm body vượt giới hạn đọc.
+				pad := strings.Repeat("x", (64<<10)+1024)
+				w.Header().Set("Content-Type", "application/json")
+				if tc.route == "POST /auth/mfa/confirm" {
+					fmt.Fprintf(w, `{"recoveryCodes":[%q],"tokens":{"accessToken":%q,"accessTokenExpiresAt":%q,"refreshToken":%q,"sessionExpiresAt":%q},"pad":"%s"}`,
+						recoveryCodes[0], mfaAccessToken, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339),
+						mfaRefreshToken, time.Now().Add(8*time.Hour).UTC().Format(time.RFC3339), pad)
+					return
+				}
+				fmt.Fprintf(w, `{"accessToken":%q,"accessTokenExpiresAt":%q,"refreshToken":%q,"sessionExpiresAt":%q,"pad":"%s"}`,
+					mfaAccessToken, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339),
+					mfaRefreshToken, time.Now().Add(8*time.Hour).UTC().Format(time.RFC3339), pad)
+			})
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+			wantNoSetCookie(t, res)
+		})
+	}
+}

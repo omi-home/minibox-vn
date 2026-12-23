@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -51,7 +52,7 @@ func (s *server) ConfirmMfa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out identity.ConfirmMFAResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)).Decode(&out); err != nil {
 		unavailable(w, r, err)
 		return
 	}
@@ -85,7 +86,7 @@ func (s *server) VerifyMfa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tokens identity.TokenPair
-	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)).Decode(&tokens); err != nil {
 		unavailable(w, r, err)
 		return
 	}
