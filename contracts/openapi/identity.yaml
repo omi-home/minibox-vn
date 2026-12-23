@@ -625,7 +625,14 @@ paths:
           required: true
           schema:
             type: string
+            pattern: "^[a-z0-9_-]+$"
       responses:
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "200":
           description: Thông tin vai trò kèm người giữ.
           content:
@@ -662,6 +669,7 @@ paths:
           required: true
           schema:
             type: string
+            pattern: "^[a-z0-9_-]+$"
       requestBody:
         required: true
         content:
