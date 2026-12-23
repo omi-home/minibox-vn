@@ -159,14 +159,14 @@ func TestChangeRolePrivilegeExceededAddingPermissionActorLacks(t *testing.T) {
 
 func TestChangeRolePrivilegeExceededRemovingPermissionActorLacks(t *testing.T) {
 	e := newRoleEnv(t)
-	// technical có [staff.read, audit.read]; actor chỉ có staff.manage nên
-	// bỏ quyền audit.read (hay đổi tập) cũng vượt quyền.
+	// technical có [staff.read, audit.read]; actor chỉ thiếu đúng audit.read
+	// là quyền bị bỏ (vẫn có role.manage và staff.read của tập mới).
 	ctx := currentuser.With(context.Background(), currentuser.User{
 		ID:                    e.managerID,
 		Kind:                  "staff",
 		AuthenticatedAt:       staffNow,
 		AuthenticationMethods: []string{"pwd", "mfa"},
-		Permissions:           map[string][]string{"*": {domain.PermStaffManage}},
+		Permissions:           map[string][]string{"*": {domain.PermRoleManage, domain.PermStaffRead}},
 	})
 	before := e.role(t, "technical")
 	version := before.Version()

@@ -6,7 +6,6 @@ import (
 
 	"minibox/pkg/apperr"
 	"minibox/pkg/audit"
-	"minibox/pkg/currentuser"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/domain"
 )
@@ -60,12 +59,8 @@ func (c *ChangeRole) Handle(ctx context.Context, in ChangeRoleInput) error {
 			return err
 		}
 		after := role.Permissions()
-		u, ok := currentuser.From(ctx)
-		if !ok {
-			return apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
-		}
-		if !domain.Covers(u.Permissions, before) || !domain.Covers(u.Permissions, after) {
-			return domain.ErrPrivilegeExceeded
+		if err := ensureCoversGrants(ctx, []domain.Grant{{Permissions: before}, {Permissions: after}}); err != nil {
+			return err
 		}
 		if slices.Equal(before, after) {
 			return nil
