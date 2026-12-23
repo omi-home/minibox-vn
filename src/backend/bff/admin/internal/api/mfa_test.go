@@ -500,3 +500,35 @@ func TestMFABadSuccessJSONIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// TestMFARefreshedSessionUsesNewToken kiểm phiên sắp hết hạn: identity nhận refresh token đã làm mới.
+func TestMFARefreshedSessionUsesNewToken(t *testing.T) {
+	cases := []struct {
+		name, path string
+	}{
+		{"confirm", "/api/auth/mfa/confirm"},
+		{"verify", "/api/auth/mfa/verify"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			c := &mfaCapture{}
+			setMFAHandlers(e, c)
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, staleData())))
+			body := readBody(t, res)
+			if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d; body %s", res.StatusCode, body)
+			}
+			got := c.confirmRefresh
+			if tc.path == "/api/auth/mfa/verify" {
+				got = c.verifyRefresh
+			}
+			if got != "RT-new" {
+				t.Errorf("identity nhận refresh token %q, muốn token đã làm mới RT-new", got)
+			}
+			if e.f.count("POST /auth/refresh") != 1 {
+				t.Errorf("refresh gọi %d lần, muốn 1", e.f.count("POST /auth/refresh"))
+			}
+		})
+	}
+}
