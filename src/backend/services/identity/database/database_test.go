@@ -5,7 +5,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -55,6 +58,80 @@ func TestCheckConstraints(t *testing.T) {
 		case !c.ok && (!errors.As(err, &pgErr) || pgErr.Code != "23514"):
 			t.Errorf("%s: cần SQLSTATE 23514, nhận %v", c.name, err)
 		}
+	}
+}
+
+func TestSessionMethodsUpgrade(t *testing.T) {
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Chỉ áp 0001-0002 trước, để giống nâng cấp từ bản chưa có cột.
+	entries, err := fs.ReadDir(scripts, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := fstest.MapFS{}
+	for _, e := range entries {
+		if e.Name() > "0002" {
+			continue
+		}
+		data, err := fs.ReadFile(scripts, path.Join("migrations", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		early[path.Join("migrations", e.Name())] = &fstest.MapFile{Data: data}
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", early); err != nil {
+		t.Fatalf("migrate 0001-0002: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+
+	var accountID, sessionID string
+	err = conn.QueryRow(ctx, `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', 'session@x.vn', 'session@x.vn', 'x', 'active', now(), now())
+		RETURNING id::text`).Scan(&accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.QueryRow(ctx, `INSERT INTO identity.refresh_session
+		(id, account_id, authenticated_at, last_refreshed_at, expires_at, revoked_at, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, now(), now(), now() + interval '8 hours', NULL, now(), now())
+		RETURNING id::text`, accountID).Scan(&sessionID)
+	if err != nil {
+		t.Fatalf("thêm phiên cũ: %v", err)
+	}
+
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatalf("migrate 0003: %v", err)
+	}
+
+	var methods []string
+	err = conn.QueryRow(ctx,
+		`SELECT authentication_methods FROM identity.refresh_session WHERE id = $1`, sessionID).Scan(&methods)
+	if err != nil {
+		t.Fatalf("đọc phiên sau nâng cấp: %v", err)
+	}
+	if !slices.Equal(methods, []string{"32"}) {
+		t.Errorf("authentication_methods = %v, muốn [32]", methods)
+	}
+	var gotAccount string
+	var stillActive bool
+	err = conn.QueryRow(ctx,
+		`SELECT account_id::text, revoked_at IS NULL FROM identity.refresh_session WHERE id = $1`, sessionID).
+		Scan(&gotAccount, &stillActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAccount != accountID || !stillActive {
+		t.Errorf("phiên cũ đổi sau nâng cấp: account_id=%s còn hiệu lực=%v", gotAccount, stillActive)
 	}
 }
 

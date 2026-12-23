@@ -7,6 +7,7 @@ CREATE TABLE refresh_session (
     revoked_at        timestamptz,
     created_at        timestamptz NOT NULL,
     updated_at        timestamptz NOT NULL,
+    authentication_methods text[] NOT NULL DEFAULT '{32}',
     CONSTRAINT pk_refresh_session PRIMARY KEY (id),
     CONSTRAINT fk_refresh_session_account FOREIGN KEY (account_id) REFERENCES account (id)
 );
@@ -22,3 +23,4 @@ COMMENT ON COLUMN refresh_session.expires_at IS 'Thời điểm phiên hết h�
 COMMENT ON COLUMN refresh_session.revoked_at IS 'Thời điểm phiên bị thu hồi; null khi còn hiệu lực.';
 COMMENT ON COLUMN refresh_session.created_at IS 'Thời điểm tạo.';
 COMMENT ON COLUMN refresh_session.updated_at IS 'Thời điểm sửa gần nhất.';
+COMMENT ON COLUMN refresh_session.authentication_methods IS 'Chuỗi xác thực của phiên; phiên trước MFA chỉ có 32 (mật khẩu).';
