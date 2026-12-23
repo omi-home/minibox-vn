@@ -27,12 +27,6 @@ type auditEntry struct {
 	at        time.Time
 }
 
-// auditSetup dựng DB đã migrate và trả pool cùng UnitOfWork.
-func auditSetup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
-	t.Helper()
-	return setup(t)
-}
-
 // insertAuditAccount tạo tài khoản staff với email và tên hiển thị cho trước.
 func insertAuditAccount(t *testing.T, pool *pgxpool.Pool, email, displayName string) uuid.UUID {
 	t.Helper()
@@ -74,8 +68,7 @@ func insertAudit(t *testing.T, pool *pgxpool.Pool, e auditEntry) {
 	}
 }
 
-func strPtr(s string) *string        { return &s }
-func uuidPtr(u uuid.UUID) *uuid.UUID { return &u }
+func strPtr(s string) *string { return &s }
 
 // listAudit gọi Audit.List trong một transaction.
 func listAudit(t *testing.T, u *uow.UnitOfWork, f query.AuditFilter) query.AuditPage {
@@ -120,7 +113,7 @@ func wantIDs(t *testing.T, p query.AuditPage, want []uuid.UUID) {
 // mới nhất trước là [c b a] với b, c cùng thời điểm và c có id lớn hơn.
 func seedAudit(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork, uuid.UUID, uuid.UUID, auditEntry, auditEntry, auditEntry) {
 	t.Helper()
-	pool, u := auditSetup(t)
+	pool, u := setup(t)
 	actor := insertAuditAccount(t, pool, "actor@minibox.vn", "Người thực hiện")
 	target := insertAuditAccount(t, pool, "target@minibox.vn", "Đối tượng")
 	other := insertAuditAccount(t, pool, "other@minibox.vn", "Người khác")
@@ -178,7 +171,7 @@ func TestAuditReadOrder(t *testing.T) {
 }
 
 func TestAuditReadActorNameFallback(t *testing.T) {
-	pool, u := auditSetup(t)
+	pool, u := setup(t)
 	target := insertAuditAccount(t, pool, "fallback-target@minibox.vn", "Đối tượng")
 	// Không có người thực hiện nhưng có actor_name: hệ thống ghi.
 	sys := auditEntry{
@@ -248,7 +241,7 @@ func TestAuditReadFilters(t *testing.T) {
 }
 
 func TestAuditReadPagination(t *testing.T) {
-	pool, u := auditSetup(t)
+	pool, u := setup(t)
 	target := insertAuditAccount(t, pool, "page-target@minibox.vn", "Đối tượng")
 	base := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	// 25 dòng với thời điểm tăng dần: trang 1 có 20 dòng mới nhất, trang 2 có 5 dòng
