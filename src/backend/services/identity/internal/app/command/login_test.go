@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +36,8 @@ func (directTx) Do(ctx context.Context, fn func(ctx context.Context) error) erro
 type fakeHasher struct {
 	verifyHashes []string
 	hashErr      error
+	verifies     atomic.Int32 // đếm lần Verify, an toàn khi gọi song song
+	mu           sync.Mutex
 }
 
 func (h *fakeHasher) Hash(_ context.Context, password string) (string, error) {
@@ -44,7 +48,10 @@ func (h *fakeHasher) Hash(_ context.Context, password string) (string, error) {
 }
 
 func (h *fakeHasher) Verify(_ context.Context, hash, password string) (bool, bool, error) {
+	h.verifies.Add(1)
+	h.mu.Lock()
 	h.verifyHashes = append(h.verifyHashes, hash)
+	h.mu.Unlock()
 	params, pw, ok := strings.Cut(hash, "$")
 	if !ok {
 		return false, false, errors.New("hash hỏng")
@@ -152,6 +159,20 @@ func (l *fakeLimiter) Check(_ context.Context, now time.Time, subjects ...app.At
 			}
 		}
 	}
+	return nil
+}
+
+func (l *fakeLimiter) Reserve(_ context.Context, now time.Time, s app.AttemptSubject) error {
+	if err := l.Check(context.Background(), now, s); err != nil {
+		return err
+	}
+	// Reserve là đường đếm trước Verify duy nhất; failErr chỉ gây lỗi ở
+	// Fail sau Verify nên đường đếm này dùng bộ đếm trực tiếp.
+	if now.Sub(l.last[s.Key]) > domain.AttemptWindow {
+		l.fails[s.Key] = 0
+	}
+	l.fails[s.Key]++
+	l.last[s.Key] = now
 	return nil
 }
 
@@ -562,15 +583,8 @@ func TestLoginSharedCounterForNormalizedIdentifier(t *testing.T) {
 	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
 	f := newLoginFixture(t, a)
 	casings := []string{"CHU@minibox.vn ", "chu@minibox.vn", " Chu@Minibox.Vn"}
-	for i := 0; i < 3; i++ {
-		_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: casings[i], Password: "sai-mat-khau-2026"})
-		if err == nil {
-			t.Fatal("sai mật khẩu phải lỗi")
-		}
-	}
-	for i := 0; i < 2; i++ {
-		_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: casings[i], Password: "sai-mat-khau-2026"})
-		if err == nil {
+	for i := range 5 {
+		if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: casings[i%len(casings)], Password: "sai-mat-khau-2026"}); err == nil {
 			t.Fatal("sai mật khẩu phải lỗi")
 		}
 	}
@@ -627,5 +641,137 @@ func TestLoginCommitsAttemptCounter(t *testing.T) {
 	}
 	if n := count(); n != 0 {
 		t.Fatalf("bộ đếm sau đăng nhập đúng = %d, muốn 0", n)
+	}
+}
+
+// loadHasher đếm số lần Verify để kiểm song song 20 lần sai không vượt qua giới hạn.
+type loadHasher struct{ verifies atomic.Int32 }
+
+func (h *loadHasher) Hash(_ context.Context, _ string) (string, error) { return "cur$x", nil }
+func (h *loadHasher) Verify(_ context.Context, _, _ string) (bool, bool, error) {
+	h.verifies.Add(1)
+	return false, false, nil
+}
+
+func TestLoginParallelWrongGuessesBoundedVerify(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx := context.Background()
+	accounts := store.NewAccountRepo(e.pool)
+	hasher := &loadHasher{}
+	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), hasher,
+		&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const goroutines = 20
+	var wg sync.WaitGroup
+	errs := make([]error, goroutines)
+	start := make(chan struct{})
+	in := command.LoginInput{Identifier: "song-song@minibox.vn", Password: "sai-mat-khau-2026"}
+	for i := range goroutines {
+		wg.Go(func() {
+			<-start
+			_, errs[i] = login.Handle(ctx, in)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	if got := hasher.verifies.Load(); got > domain.AccountThreshold {
+		t.Fatalf("Verify %d lần song song, muốn tối đa %d", got, domain.AccountThreshold)
+	}
+	var invalid, tooMany int
+	for _, err := range errs {
+		var ae *apperr.Error
+		if !errors.As(err, &ae) {
+			t.Fatalf("err = %v", err)
+		}
+		switch ae.Code {
+		case "invalid_credentials":
+			invalid++
+		case "too_many_attempts":
+			tooMany++
+		default:
+			t.Fatalf("code = %q, err = %v", ae.Code, err)
+		}
+	}
+	if invalid+tooMany != goroutines {
+		t.Fatalf("invalid = %d, too_many = %d, muốn tổng %d", invalid, tooMany, goroutines)
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT COALESCE((SELECT failure_count FROM attempt_limit WHERE subject = $1), 0)`,
+		app.PasswordSubject("song-song@minibox.vn").Key).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != domain.AccountThreshold {
+		t.Fatalf("bộ đếm sau burst song song = %d, muốn %d", n, domain.AccountThreshold)
+	}
+}
+
+// verifyingHasher hủy context khi Verify xong, giả client ngắt ngay sau khi
+// server đã kiểm mật khẩu để Handle phải ghi bộ đếm bằng context độc lập.
+type verifyingHasher struct {
+	fakeHasher
+	cancel context.CancelFunc
+}
+
+func (h *verifyingHasher) Verify(ctx context.Context, hash, password string) (bool, bool, error) {
+	ok, rehash, err := h.fakeHasher.Verify(ctx, hash, password)
+	h.cancel()
+	return ok, rehash, err
+}
+
+// Client ngắt giữa chừng: context hủy sau Verify không ngăn được việc đếm lần thử sai theo IP.
+func TestLoginCountsFailureWhenClientDisconnects(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	accounts := store.NewAccountRepo(e.pool)
+	if err := e.u.Do(context.Background(), func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool),
+		&verifyingHasher{cancel: cancel},
+		&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026", Address: "203.0.113.9"})
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+		t.Fatalf("err = %v, muốn invalid_credentials", err)
+	}
+	var n int
+	key := app.AddressSubject("203.0.113.9").Key
+	if err := e.pool.QueryRow(context.Background(), `SELECT COALESCE((SELECT failure_count FROM attempt_limit WHERE subject = $1), 0)`, key).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("bộ đếm IP sau client ngắt = %d, muốn 1", n)
+	}
+}
+
+// Lỗi khi ghi bộ đếm sau Verify (Fail theo IP rồi Reset theo tài khoản) không
+// đổi kết quả đăng nhập, và cả hai lỗi đều không làm đăng nhập thành khác.
+func TestLoginSucceedsWhenCounterWritesFail(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+	f.limiter.failErr = errors.New("ghi bộ đếm hỏng")
+	f.limiter.resetErr = errors.New("ghi bộ đếm hỏng")
+
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026", Address: "203.0.113.9"}); err == nil {
+		t.Fatal("sai mật khẩu phải lỗi")
+	} else {
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+			t.Fatalf("khi ghi bộ đếm hỏng err = %v, muốn invalid_credentials", err)
+		}
+	}
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword, Address: "203.0.113.9"}); err != nil {
+		t.Fatalf("đăng nhập đúng vẫn phải thành công khi Reset hỏng: %v", err)
 	}
 }
