@@ -134,3 +134,30 @@ func TestConfirmMFAOnExpiredOrRevokedSessionFails(t *testing.T) {
 		t.Fatalf("phiên đã thu hồi sau ConfirmMFA hỏng: %v", got)
 	}
 }
+
+func TestConfirmMFAAtIdleTimeoutMatchesRefresh(t *testing.T) {
+	atBoundary := t0.Add(domain.SessionIdleTimeout)
+
+	refreshSession := newSession()
+	refreshErr := refreshSession.Refresh(atBoundary)
+	if mustAppErr(t, refreshErr).Code != "session_expired" {
+		t.Fatalf("Refresh tại mốc nhàn rỗi: err = %v", refreshErr)
+	}
+
+	confirmSession := newSession()
+	confirmErr := confirmSession.ConfirmMFA(atBoundary)
+	if mustAppErr(t, confirmErr).Code != mustAppErr(t, refreshErr).Code {
+		t.Fatalf("ConfirmMFA tại mốc nhàn rỗi = %v, Refresh = %v", confirmErr, refreshErr)
+	}
+	if got := confirmSession.Methods(); !slices.Equal(got, []string{"pwd"}) {
+		t.Fatalf("phiên nhàn rỗi sau ConfirmMFA hỏng: %v", got)
+	}
+	if !confirmSession.AuthenticatedAt().Equal(t0) {
+		t.Fatalf("AuthenticatedAt đổi sau ConfirmMFA hỏng: %v", confirmSession.AuthenticatedAt())
+	}
+
+	okSession := newSession()
+	if err := okSession.ConfirmMFA(atBoundary.Add(-time.Second)); err != nil {
+		t.Fatalf("ConfirmMFA trước mốc nhàn rỗi phải đạt: %v", err)
+	}
+}

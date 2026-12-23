@@ -45,11 +45,18 @@ func RestoreSession(id, accountID uuid.UUID, authenticatedAt, lastRefreshedAt, e
 	}
 }
 
+// alive cho biết phiên còn dùng được tại now: chưa thu hồi, chưa tới hạn tuyệt đối
+// và chưa nghỉ từ đủ SessionIdleTimeout trở lên.
+func (s Session) alive(now time.Time) bool {
+	return s.revokedAt == nil && now.Before(s.expiresAt) && now.Sub(s.lastRefreshedAt) < SessionIdleTimeout
+}
+
 // ConfirmMFA ghi nhận xác thực MFA lúc now: thêm "mfa" vào tập phương thức (không lặp
-// khi gọi lại) và đặt AuthenticatedAt = now. Phiên đã thu hồi hoặc hết hạn trở lên trả
-// ErrSessionExpired và không đổi trạng thái; không đổi ExpiresAt và LastRefreshedAt.
+// khi gọi lại) và đặt AuthenticatedAt = now. Phiên đã thu hồi, hết hạn hoặc nhàn rỗi
+// từ đủ SessionIdleTimeout trở lên trả ErrSessionExpired và không đổi trạng thái;
+// không đổi ExpiresAt và LastRefreshedAt.
 func (s *Session) ConfirmMFA(now time.Time) error {
-	if s.revokedAt != nil || !now.Before(s.expiresAt) {
+	if !s.alive(now) {
 		return ErrSessionExpired
 	}
 	if !slices.Contains(s.methods, "mfa") {
@@ -63,7 +70,7 @@ func (s *Session) ConfirmMFA(now time.Time) error {
 // Refresh làm mới phiên lúc now. Phiên đã thu hồi, quá hạn tuyệt đối hoặc nghỉ từ đủ
 // SessionIdleTimeout trở lên trả ErrSessionExpired và không đổi trạng thái.
 func (s *Session) Refresh(now time.Time) error {
-	if s.revokedAt != nil || !now.Before(s.expiresAt) || now.Sub(s.lastRefreshedAt) >= SessionIdleTimeout {
+	if !s.alive(now) {
 		return ErrSessionExpired
 	}
 	s.lastRefreshedAt = now
