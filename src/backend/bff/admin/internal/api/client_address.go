@@ -7,12 +7,14 @@ import (
 	"strings"
 )
 
-// clientAddress tách địa chỉ IP của khách từ request: chỉ Next đứng
-// trước BFF nên lấy phần tử cuối của X-Forwarded-For; thiếu header thì
-// lấy IP của RemoteAddr. Giá trị không phải IP hợp lệ thì trả rỗng và
-// identity bỏ qua giới hạn theo địa chỉ.
+// clientAddress tách địa chỉ IP của khách từ request: lấy phần tử cuối
+// của X-Forwarded-For; thiếu header thì lấy IP của RemoteAddr. Giá trị
+// không phải IP hợp lệ thì trả rỗng và identity bỏ qua giới hạn theo địa chỉ.
 //
-// shortcut: tin đúng một proxy, đổi khi có Caddy ở M0-D
+// shortcut: Next không thêm IP của client vào X-Forwarded-For mà giữ
+// nguyên header client tự gửi, nên địa chỉ có thể bị giả cho đến khi
+// proxy đứng trước Next ghi đè header; không được mở Next ra ngoài khi
+// chưa có proxy đó, đổi khi có Caddy ở M0-D
 func clientAddress(r *http.Request) string {
 	raw := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
 	if raw == "" {
