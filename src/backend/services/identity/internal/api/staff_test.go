@@ -731,26 +731,21 @@ func TestStaffWriteInvalidDisplayName(t *testing.T) {
 	mfaAccess, _ := e.loginMFA(t)
 
 	for _, tc := range []struct {
-		name string
-		disp string
+		name  string
+		disp  string
+		email string
 	}{
-		{"rỗng", ""},
-		{"101 ký tự", strings.Repeat("Đ", 101)},
+		{"rỗng", "", "ten-rong@minibox.vn"},
+		{"101 ký tự", strings.Repeat("Đ", 101), "ten-dai@minibox.vn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			email := "ten-loi-" + tc.name + "@minibox.vn"
-			if tc.name == "rỗng" {
-				email = "ten-rong@minibox.vn"
-			} else {
-				email = "ten-dai@minibox.vn"
-			}
 			r := e.doJSON(t, http.MethodPost, "/staff", mfaAccess, map[string]any{
 				"displayName": tc.disp,
-				"email":       email,
+				"email":       tc.email,
 				"assignments": []map[string]any{},
 			})
 			wantProblem(t, r, http.StatusBadRequest, "display_name_invalid")
-			if _, _, n := e.accountByEmailNorm(t, email); n != 0 {
+			if _, _, n := e.accountByEmailNorm(t, tc.email); n != 0 {
 				t.Errorf("tài khoản bị tạo dù tên %s không hợp lệ: %d", tc.name, n)
 			}
 		})
