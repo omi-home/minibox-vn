@@ -562,7 +562,9 @@ func TestEnrollMfaWithoutBody(t *testing.T) {
 		t.Fatalf("enroll không body: %d %s", r.status, r.body)
 	}
 	body := r.json(t)
-	if body["secret"] == "" || body["otpauthUri"] == "" {
+	secret, _ := body["secret"].(string)
+	uri, _ := body["otpauthUri"].(string)
+	if secret == "" || uri == "" {
 		t.Fatalf("enroll thiếu secret/otpauthUri: %v", body)
 	}
 }
