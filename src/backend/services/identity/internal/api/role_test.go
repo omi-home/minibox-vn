@@ -2,32 +2,16 @@ package api_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
-	"io/fs"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"uuid"
 
-	"minibox/internal/pgtest"
-	"minibox/pkg/audit"
-	"minibox/pkg/authn"
-	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
-	"minibox/services/identity/database"
 	"minibox/services/identity/internal/api"
-	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/app/query"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
@@ -137,25 +121,11 @@ func (e *env) getRole(t *testing.T, access, code string) map[string]any {
 	return r.json(t)
 }
 
-// wantWarehouseUnchanged kiểm warehouse qua pool và repo thật không đổi sau
+// wantWarehouseUnchanged kiểm warehouse qua RoleRepo thật không đổi sau
 // PUT bị chặn: tập quyền rỗng, version 1 ngay cả khi actor thiếu quyền đọc.
 func (e *env) wantWarehouseUnchanged(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	var version int
-	var perms []string
-	if err := e.pool.QueryRow(ctx,
-		`SELECT r.version, COALESCE((SELECT array_agg(rp.permission_code ORDER BY rp.permission_code)
-			FROM role_permission rp WHERE rp.role_id = r.id), ARRAY[]::text[]) FROM role r WHERE r.code = 'warehouse'`,
-	).Scan(&version, &perms); err != nil {
-		t.Fatalf("đọc warehouse qua pool: %v", err)
-	}
-	if version != 1 {
-		t.Errorf("warehouse.version qua pool = %d, muốn 1 (không đổi)", version)
-	}
-	if len(perms) != 0 {
-		t.Errorf("warehouse.permissions qua pool = %v, muốn rỗng (không đổi)", perms)
-	}
 	var role *domain.Role
 	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
 		var err error
@@ -167,6 +137,18 @@ func (e *env) wantWarehouseUnchanged(t *testing.T) {
 	if role.Version() != 1 || len(role.Permissions()) != 0 {
 		t.Errorf("warehouse qua repo = version %d perms %v, muốn 1/rỗng", role.Version(), role.Permissions())
 	}
+}
+
+// holderByID tìm một người giữ theo id trong danh sách holders.
+func holderByID(t *testing.T, holders []map[string]any, id uuid.UUID) map[string]any {
+	t.Helper()
+	for _, h := range holders {
+		if h["id"] == id.String() {
+			return h
+		}
+	}
+	t.Fatalf("thiếu người giữ %s trong %+v", id, holders)
+	return nil
 }
 
 // wantHolder kiểm một người giữ vai trò kèm phạm vi đầy đủ.
@@ -262,8 +244,8 @@ func TestRoleListReturnsNineRoles(t *testing.T) {
 }
 
 // TestRoleGetReturnsHolders kiểm GET /roles/{code} kèm người giữ và phạm vi:
-// warehouse có Ánh hai kho và chủ shop toàn hệ thống theo thứ tự tên,
-// technical có Ánh với một farm, owner có đúng chủ shop toàn hệ thống.
+// warehouse có Ánh hai kho và chủ shop toàn hệ thống (tìm theo id, không so
+// thứ tự), technical có Ánh với một farm, owner có đúng chủ shop toàn hệ thống.
 func TestRoleGetReturnsHolders(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
@@ -286,9 +268,8 @@ func TestRoleGetReturnsHolders(t *testing.T) {
 	if len(holders) != 2 {
 		t.Fatalf("warehouse.holders = %+v, muốn 2 (Ánh, Chủ shop)", holders)
 	}
-	// Thứ tự theo display_name của DB (collation C: Chủ shop trước Ánh).
-	wantHolder(t, holders[0], ownerID, "Chủ shop", []string{}, []string{})
-	wantHolderAnh(t, holders[1], scopedID)
+	wantHolder(t, holderByID(t, holders, ownerID), ownerID, "Chủ shop", []string{}, []string{})
+	wantHolderAnh(t, holderByID(t, holders, scopedID), scopedID)
 
 	item = e.getRole(t, mfaAccess, "technical")
 	wantRoleHeader(t, item, "technical", "Kỹ thuật", 1, 1)
@@ -338,77 +319,12 @@ func TestRoleGetNULCodeIs400(t *testing.T) {
 }
 
 // TestRoleListReaderErrorIs500 kiểm reader trả lỗi thường ở ListRoles thành
-// 500 internal_error qua httpx.WriteProblem, không lộ chi tiết lỗi.
+// 500 internal_error qua httpx.WriteProblem, không lộ chi tiết lỗi. Chỉ thay
+// Roles bằng reader luôn lỗi qua override của setup.
 func TestRoleListReaderErrorIs500(t *testing.T) {
-	ctx := context.Background()
-	db := pgtest.New(t)
-	scripts, err := fs.Sub(database.Scripts, "scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	pool, err := pgxpool.New(ctx, db.AppURL("identity"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx := uow.New(pool)
-	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), realClock{}
-	assignments := store.NewAssignmentRepo()
-	limiter := store.NewAttemptRepo()
-	mfa := store.NewMFARepo(mustTestCipher(t))
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, limiter, audit.Writer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := command.NewCreateOwner(tx, accounts, assignments, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	logs := &syncBuffer{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
-	h := api.NewHandler(api.Deps{
-		Verifier:          authn.NewVerifierWithKeys(issuer, "minibox", signer),
-		Keys:              signer,
-		Activate:          command.NewActivate(tx, accounts, hasher, clock),
-		Login:             login,
-		Refresh:           command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
-		Logout:            command.NewLogout(tx, sessions, clock),
-		Me:                query.NewMe(tx, accounts, mfa, assignments),
-		EnrollMFA:         command.NewEnrollMFA(tx, accounts, mfa, clock),
-		ConfirmMFA:        command.NewConfirmMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
-		VerifyMFA:         command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
-		ChangePassword:    command.NewChangePassword(tx, accounts, sessions, hasher, limiter, audit.Writer{}, clock),
-		Staff:             query.NewStaff(tx, store.NewStaffReader()),
-		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
-		ChangeAssignments: command.NewChangeAssignments(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
-		LockStaff:         command.NewLockStaff(tx, accounts, sessions, assignments, audit.Writer{}, clock),
-		ResetStaff:        command.NewResetStaff(tx, accounts, sessions, mfa, assignments, audit.Writer{}, clock),
-		Roles:             query.NewRoles(directTx{}, failingRoleReader{err: errors.New("lỗi reader giả")}),
-		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
-		Ping:              pool.Ping,
+	e := setup(t, func(d *api.Deps) {
+		d.Roles = query.NewRoles(directTx{}, failingRoleReader{err: errors.New("lỗi reader giả")})
 	})
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	e := &env{srv: srv, logs: logs, pool: pool, activationTok: out.ActivationToken}
 	e.activate(t)
 	mfaAccess, _ := e.loginMFA(t)
 

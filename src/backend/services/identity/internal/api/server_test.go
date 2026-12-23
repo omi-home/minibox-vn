@@ -79,7 +79,9 @@ type env struct {
 	activationTok string
 }
 
-func setup(t *testing.T) *env {
+// setup dựng môi trường test thật; overrides (nếu có) sửa Deps trước khi
+// api.NewHandler được gọi, để test thay một thành phần mà không chép setup.
+func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 	t.Helper()
 	ctx := context.Background()
 	db := pgtest.New(t)
@@ -128,7 +130,7 @@ func setup(t *testing.T) *env {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	h := api.NewHandler(api.Deps{
+	deps := api.Deps{
 		Verifier:          authn.NewVerifierWithKeys(issuer, "minibox", signer),
 		Keys:              signer,
 		Activate:          command.NewActivate(tx, accounts, hasher, clock),
@@ -148,7 +150,11 @@ func setup(t *testing.T) *env {
 		Roles:             query.NewRoles(tx, store.NewRoleReader()),
 		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
 		Ping:              pool.Ping,
-	})
+	}
+	for _, override := range overrides {
+		override(&deps)
+	}
+	h := api.NewHandler(deps)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, logs: logs, pool: pool, activationTok: out.ActivationToken}
