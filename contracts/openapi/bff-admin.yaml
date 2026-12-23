@@ -90,6 +90,125 @@ paths:
           description: Phiên đã được hủy.
         "403":
           $ref: "#/components/responses/OriginRejected"
+  /api/auth/mfa/enroll:
+    post:
+      operationId: enrollMfa
+      summary: Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
+      responses:
+        "200":
+          description: Secret và URI để đăng ký ứng dụng xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollMFAResponse"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Đã bật MFA (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/mfa/confirm:
+    post:
+      operationId: confirmMfa
+      summary: Xác nhận đăng ký MFA bằng mã TOTP đầu tiên.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MFACodeRequest"
+      responses:
+        "200":
+          description: Mười mã khôi phục; token mới nằm trong cookie phiên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfirmMFAResponse"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Chưa đăng ký (`mfa_not_enabled`) hoặc đã bật (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/mfa/verify:
+    post:
+      operationId: verifyMfa
+      summary: Xác minh MFA khi đăng nhập hoặc xác thực lại.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MFACodeRequest"
+      responses:
+        "204":
+          description: Đã xác minh; token mới nằm trong cookie phiên.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Chưa bật MFA (`mfa_not_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   responses:
     InvalidRequest:
@@ -142,6 +261,32 @@ components:
           type: string
           minLength: 1
           maxLength: 1024
+    EnrollMFAResponse:
+      type: object
+      required: [secret, otpauthUri]
+      properties:
+        secret:
+          type: string
+        otpauthUri:
+          type: string
+    MFACodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+    ConfirmMFAResponse:
+      type: object
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
     Session:
       type: object
       required: [state]
