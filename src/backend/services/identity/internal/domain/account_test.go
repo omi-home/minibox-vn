@@ -92,3 +92,98 @@ func TestAccountSavedMovesVersion(t *testing.T) {
 		t.Fatalf("Version = %d", a.Version())
 	}
 }
+
+func TestAccountLockAndUnlock(t *testing.T) {
+	later := t0.Add(time.Hour)
+
+	pending := pendingAccount()
+	if err := pending.Lock(later); err != nil {
+		t.Fatalf("khóa pending: %v", err)
+	}
+	if pending.Status() != domain.StatusLocked || !pending.UpdatedAt().Equal(later) {
+		t.Fatalf("sau khóa Status = %q, UpdatedAt = %v", pending.Status(), pending.UpdatedAt())
+	}
+	err := pending.Lock(later)
+	if mustAppErr(t, err).Code != "account_state_invalid" {
+		t.Fatalf("khóa lần hai err = %v", err)
+	}
+	if pending.Status() != domain.StatusLocked {
+		t.Fatal("khóa lần hai làm đổi trạng thái")
+	}
+	// Chưa có mật khẩu nên mở khóa quay về pending.
+	if err := pending.Unlock(later); err != nil {
+		t.Fatalf("mở khóa pending: %v", err)
+	}
+	if pending.Status() != domain.StatusPending {
+		t.Fatalf("mở khóa chưa mật khẩu Status = %q, muốn pending", pending.Status())
+	}
+
+	active := pendingAccount()
+	if err := active.Activate("hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := active.Lock(later); err != nil {
+		t.Fatalf("khóa active: %v", err)
+	}
+	if active.CanSignIn() {
+		t.Fatal("locked không được đăng nhập")
+	}
+	if err := active.Unlock(later); err != nil {
+		t.Fatalf("mở khóa active: %v", err)
+	}
+	if active.Status() != domain.StatusActive || active.PasswordHash() != "hash" || !active.CanSignIn() {
+		t.Fatalf("mở khóa có mật khẩu Status = %q, hash = %q", active.Status(), active.PasswordHash())
+	}
+
+	for _, a := range []*domain.Account{pendingAccount(), func() *domain.Account {
+		a := pendingAccount()
+		if err := a.Activate("hash", t0); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}()} {
+		err := a.Unlock(later)
+		if mustAppErr(t, err).Code != "account_state_invalid" {
+			t.Fatalf("mở khóa khi không locked err = %v", err)
+		}
+	}
+}
+
+func TestAccountResetAccess(t *testing.T) {
+	later := t0.Add(time.Hour)
+
+	active := pendingAccount()
+	if err := active.Activate("hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := active.ResetAccess(later); err != nil {
+		t.Fatalf("đặt lại active: %v", err)
+	}
+	if active.Status() != domain.StatusPending || active.PasswordHash() != "" || active.CanSignIn() ||
+		!active.UpdatedAt().Equal(later) {
+		t.Fatalf("sau đặt lại Status = %q, hash = %q", active.Status(), active.PasswordHash())
+	}
+
+	pending := pendingAccount()
+	if err := pending.ResetAccess(later); err != nil {
+		t.Fatalf("đặt lại pending: %v", err)
+	}
+	if pending.Status() != domain.StatusPending || pending.PasswordHash() != "" {
+		t.Fatalf("pending sau đặt lại Status = %q, hash = %q", pending.Status(), pending.PasswordHash())
+	}
+
+	locked := pendingAccount()
+	if err := locked.Activate("hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := locked.Lock(t0); err != nil {
+		t.Fatal(err)
+	}
+	err := locked.ResetAccess(later)
+	if mustAppErr(t, err).Code != "account_state_invalid" {
+		t.Fatalf("đặt lại locked err = %v", err)
+	}
+	if locked.Status() != domain.StatusLocked || locked.PasswordHash() != "hash" {
+		t.Fatal("đặt lại locked làm đổi trạng thái hoặc mật khẩu")
+	}
+}

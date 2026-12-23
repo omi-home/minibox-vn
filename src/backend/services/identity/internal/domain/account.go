@@ -81,6 +81,46 @@ func (a *Account) Activate(passwordHash string, now time.Time) error {
 	return nil
 }
 
+// Lock khóa tài khoản active hoặc pending; tài khoản đã locked trả
+// ErrAccountState và không đổi trạng thái.
+func (a *Account) Lock(now time.Time) error {
+	if a.status == StatusLocked {
+		return ErrAccountState
+	}
+	a.status = StatusLocked
+	a.updatedAt = now
+	return nil
+}
+
+// Unlock mở khóa tài khoản đã locked: có mật khẩu thì về active, chưa có
+// mật khẩu thì về pending. Tài khoản không locked trả ErrAccountState và
+// không đổi trạng thái.
+func (a *Account) Unlock(now time.Time) error {
+	if a.status != StatusLocked {
+		return ErrAccountState
+	}
+	if a.passwordHash != "" {
+		a.status = StatusActive
+	} else {
+		a.status = StatusPending
+	}
+	a.updatedAt = now
+	return nil
+}
+
+// ResetAccess đặt lại quyền truy cập từ active hoặc pending: xóa mật khẩu
+// và về pending. Tài khoản locked trả ErrAccountState và không đổi trạng thái
+// hay mật khẩu.
+func (a *Account) ResetAccess(now time.Time) error {
+	if a.status == StatusLocked {
+		return ErrAccountState
+	}
+	a.passwordHash = ""
+	a.status = StatusPending
+	a.updatedAt = now
+	return nil
+}
+
 // CanSignIn cho biết tài khoản được đăng nhập: đang active và đã có mật khẩu.
 func (a *Account) CanSignIn() bool {
 	return a.status == StatusActive && a.passwordHash != ""

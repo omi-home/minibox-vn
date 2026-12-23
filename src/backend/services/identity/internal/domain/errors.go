@@ -33,4 +33,7 @@ var (
 	// ErrTooManyAttempts báo đã thử sai quá nhiều lần; xem RetryAfter của
 	// TooManyAttempts để biết thời gian chờ trước khi thử lại.
 	ErrTooManyAttempts = apperr.New(apperr.TooManyRequests, "too_many_attempts", "Thử quá nhiều lần, vui lòng thử lại sau.")
+	// ErrAccountState báo trạng thái tài khoản không cho phép thao tác khóa,
+	// mở khóa hoặc đặt lại quyền truy cập.
+	ErrAccountState = apperr.New(apperr.Conflict, "account_state_invalid", "Trạng thái tài khoản không hợp lệ.")
 )
