@@ -43,6 +43,12 @@ func (e *confirmEnv) withIssuer(issuer app.TokenIssuer) *command.ConfirmMFA {
 		store.NewAttemptRepo(), audit.Writer{}, issuer, e.clock)
 }
 
+// withAuditor tạo ConfirmMFA trên DB của e với auditor cho trước.
+func (e *confirmEnv) withAuditor(auditor app.Auditor) *command.ConfirmMFA {
+	return command.NewConfirmMFA(e.u, e.accounts, e.sessions, e.mfa, store.NewAssignmentRepo(),
+		store.NewAttemptRepo(), auditor, e.issuer, e.clock)
+}
+
 // openSession mở phiên chỉ có mật khẩu cho tài khoản, trả refresh token và phiên.
 func (e *confirmEnv) openSession(t *testing.T, accountID uuid.UUID) (string, domain.Session) {
 	t.Helper()
@@ -82,6 +88,26 @@ func (e *confirmEnv) badCode(secret []byte) string {
 	panic("ba bước không thể khớp cả bốn mã")
 }
 
+// codesContain cho biết chuỗi chứa mã đã gửi (dùng cho test không ghi entry chứa mã).
+func codesContain(entry audit.Entry, code string) bool {
+	if strings.Contains(entry.Action, code) {
+		return true
+	}
+	if strings.Contains(entry.Target.Name, code) || strings.Contains(entry.Target.ID.String(), code) {
+		return true
+	}
+	for _, v := range append(slices.Clone(entry.Before), entry.After...) {
+		if strings.Contains(v, code) {
+			return true
+		}
+	}
+	if entry.Actor != nil && (strings.Contains(entry.Actor.Name, code) ||
+		strings.Contains(entry.Actor.ID.String(), code)) {
+		return true
+	}
+	return false
+}
+
 func (e *confirmEnv) failures(t *testing.T, accountID uuid.UUID) int {
 	t.Helper()
 	var n int
@@ -94,7 +120,8 @@ func (e *confirmEnv) failures(t *testing.T, accountID uuid.UUID) int {
 }
 
 // wantUntouched kiểm lần xác nhận hỏng không bật MFA, không cấp mã khôi phục,
-// không nâng phiên và không ghi nhật ký.
+// không nâng phiên và không ghi nhật ký nào khác ngoài mfa_failed của mã sai
+// (khi lần gọi là mã sai đã đếm thì hàm này không được dùng).
 func (e *confirmEnv) wantUntouched(t *testing.T, accountID uuid.UUID) {
 	t.Helper()
 	var confirmed, codes, mfaSessions, logs int
@@ -102,7 +129,7 @@ func (e *confirmEnv) wantUntouched(t *testing.T, accountID uuid.UUID) {
 		(SELECT count(*) FROM totp_credential WHERE account_id = $1 AND confirmed_at IS NOT NULL),
 		(SELECT count(*) FROM recovery_code WHERE account_id = $1),
 		(SELECT count(*) FROM refresh_session WHERE account_id = $1 AND 'mfa' = ANY(authentication_methods)),
-		(SELECT count(*) FROM audit_log)`, accountID).Scan(&confirmed, &codes, &mfaSessions, &logs); err != nil {
+		(SELECT count(*) FROM audit_log WHERE action <> 'mfa_failed')`, accountID).Scan(&confirmed, &codes, &mfaSessions, &logs); err != nil {
 		t.Fatal(err)
 	}
 	if confirmed != 0 || codes != 0 || mfaSessions != 0 || logs != 0 {
@@ -222,7 +249,7 @@ func TestConfirmMFAEnablesMFAAndUpgradesSession(t *testing.T) {
 func (e *confirmEnv) wantEnrolmentAudit(t *testing.T, a *domain.Account) {
 	t.Helper()
 	rows, err := e.pool.Query(context.Background(),
-		`SELECT action, actor_account_id, actor_name, target_kind, target_id, target_name FROM audit_log ORDER BY id`)
+		`SELECT action, actor_account_id, actor_name, target_kind, target_id, target_name FROM audit_log WHERE action IN ('mfa_enrolled','login') ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,5 +440,141 @@ func TestConfirmMFAIssueFailureRollsBack(t *testing.T) {
 	e.wantUntouched(t, a.ID())
 	if _, err := e.confirm.Handle(ctx, in); err != nil {
 		t.Fatalf("thử lại cùng mã sau rollback: %v", err)
+	}
+}
+
+// mfaFailed đếm dòng mfa_failed có đối tượng là a; kiểm actor null
+// và các cột còn lại, và không entry nào chứa mã đã gửi.
+func (e *confirmEnv) mfaFailed(t *testing.T, a *domain.Account, codes ...string) int {
+	t.Helper()
+	const q = `SELECT actor_account_id, actor_name, target_kind, target_id, target_name,
+		before_values, after_values, action FROM audit_log WHERE action = 'mfa_failed'`
+	rows, err := e.pool.Query(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var n int
+	for rows.Next() {
+		n++
+		var actorID *string
+		var actorName *string
+		var kind, targetName, action string
+		var targetID uuid.UUID
+		var before, after []string
+		if err := rows.Scan(&actorID, &actorName, &kind, &targetID, &targetName, &before, &after,
+			&action); err != nil {
+			t.Fatal(err)
+		}
+		if actorID != nil || (actorName != nil && *actorName != "") {
+			t.Errorf("mfa_failed có người thực hiện")
+		}
+		if kind != "account" || targetID != a.ID() || targetName != a.DisplayName() {
+			t.Errorf("mfa_failed đối tượng sai: %s %v %q", kind, targetID, targetName)
+		}
+		if len(before) != 0 || len(after) != 0 {
+			t.Errorf("mfa_failed chứa giá trị: trước %v sau %v", before, after)
+		}
+		if action != "mfa_failed" {
+			t.Errorf("action = %q, muốn mfa_failed", action)
+		}
+		if len(codes) > 0 {
+			for _, c := range codes {
+				if strings.Contains(targetName, c) || strings.Contains(action, c) ||
+					slices.Contains(before, c) || slices.Contains(after, c) {
+					t.Error("entry chứa mã")
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wrongCodeAudit kiểm số dòng mfa_failed của a và không entry nào chứa mã.
+func wrongCodeAudit(t *testing.T, e *confirmEnv, a *domain.Account, code string, want int) {
+	t.Helper()
+	if got := e.mfaFailed(t, a, code); got != want {
+		t.Fatalf("mfa_failed = %d, muốn %d", got, want)
+	}
+}
+
+// wantMFAFailedEntry kiểm entry là mfa_failed: không actor, target là a, không chứa mã.
+func wantMFAFailedEntry(t *testing.T, e audit.Entry, a *domain.Account, code string) {
+	t.Helper()
+	if e.Action != app.ActionMFAFailed {
+		t.Fatalf("action = %q, muốn mfa_failed", e.Action)
+	}
+	if e.Actor != nil {
+		t.Fatalf("actor = %+v, muốn nil", e.Actor)
+	}
+	if e.Target.Kind != "account" || e.Target.ID != a.ID() || e.Target.Name != a.DisplayName() {
+		t.Fatalf("target = %+v, muốn account %v %q", e.Target, a.ID(), a.DisplayName())
+	}
+	if len(e.Before) != 0 || len(e.After) != 0 {
+		t.Fatalf("before/after = %v/%v, muốn rỗng", e.Before, e.After)
+	}
+	if codesContain(e, code) {
+		t.Fatalf("entry chứa mã %q: %+v", code, e)
+	}
+}
+
+// TestConfirmMFAWrongCodeAuditsOnce mỗi mã sai khi đăng ký ghi một mfa_failed,
+// khóa tạm không ghi thêm, mã đúng không ghi.
+func TestConfirmMFAWrongCodeAuditsOnce(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+	bad := e.badCode(secret)
+
+	for range 5 {
+		_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: bad})
+		wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	}
+	wrongCodeAudit(t, e, a, bad, 5)
+
+	// Đang khóa tạm: không kiểm mã nên không ghi thêm.
+	_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: bad})
+	wantTooManyLogin(t, err)
+	wrongCodeAudit(t, e, a, bad, 5)
+	if got := e.failures(t, a.ID()); got != 5 {
+		t.Fatalf("bộ đếm = %d, muốn 5", got)
+	}
+
+	// Hết khóa, mã đúng: không ghi mfa_failed.
+	e.clock.Advance(time.Minute)
+	if _, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)}); err != nil {
+		t.Fatalf("mã đúng: %v", err)
+	}
+	wrongCodeAudit(t, e, a, bad, 5)
+}
+
+// TestConfirmMFAWrongCodeWritesOneEntry kiểm qua auditor giả: mã sai ghi một
+// mfa_failed không chứa mã; mã đúng không ghi mfa_failed.
+func TestConfirmMFAWrongCodeWritesOneEntry(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+	bad := e.badCode(secret)
+
+	aud := &fakeAuditor{}
+	_, err := e.withAuditor(aud).Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: bad})
+	wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	if len(aud.entries) != 1 {
+		t.Fatalf("entries sau mã sai = %d, muốn 1", len(aud.entries))
+	}
+	wantMFAFailedEntry(t, aud.entries[0], a, bad)
+
+	aud.entries = nil
+	e.clock.Advance(time.Minute)
+	if _, err := e.withAuditor(aud).Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)}); err != nil {
+		t.Fatalf("mã đúng: %v", err)
+	}
+	for _, en := range aud.entries {
+		if en.Action == app.ActionMFAFailed {
+			t.Fatalf("mã đúng không được ghi mfa_failed: %+v", en)
+		}
 	}
 }

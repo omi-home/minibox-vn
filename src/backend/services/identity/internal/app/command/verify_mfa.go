@@ -90,8 +90,14 @@ func (c *VerifyMFA) Handle(ctx context.Context, in VerifyMFAInput) (app.Tokens, 
 		if err := c.limiter.Reserve(ctx, now, subject); err != nil {
 			return err
 		}
-		if valid, err = c.useCode(ctx, cred, in.Code, now); err != nil || !valid {
+		if valid, err = c.useCode(ctx, cred, in.Code, now); err != nil {
 			return err
+		}
+		if !valid {
+			if err := auditMFAFailed(ctx, c.auditor, a); err != nil {
+				return err
+			}
+			return nil
 		}
 		if err := c.limiter.Reset(ctx, subject); err != nil {
 			return err
@@ -116,6 +122,15 @@ func (c *VerifyMFA) Handle(ctx context.Context, in VerifyMFAInput) (app.Tokens, 
 		return app.Tokens{}, domain.ErrMFACodeInvalid
 	}
 	return tokens, nil
+}
+
+// auditMFAFailed ghi một dòng mfa_failed không người thực hiện, đối tượng là
+// tài khoản a, không chứa mã, trong cùng transaction với bộ đếm MFA.
+func auditMFAFailed(ctx context.Context, auditor app.Auditor, a *domain.Account) error {
+	return auditor.Write(ctx, audit.Entry{
+		Action: app.ActionMFAFailed,
+		Target: audit.Party{Kind: "account", ID: a.ID(), Name: a.DisplayName()},
+	})
 }
 
 // useCode kiểm mã và đánh dấu đã dùng, trả false khi mã sai hoặc đã dùng. Mã khôi phục

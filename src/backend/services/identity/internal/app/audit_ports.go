@@ -25,6 +25,9 @@ const ActionMFAEnrolled = "mfa_enrolled"
 // ActionPasswordChanged là mã thao tác đổi mật khẩu.
 const ActionPasswordChanged = "password_changed"
 
+// ActionMFAFailed là mã thao tác nhập sai mã xác thực hai lớp.
+const ActionMFAFailed = "mfa_failed"
+
 // ActionStaffCreated là mã thao tác tạo tài khoản nhân viên.
 const ActionStaffCreated = "staff_created"
 

@@ -96,6 +96,10 @@ func (c *ConfirmMFA) Handle(ctx context.Context, in ConfirmMFAInput) (ConfirmMFA
 			return err
 		}
 		if codeErr = cred.Confirm(in.Code, now); codeErr != nil {
+			if err := auditMFAFailed(ctx, c.auditor, a); err != nil {
+				codeErr = nil // lỗi ghi nhật ký thắng mã sai; transaction rollback bên dưới
+				return err
+			}
 			return nil
 		}
 		if err := c.limiter.Reset(ctx, subject); err != nil {

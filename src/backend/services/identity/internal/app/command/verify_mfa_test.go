@@ -39,6 +39,12 @@ func (e *verifyEnv) verifyWith(issuer app.TokenIssuer) *command.VerifyMFA {
 		store.NewAttemptRepo(), audit.Writer{}, issuer, e.clock)
 }
 
+// verifyWithAuditor tạo VerifyMFA trên DB của e với auditor cho trước.
+func (e *verifyEnv) verifyWithAuditor(auditor app.Auditor) *command.VerifyMFA {
+	return command.NewVerifyMFA(e.u, e.accounts, e.sessions, e.mfa, store.NewAssignmentRepo(),
+		store.NewAttemptRepo(), auditor, e.issuer, e.clock)
+}
+
 // enrolled tạo tài khoản chủ shop đã bật MFA, trả secret TOTP và mã khôi phục. Đồng hồ
 // được đẩy qua bước của mã vừa dùng để goodCode kế tiếp là mã mới.
 func (e *verifyEnv) enrolled(t *testing.T) (a *domain.Account, secret []byte, recovery []string) {
@@ -380,5 +386,183 @@ func TestVerifyMFAIssueFailureRollsBack(t *testing.T) {
 	}
 	if _, err := e.verify.Handle(ctx, in); err != nil {
 		t.Fatalf("thử lại cùng mã sau rollback: %v", err)
+	}
+}
+
+// TestVerifyMFAWrongCodeAuditsLoginAndStepUp mã sai khi đăng nhập và khi
+// xác thực lại đều ghi mfa_failed; khóa tạm, chưa bật MFA, phiên hết hạn và
+// mã đúng thì không ghi.
+func TestVerifyMFAWrongCodeAuditsLoginAndStepUp(t *testing.T) {
+	e := newVerifyEnv(t)
+	ctx := context.Background()
+	a, secret, recovery := e.enrolled(t)
+	bad := e.badCode(secret)
+
+	// Đăng nhập: phiên chỉ có pwd, mã sai ghi một dòng.
+	token, _ := e.openSession(t, a.ID())
+	_, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: bad})
+	wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	if n := e.mfaFailed(t, a, bad); n != 1 {
+		t.Fatalf("sau đăng nhập sai mfa_failed = %d, muốn 1", n)
+	}
+	if got := e.failures(t, a.ID()); got != 1 {
+		t.Fatalf("bộ đếm = %d, muốn 1", got)
+	}
+
+	// Mã đúng khi đăng nhập: không ghi thêm, bộ đếm được xóa.
+	e.clock.Advance(time.Minute)
+	if _, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: e.goodCode(secret)}); err != nil {
+		t.Fatalf("mã đúng đăng nhập: %v", err)
+	}
+	if n := e.mfaFailed(t, a, bad); n != 1 {
+		t.Fatalf("sau mã đúng mfa_failed = %d, muốn 1", n)
+	}
+	// Xác thực lại (step-up): mã sai cũng ghi một dòng.
+	e.clock.Advance(time.Minute)
+	_, err = e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: bad})
+	wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	if n := e.mfaFailed(t, a, bad); n != 2 {
+		t.Fatalf("sau step-up sai mfa_failed = %d, muốn 2", n)
+	}
+
+	// Đẩy bộ đếm tới ngưỡng bằng các lần sai trên phiên mới; lần bị khóa không ghi.
+	for range 4 {
+		fresh, _ := e.openSession(t, a.ID())
+		_, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: fresh, Code: bad})
+		wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	}
+	if n := e.mfaFailed(t, a, bad); n != 6 {
+		t.Fatalf("sau 6 lần sai mfa_failed = %d, muốn 6", n)
+	}
+	fresh, _ := e.openSession(t, a.ID())
+	_, err = e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: fresh, Code: e.goodCode(secret)})
+	wantTooManyLogin(t, err)
+	if n := e.mfaFailed(t, a, bad); n != 6 {
+		t.Fatalf("khi khóa tạm mfa_failed = %d, muốn 6", n)
+	}
+
+	// Hết khóa: mã khôi phục đúng không ghi thêm.
+	e.clock.Advance(time.Minute)
+	if _, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: fresh, Code: recovery[0]}); err != nil {
+		t.Fatalf("hết khóa dùng mã khôi phục: %v", err)
+	}
+	if n := e.mfaFailed(t, a, bad, recovery[0]); n != 6 {
+		t.Fatalf("sau hết khóa mfa_failed = %d, muốn 6", n)
+	}
+}
+
+// TestVerifyMFAUsedRecoveryCodeAudits mã khôi phục đã dùng ghi mfa_failed.
+func TestVerifyMFAUsedRecoveryCodeAudits(t *testing.T) {
+	e := newVerifyEnv(t)
+	ctx := context.Background()
+	a, _, recovery := e.enrolled(t)
+	token, _ := e.openSession(t, a.ID())
+	made, _ := e.openSession(t, a.ID())
+
+	if _, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: recovery[0]}); err != nil {
+		t.Fatalf("lần một: %v", err)
+	}
+	_, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: made, Code: recovery[0]})
+	wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	if n := e.mfaFailed(t, a, recovery[0]); n != 1 {
+		t.Fatalf("mã khôi phục đã dùng mfa_failed = %d, muốn 1", n)
+	}
+	if got := e.failures(t, a.ID()); got != 1 {
+		t.Fatalf("bộ đếm = %d, muốn 1", got)
+	}
+}
+
+// TestVerifyMFANoAuditForNotEnabledOrExpired chưa bật MFA và phiên hết hạn
+// không ghi mfa_failed.
+func TestVerifyMFANoAuditForNotEnabledOrExpired(t *testing.T) {
+	e := newVerifyEnv(t)
+	ctx := context.Background()
+	a, _, _, _ := e.enrolling(t)
+	token, _ := e.openSession(t, a.ID())
+
+	_, err := e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: "123456"})
+	wantEnrollCode(t, err, apperr.Conflict, "mfa_not_enabled")
+	if n := e.mfaFailed(t, a, "123456"); n != 0 {
+		t.Fatalf("chưa bật MFA mfa_failed = %d, muốn 0", n)
+	}
+
+	e.clock.Advance(domain.SessionIdleTimeout)
+	_, err = e.verify.Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: "123456"})
+	wantSessionExpired(t, err)
+	if n := e.mfaFailed(t, a, "123456"); n != 0 {
+		t.Fatalf("phiên hết hạn mfa_failed = %d, muốn 0", n)
+	}
+}
+
+// TestConfirmMFAAuditorFailureRollsBackCounter ghi nhật ký lỗi làm rollback
+// bộ đếm (Reserve) của ConfirmMFA và trả lỗi đó.
+func TestConfirmMFAAuditorFailureRollsBackCounter(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+	boom := errors.New("ghi nhật ký hỏng")
+	bad := e.badCode(secret)
+	aud := &fakeAuditor{err: boom}
+	_, err := e.withAuditor(aud).Handle(ctx,
+		command.ConfirmMFAInput{RefreshToken: token, Code: bad})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn %v", err, boom)
+	}
+	if got := e.failures(t, a.ID()); got != 0 {
+		t.Fatalf("bộ đếm sau rollback = %d, muốn 0", got)
+	}
+	if len(aud.entries) != 0 {
+		t.Fatalf("auditor lỗi không lưu entry, nhận %d", len(aud.entries))
+	}
+}
+
+// TestVerifyMFAAuditorFailureRollsBackCounter ghi nhật ký lỗi làm rollback
+// bộ đếm (Reserve) của VerifyMFA và trả lỗi đó.
+func TestVerifyMFAAuditorFailureRollsBackCounter(t *testing.T) {
+	e := newVerifyEnv(t)
+	ctx := context.Background()
+	a, secret, _ := e.enrolled(t)
+	token, _ := e.openSession(t, a.ID())
+	boom := errors.New("ghi nhật ký hỏng")
+	bad := e.badCode(secret)
+	aud := &fakeAuditor{err: boom}
+	_, err := e.verifyWithAuditor(aud).Handle(ctx,
+		command.VerifyMFAInput{RefreshToken: token, Code: bad})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn %v", err, boom)
+	}
+	if got := e.failures(t, a.ID()); got != 0 {
+		t.Fatalf("bộ đếm sau rollback = %d, muốn 0", got)
+	}
+	if len(aud.entries) != 0 {
+		t.Fatalf("auditor lỗi không lưu entry, nhận %d", len(aud.entries))
+	}
+}
+
+// TestVerifyMFAWrongCodeWritesOneEntry kiểm qua auditor giả: mã sai ghi một
+// mfa_failed không chứa mã; mã khôi phục đúng không ghi mfa_failed.
+func TestVerifyMFAWrongCodeWritesOneEntry(t *testing.T) {
+	e := newVerifyEnv(t)
+	ctx := context.Background()
+	a, secret, recovery := e.enrolled(t)
+	token, _ := e.openSession(t, a.ID())
+	bad := e.badCode(secret)
+
+	aud := &fakeAuditor{}
+	_, err := e.verifyWithAuditor(aud).Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: bad})
+	wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+	if len(aud.entries) != 1 {
+		t.Fatalf("entries sau mã sai = %d, muốn 1", len(aud.entries))
+	}
+	wantMFAFailedEntry(t, aud.entries[0], a, bad)
+
+	aud.entries = nil
+	if _, err := e.verifyWithAuditor(aud).Handle(ctx, command.VerifyMFAInput{RefreshToken: token, Code: recovery[0]}); err != nil {
+		t.Fatalf("mã khôi phục đúng: %v", err)
+	}
+	for _, en := range aud.entries {
+		if en.Action == app.ActionMFAFailed {
+			t.Fatalf("mã đúng không được ghi mfa_failed: %+v", en)
+		}
 	}
 }
