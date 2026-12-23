@@ -39,7 +39,7 @@ paths:
         - name: X-Client-Address
           in: header
           required: false
-          description: Địa chỉ IP của người thử đăng nhập; không phải IP hợp lệ thì bị bỏ qua.
+          description: Địa chỉ IP của người thử đăng nhập, do BFF đặt; giá trị không phải IP hợp lệ thì bị bỏ qua, giá trị dài quá 45 ký tự trả 400 `invalid_request`.
           schema:
             type: string
             maxLength: 45
@@ -112,8 +112,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnrollMFAResponse"
-        "400":
-          $ref: "#/components/responses/InvalidRequest"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
         "401":

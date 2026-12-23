@@ -184,11 +184,7 @@ func (e *env) do(t *testing.T, method, path, contentType, token string, body io.
 
 func (e *env) post(t *testing.T, path string, body any) result {
 	t.Helper()
-	b, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e.do(t, http.MethodPost, path, "application/json", "", bytes.NewReader(b))
+	return e.postWithClientAddress(t, path, body, "")
 }
 
 // postWithClientAddress gọi một đường dẫn POST kèm header X-Client-Address
@@ -437,8 +433,7 @@ func TestReadyWithoutDatabase(t *testing.T) {
 }
 
 // TestLoginRateLimitedReturns429 kiểm sai mật khẩu 5 lần thì lần thử tiếp
-// theo trả 429 too_many_attempts kèm Retry-After ngay cả khi mật khẩu đúng;
-// đăng nhập đúng từ một địa chỉ khác sau đúng 5 lần sai thì vẫn thành công.
+// theo trả 429 too_many_attempts kèm Retry-After ngay cả khi mật khẩu đúng.
 func TestLoginRateLimitedReturns429(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
@@ -463,11 +458,8 @@ func TestLoginRateLimitByAddress(t *testing.T) {
 	const addr = "203.0.113.7"
 	for i := range 50 {
 		body := map[string]string{"identifier": "la" + strings.Repeat("a", i) + "@minibox.vn", "password": "sai-mat-khau-2026"}
-		if r := e.postWithClientAddress(t, "/auth/login", body, addr); r.status != http.StatusUnauthorized {
-			t.Fatalf("lần sai %d: %d %s, muốn 401 invalid_credentials", i+1, r.status, r.body)
-		} else {
-			wantProblem(t, r, http.StatusUnauthorized, "invalid_credentials")
-		}
+		wantProblem(t, e.postWithClientAddress(t, "/auth/login", body, addr),
+			http.StatusUnauthorized, "invalid_credentials")
 	}
 	// Địa chỉ đã bị khóa: mật khẩu đúng cũng bị chặn trước khi Verify.
 	r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, addr)
@@ -502,5 +494,74 @@ func TestLoginInvalidClientAddressIgnored(t *testing.T) {
 	}
 	if r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "không-phải-ip"); r.status != http.StatusOK {
 		t.Fatalf("đăng nhập sau 50 lần sai với header rác: %d %s", r.status, r.body)
+	}
+}
+
+// TestLoginClientAddressTooLongIs400 kiểm header X-Client-Address dài quá
+// 45 ký tự bị bộ kiểm hợp đồng chặn bằng 400 invalid_request, vì header do
+// BFF đặt chứ không phải do người dùng.
+func TestLoginClientAddressTooLongIs400(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	long := strings.Repeat("1", 46)
+	wantProblem(t, e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, long),
+		http.StatusBadRequest, "invalid_request")
+}
+
+// TestLoginIPv4MappedSharesCounter kiểm địa chỉ IPv4-mapped dùng chung bộ
+// đếm theo địa chỉ với dạng IPv4 tương ứng.
+func TestLoginIPv4MappedSharesCounter(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	for i := range 49 {
+		body := map[string]string{"identifier": "ma" + strings.Repeat("a", i) + "@minibox.vn", "password": "sai-mat-khau-2026"}
+		wantProblem(t, e.postWithClientAddress(t, "/auth/login", body, "203.0.113.7"),
+			http.StatusUnauthorized, "invalid_credentials")
+	}
+	// Lần sai thứ 50 gửi dạng mapped vẫn tính vào cùng bộ đếm.
+	wantProblem(t, e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": "sai-mat-khau-2026"}, "::ffff:203.0.113.7"),
+		http.StatusUnauthorized, "invalid_credentials")
+	// Địa chỉ đã bị khóa: dạng IPv4 thường cũng bị chặn.
+	r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "203.0.113.7")
+	wantProblem(t, r, http.StatusTooManyRequests, "too_many_attempts")
+}
+
+// TestLoginIPv6PrefixSharesCounter kiểm hai địa chỉ IPv6 cùng tiền tố /64
+// dùng chung bộ đếm theo địa chỉ, còn địa chỉ ở /64 khác thì riêng.
+func TestLoginIPv6PrefixSharesCounter(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	for i := range 49 {
+		body := map[string]string{"identifier": "v6" + strings.Repeat("a", i) + "@minibox.vn", "password": "sai-mat-khau-2026"}
+		wantProblem(t, e.postWithClientAddress(t, "/auth/login", body, "2001:db8:1:1::1"),
+			http.StatusUnauthorized, "invalid_credentials")
+	}
+	// Cùng /64, địa chỉ khác: lần sai thứ 50 làm khóa cả /64.
+	wantProblem(t, e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": "sai-mat-khau-2026"}, "2001:db8:1:1:abcd::9"),
+		http.StatusUnauthorized, "invalid_credentials")
+	r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "2001:db8:1:1::2")
+	wantProblem(t, r, http.StatusTooManyRequests, "too_many_attempts")
+	if got := r.header.Get("Retry-After"); got == "" {
+		t.Errorf("429 thiếu header Retry-After")
+	}
+	// /64 khác vẫn đăng nhập được.
+	if r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "2001:db8:1:2::1"); r.status != http.StatusOK {
+		t.Fatalf("đăng nhập từ /64 khác: %d %s", r.status, r.body)
+	}
+}
+
+// TestEnrollMfaWithoutBody kiểm enroll không body và không content type vẫn
+// trả 200 kèm secret và otpauthUri.
+func TestEnrollMfaWithoutBody(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	tok := e.login(t)
+	r := e.do(t, http.MethodPost, "/auth/mfa/enroll", "", tok["accessToken"].(string), nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("enroll không body: %d %s", r.status, r.body)
+	}
+	body := r.json(t)
+	if body["secret"] == "" || body["otpauthUri"] == "" {
+		t.Fatalf("enroll thiếu secret/otpauthUri: %v", body)
 	}
 }

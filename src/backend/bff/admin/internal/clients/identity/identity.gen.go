@@ -111,7 +111,7 @@ type RequestTooLarge = Problem
 
 // LoginParams defines parameters for Login.
 type LoginParams struct {
-	// XClientAddress Địa chỉ IP của người thử đăng nhập; không phải IP hợp lệ thì bị bỏ qua.
+	// XClientAddress Địa chỉ IP của người thử đăng nhập, do BFF đặt; giá trị không phải IP hợp lệ thì bị bỏ qua, giá trị dài quá 45 ký tự trả 400 `invalid_request`.
 	XClientAddress *string `json:"X-Client-Address,omitempty"`
 }
 
@@ -1241,8 +1241,6 @@ type EnrollMfaResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *EnrollMFAResponse
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *InvalidRequest
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *Problem
 	// ApplicationproblemJSON409 the response for an HTTP 409 `application/problem+json` response
@@ -1254,11 +1252,6 @@ type EnrollMfaResponse struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r EnrollMfaResponse) GetJSON200() *EnrollMFAResponse {
 	return r.JSON200
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r EnrollMfaResponse) GetApplicationproblemJSON400() *InvalidRequest {
-	return r.ApplicationproblemJSON400
 }
 
 // GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
@@ -1887,13 +1880,6 @@ func ParseEnrollMfaResponse(rsp *http.Response) (*EnrollMfaResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest InvalidRequest
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Problem

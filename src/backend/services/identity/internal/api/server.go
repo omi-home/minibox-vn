@@ -177,17 +177,27 @@ func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	return gen.Login200JSONResponse(tokenPair(t)), nil
 }
 
-// clientAddress chuẩn hóa header X-Client-Address thành IP dạng text: header
-// thiếu hoặc không phải IP hợp lệ đều thành rỗng, và đăng nhập bỏ qua giới
-// hạn theo IP.
+// clientAddress chuẩn hóa header X-Client-Address thành khóa đếm theo địa
+// chỉ: bỏ dạng IPv4-mapped và zone, IPv4 giữ cả địa chỉ, IPv6 chỉ giữ tiền
+// tố /64 đã mask. Header thiếu hoặc không phải IP hợp lệ đều thành rỗng, và
+// đăng nhập bỏ qua giới hạn theo IP.
 func clientAddress(raw *string) string {
 	if raw == nil {
 		return ""
 	}
-	if addr, err := netip.ParseAddr(*raw); err == nil {
+	addr, err := netip.ParseAddr(*raw)
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
 		return addr.String()
 	}
-	return ""
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return ""
+	}
+	return prefix.Masked().String()
 }
 
 // Refresh đổi refresh token lấy cặp token mới.
