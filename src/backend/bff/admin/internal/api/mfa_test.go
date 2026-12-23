@@ -456,3 +456,25 @@ func TestMFAIdentityErrorsBecomeUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// TestMFABadSuccessJSONIsUnavailable kiểm identity trả 200 với JSON hỏng thì 503 giữ cookie.
+func TestMFABadSuccessJSONIsUnavailable(t *testing.T) {
+	cases := []struct {
+		name, path, route string
+	}{
+		{"confirm", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm"},
+		{"verify", "/api/auth/mfa/verify", "POST /auth/mfa/verify"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("không phải json"))
+			})
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+			wantNoSetCookie(t, res)
+		})
+	}
+}
