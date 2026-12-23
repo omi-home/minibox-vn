@@ -98,11 +98,11 @@ type MeKind string
 type MeRole struct {
 	Code string `json:"code"`
 
-	// Farms Mã trang trại giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+	// Farms Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
 	Farms []string `json:"farms"`
 	Name  string   `json:"name"`
 
-	// Warehouses Mã kho giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+	// Warehouses Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
 	Warehouses []string `json:"warehouses"`
 }
 

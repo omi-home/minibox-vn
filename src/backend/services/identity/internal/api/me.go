@@ -32,7 +32,7 @@ func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 	for _, r := range m.Roles {
 		roles = append(roles, gen.MeRole{
 			Code: r.RoleCode, Name: r.RoleName,
-			Farms: nonNilStrings(r.Farms), Warehouses: nonNilStrings(r.Warehouses),
+			Farms: r.Farms, Warehouses: r.Warehouses,
 		})
 	}
 	return gen.GetMe200JSONResponse{
@@ -42,14 +42,6 @@ func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		Permissions: perms,
 		Roles:       roles,
 	}, nil
-}
-
-// nonNilStrings đổi nil thành danh sách rỗng để hợp đồng luôn trả mảng.
-func nonNilStrings(in []string) []string {
-	if in == nil {
-		return []string{}
-	}
-	return in
 }
 
 // ChangePassword đổi mật khẩu của người dùng trong access token.

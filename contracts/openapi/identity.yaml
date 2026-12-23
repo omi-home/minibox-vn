@@ -442,12 +442,12 @@ components:
           type: string
         farms:
           type: array
-          description: Mã trang trại giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
           items:
             type: string
         warehouses:
           type: array
-          description: Mã kho giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
           items:
             type: string
     ChangePasswordRequest:
