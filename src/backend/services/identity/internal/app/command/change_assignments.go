@@ -38,12 +38,13 @@ func NewChangeAssignments(tx app.Transactor, accounts app.AccountRepository, rol
 	return &ChangeAssignments{tx: tx, accounts: accounts, roles: roles, assignments: assignments, auditor: auditor, clock: clock}
 }
 
-// Handle kiểm người thực hiện có đủ mọi quyền của phân công cũ lẫn phân công mới
-// (thiếu quyền toàn hệ thống ở một phía thì trả domain.ErrPrivilegeExceeded; không có
-// người thực hiện trả Unauthorized), kiểm version bằng khóa lạc quan trên tài khoản
-// (version cũ trả Conflict), rồi thay phân công trong một transaction. Gỡ vai trò
-// Chủ shop của chủ shop đang hoạt động cuối cùng trả domain.ErrLastOwner. Tài khoản
-// không tồn tại trả NotFound. Mã vai trò không có trả domain.ErrAssignmentInvalid.
+// Handle kiểm version tài khoản ngay sau khi đọc tài khoản (version cũ trả Conflict
+// trước mọi phép kiểm quyền), rồi kiểm người thực hiện có đủ mọi quyền của phân công
+// cũ lẫn phân công mới (thiếu quyền toàn hệ thống ở một phía thì trả
+// domain.ErrPrivilegeExceeded; không có người thực hiện trả Unauthorized), rồi thay
+// phân công trong một transaction. Gỡ vai trò Chủ shop của chủ shop đang hoạt động
+// cuối cùng trả domain.ErrLastOwner. Tài khoản không tồn tại hoặc không phải nhân
+// viên trả NotFound. Mã vai trò không có trả domain.ErrAssignmentInvalid.
 func (c *ChangeAssignments) Handle(ctx context.Context, in ChangeAssignmentsInput) error {
 	if err := domain.ValidateAssignments(in.Assignments); err != nil {
 		return err
@@ -56,6 +57,12 @@ func (c *ChangeAssignments) Handle(ctx context.Context, in ChangeAssignmentsInpu
 		if err != nil {
 			return err
 		}
+		if acc.Kind() != domain.KindStaff {
+			return apperr.New(apperr.NotFound, "not_found", "Không tìm thấy dữ liệu.")
+		}
+		if in.Version != acc.Version() {
+			return apperr.New(apperr.Conflict, "conflict", "Dữ liệu đã bị thay đổi hoặc đã tồn tại.")
+		}
 		before, err := c.assignments.Grants(ctx, acc.ID())
 		if err != nil {
 			return err
@@ -65,9 +72,6 @@ func (c *ChangeAssignments) Handle(ctx context.Context, in ChangeAssignmentsInpu
 		}
 		if err := ensureCoversRoles(ctx, c.roles, in.Assignments); err != nil {
 			return err
-		}
-		if in.Version != acc.Version() {
-			return apperr.New(apperr.Conflict, "conflict", "Dữ liệu đã bị thay đổi hoặc đã tồn tại.")
 		}
 		now := c.clock.Now()
 		if err := c.assignments.Replace(ctx, acc.ID(), in.Assignments, now); err != nil {

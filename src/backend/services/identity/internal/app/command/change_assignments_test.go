@@ -156,6 +156,20 @@ func (e *assignEnv) addStaff(t *testing.T, email, display string, status domain.
 	return id
 }
 
+// addCustomer thêm tài khoản khách active và trả id.
+func (e *assignEnv) addCustomer(t *testing.T, email, display string) uuid.UUID {
+	t.Helper()
+	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	id := uuid.NewV7()
+	acc := domain.RestoreAccount(id, domain.KindCustomer, email, email, nil, display, "hash", domain.StatusActive, 1, now, now)
+	if err := e.tx.Do(context.Background(), func(ctx context.Context) error {
+		return e.accounts.Add(ctx, acc)
+	}); err != nil {
+		t.Fatalf("tạo khách %s: %v", email, err)
+	}
+	return id
+}
+
 // addSession thêm một phiên thật cho accountID và trả chính phiên đó.
 func (e *assignEnv) addSession(t *testing.T, accountID uuid.UUID) domain.Session {
 	t.Helper()
@@ -235,8 +249,7 @@ func TestChangeAssignmentsStaleVersionConflict(t *testing.T) {
 		Assignments: []domain.Assignment{{RoleCode: "sales"}},
 	})
 	wantCode(t, err, "conflict")
-	var ae *apperr.Error
-	if !apperrAs(err, &ae) || ae.Kind != apperr.Conflict {
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Conflict {
 		t.Fatalf("version cũ phải là Conflict, nhận %v", err)
 	}
 	if got := e.account(t, target); got.Version() != version {
@@ -265,8 +278,7 @@ func TestChangeAssignmentsRemovingLastOwner(t *testing.T) {
 		Assignments: []domain.Assignment{{RoleCode: "warehouse"}},
 	})
 	wantCode(t, err, "last_owner")
-	var ae *apperr.Error
-	if !apperrAs(err, &ae) || ae.Kind != apperr.Conflict {
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Conflict {
 		t.Fatalf("last_owner phải là Conflict, nhận %v", err)
 	}
 	if grants := e.grants(t, e.actorID()); !domain.IsOwner(grants) {
@@ -327,8 +339,7 @@ func TestChangeAssignmentsPrivilegeExceeded(t *testing.T) {
 			Assignments: []domain.Assignment{{RoleCode: "technical"}},
 		})
 		wantCode(t, err, "privilege_exceeded")
-		var ae *apperr.Error
-		if !apperrAs(err, &ae) || ae.Kind != apperr.Forbidden {
+		if _, kind, ok := apperrOf(err); !ok || kind != apperr.Forbidden {
 			t.Fatalf("privilege_exceeded phải là Forbidden, nhận %v", err)
 		}
 		if grants := e.grants(t, target); len(grants) != 1 || grants[0].RoleCode != "warehouse" {
@@ -433,9 +444,61 @@ func TestChangeAssignmentsNotFoundAndUnauthorized(t *testing.T) {
 		Assignments: nil,
 	})
 	wantCode(t, err, "unauthorized")
-	var ae *apperr.Error
-	if !apperrAs(err, &ae) || ae.Kind != apperr.Unauthorized {
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Unauthorized {
 		t.Fatalf("unauthorized phải là Unauthorized, nhận %v", err)
+	}
+}
+
+func TestChangeAssignmentsCustomerIsNotFound(t *testing.T) {
+	e := newAssignEnv(t)
+	customer := e.addCustomer(t, "khach@minibox.vn", "Khách Hàng")
+	version := e.account(t, customer).Version()
+
+	err := e.change.Handle(e.ownerCtx(), command.ChangeAssignmentsInput{
+		AccountID:   customer,
+		Version:     version,
+		Assignments: []domain.Assignment{{RoleCode: "sales"}},
+	})
+	wantCode(t, err, "not_found")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.NotFound {
+		t.Fatalf("khách phải trả NotFound như tài khoản không tồn tại, nhận %v", err)
+	}
+	if got := e.account(t, customer); got.Version() != version {
+		t.Fatalf("version khách = %d, muốn giữ %d (không đổi gì)", got.Version(), version)
+	}
+	if grants := e.grants(t, customer); len(grants) != 0 {
+		t.Fatalf("grants khách = %+v, muốn rỗng (không đổi gì)", grants)
+	}
+	if rows := e.auditRows(t); len(rows) != 0 {
+		t.Fatalf("audit rows = %d, muốn không ghi", len(rows))
+	}
+}
+
+func TestChangeAssignmentsStaleVersionBeatsPrivilege(t *testing.T) {
+	e := newAssignEnv(t)
+	target := e.addStaff(t, "cu-quyen@minibox.vn", "Người Cũ Quyền", domain.StatusActive,
+		[]domain.Assignment{{RoleCode: "warehouse"}})
+	version := e.account(t, target).Version()
+	// Manager thiếu quyền của technical, nhưng version đã cũ: Conflict phải thắng.
+	ctx := e.actorCtx(e.managerID, domain.PermStaffManage)
+
+	err := e.change.Handle(ctx, command.ChangeAssignmentsInput{
+		AccountID:   target,
+		Version:     version - 1,
+		Assignments: []domain.Assignment{{RoleCode: "technical"}},
+	})
+	wantCode(t, err, "conflict")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Conflict {
+		t.Fatalf("version cũ phải thắng privilege, nhận %v", err)
+	}
+	if got := e.account(t, target); got.Version() != version {
+		t.Fatalf("version = %d, muốn giữ %d", got.Version(), version)
+	}
+	if grants := e.grants(t, target); len(grants) != 1 || grants[0].RoleCode != "warehouse" {
+		t.Fatalf("grants = %+v, muốn giữ warehouse", grants)
+	}
+	if rows := e.auditRows(t); len(rows) != 0 {
+		t.Fatalf("audit rows = %d, muốn không ghi", len(rows))
 	}
 }
 
@@ -466,8 +529,7 @@ func TestChangeAssignmentsConcurrentSameVersionOneSucceeds(t *testing.T) {
 		case err == nil:
 			ok++
 		default:
-			var ae *apperr.Error
-			if apperrAs(err, &ae) && ae.Code == "conflict" && ae.Kind == apperr.Conflict {
+			if code, kind, ok := apperrOf(err); ok && code == "conflict" && kind == apperr.Conflict {
 				conflict++
 			} else {
 				t.Fatalf("lỗi không mong đợi: %v", err)
@@ -519,8 +581,7 @@ func TestChangeAssignmentsConcurrentRemoveLastOwnerKeepsOne(t *testing.T) {
 		case r.err == nil:
 			ok++
 		default:
-			var ae *apperr.Error
-			if apperrAs(r.err, &ae) && ae.Code == "last_owner" {
+			if code, _, ok := apperrOf(r.err); ok && code == "last_owner" {
 				lastOwner++
 			} else {
 				t.Fatalf("lỗi không mong đợi cho %s: %v", r.id, r.err)
@@ -547,20 +608,4 @@ func TestChangeAssignmentsConcurrentRemoveLastOwnerKeepsOne(t *testing.T) {
 	if rows := e.auditRows(t); len(rows) != 1 || rows[0].Action != app.ActionAssignmentChanged {
 		t.Fatalf("audit rows = %+v, muốn 1 assignment_changed", rows)
 	}
-}
-
-// apperrAs rút *apperr.Error từ err, kể cả err bọc qua %w.
-func apperrAs(err error, target **apperr.Error) bool {
-	for err != nil {
-		if e, ok := err.(*apperr.Error); ok {
-			*target = e
-			return true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }
