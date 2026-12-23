@@ -23,7 +23,7 @@ var errSessionExpired = apperr.New(apperr.Unauthorized, "session_expired", "Phi�
 
 // resolveSession kiểm phiên trong cookie của r mà không ghi thân lỗi nào: thiếu hoặc hết hạn thì
 // trả errSessionExpired (cookie đã bị xóa khi từng hợp lệ), không làm mới được thì trả lỗi gốc,
-// ghi cookie mới lỗi thì trả lỗi đó kèm errCookieWrite. Token sắp hết hạn được làm mới và ghi
+// ghi cookie mới lỗi thì trả lỗi đó kèm cookieWriteError. Token sắp hết hạn được làm mới và ghi
 // cookie mới ngay kể cả khi bước sau lỗi.
 func (s *server) resolveSession(w http.ResponseWriter, r *http.Request) (session.Data, error) {
 	d, ok := s.deps.Sessions.Read(r)
@@ -106,7 +106,7 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 	}
 	origBody := resp.Body
 	defer func() { _ = origBody.Close() }()
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		p, ok := decodeProblem(resp)
 		if !ok {
 			unavailable(w, r, errors.New("identity trả "+resp.Status))
@@ -118,10 +118,6 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 			s.deps.Sessions.Clear(w)
 		}
 		writeProblem(w, resp, p)
-		return
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		unavailable(w, r, errors.New("identity trả "+resp.Status))
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxForwardBody+1))
