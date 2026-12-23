@@ -140,6 +140,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Danh sách nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống. */
+        get: operations["listStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/staff/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chi tiết một nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống. */
+        get: operations["getStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -165,6 +199,38 @@ export interface components {
         ChangePasswordRequest: {
             currentPassword: string;
             newPassword: string;
+        };
+        StaffList: {
+            items: components["schemas"]["Staff"][];
+        };
+        Staff: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+            email: string;
+            /** @enum {string} */
+            status: "pending" | "active" | "locked";
+            /** @description Tài khoản đã đăng ký và xác nhận MFA hay chưa. */
+            mfaEnabled: boolean;
+            /**
+             * Format: date-time
+             * @description Thời điểm đăng nhập sau MFA gần nhất; vắng mặt khi chưa từng đăng nhập sau MFA.
+             */
+            lastSignInAt?: string;
+            /** @description Số phiên bản để khóa lạc quan. */
+            version: number;
+            /** @description Đây là chủ shop đang hoạt động cuối cùng (toàn hệ thống). */
+            lastActiveOwner: boolean;
+            /** @description Các phân công vai trò của nhân viên kèm phạm vi. */
+            assignments: components["schemas"]["StaffAssignment"][];
+        };
+        StaffAssignment: {
+            roleCode: string;
+            roleName: string;
+            /** @description Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            farms: string[];
+            /** @description Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            warehouses: string[];
         };
         Session: {
             /** @enum {string} */
@@ -589,6 +655,96 @@ export interface operations {
             413: components["responses"]["RequestTooLarge"];
             /** @description Quá nhiều lần thử mật khẩu hiện tại sai (`too_many_attempts`); kèm header `Retry-After`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách nhân viên. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffList"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Thông tin nhân viên. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Staff"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có nhân viên với id này (`not_found`). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

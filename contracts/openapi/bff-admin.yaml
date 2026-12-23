@@ -250,6 +250,71 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff:
+    get:
+      operationId: listStaff
+      summary: Danh sách nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống.
+      responses:
+        "200":
+          description: Danh sách nhân viên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffList"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}:
+    get:
+      operationId: getStaff
+      summary: Chi tiết một nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "200":
+          description: Thông tin nhân viên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Staff"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   responses:
     InvalidRequest:
@@ -341,6 +406,64 @@ components:
           type: string
           minLength: 1
           maxLength: 1024
+    StaffList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Staff"
+    Staff:
+      type: object
+      required: [id, displayName, email, status, mfaEnabled, version, lastActiveOwner, assignments]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        email:
+          type: string
+        status:
+          type: string
+          enum: [pending, active, locked]
+        mfaEnabled:
+          type: boolean
+          description: Tài khoản đã đăng ký và xác nhận MFA hay chưa.
+        lastSignInAt:
+          type: string
+          format: date-time
+          description: Thời điểm đăng nhập sau MFA gần nhất; vắng mặt khi chưa từng đăng nhập sau MFA.
+        version:
+          type: integer
+          description: Số phiên bản để khóa lạc quan.
+        lastActiveOwner:
+          type: boolean
+          description: Đây là chủ shop đang hoạt động cuối cùng (toàn hệ thống).
+        assignments:
+          type: array
+          description: Các phân công vai trò của nhân viên kèm phạm vi.
+          items:
+            $ref: "#/components/schemas/StaffAssignment"
+    StaffAssignment:
+      type: object
+      required: [roleCode, roleName, farms, warehouses]
+      properties:
+        roleCode:
+          type: string
+        roleName:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
     Session:
       type: object
       required: [state]
