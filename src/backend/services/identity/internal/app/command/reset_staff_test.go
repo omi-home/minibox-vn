@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"uuid"
 
@@ -63,7 +65,8 @@ func (e *resetEnv) addConfirmedMFA(t *testing.T, accountID uuid.UUID) {
 	}
 }
 
-// freshActivation chèn thêm một token kích hoạt chưa dùng, trả token dạng gốc.
+// freshActivation chèn thêm một token kích hoạt chưa dùng, trả token dạng gốc;
+// chỉ là helper để kiểm DeleteActivations của ResetStaff, không mô phỏng hành vi thật.
 func (e *resetEnv) freshActivation(t *testing.T, accountID uuid.UUID) string {
 	t.Helper()
 	plain, hash := domain.NewSecret()
@@ -386,5 +389,282 @@ func TestResetStaffLockedIsAccountState(t *testing.T) {
 	}
 	if rows := e.auditRows(t); len(rows) != 0 {
 		t.Fatalf("audit rows = %d, muốn không ghi", len(rows))
+	}
+}
+
+// waitAccountLockWaiter chờ có kết nối đang chờ khóa hàng trên dòng account,
+// dùng pool trực tiếp như các test song song khác; không dùng Sleep để đồng bộ.
+func (e *resetEnv) waitAccountLockWaiter(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("không có transaction nào chờ khóa dòng tài khoản")
+}
+
+func TestResetStaffConcurrentLastOwnersKeepsOne(t *testing.T) {
+	// Env sạch đúng hai chủ shop active: hai lần cấp lại link song song cho
+	// nhau phải đúng một lần thành công, lần kia last_owner, còn đúng một
+	// chủ shop active. Cả hai cùng lấy LockOwnerCreation ở đầu transaction
+	// nên chạy tuần tự và lần sau thấy số chủ shop đã giảm.
+	e := newSoloEnv(t, "chu-mot@minibox.vn", "chu-hai@minibox.vn")
+	cipher, err := store.NewSecretCipher(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := command.NewResetStaff(e.tx, e.accounts, e.sessions, store.NewMFARepo(cipher),
+		e.assignments, e.auditor, e.clock)
+	ids := soloActorIDs(t, e)
+	ctx := e.ownerActorCtx()
+	if n := e.activeOwners(t); n != 2 {
+		t.Fatalf("ActiveOwners khởi đầu = %d, muốn 2", n)
+	}
+
+	type result struct {
+		id  uuid.UUID
+		err error
+	}
+	results := make(chan result, 2)
+	for _, id := range ids {
+		go func(id uuid.UUID) {
+			_, err := reset.Handle(ctx, id)
+			results <- result{id: id, err: err}
+		}(id)
+	}
+	r1, r2 := <-results, <-results
+
+	ok, lastOwner := 0, 0
+	for _, r := range []result{r1, r2} {
+		switch {
+		case r.err == nil:
+			ok++
+		default:
+			if code, _, ok := apperrOf(r.err); ok && code == "last_owner" {
+				lastOwner++
+			} else {
+				t.Fatalf("lỗi không mong đợi cho %s: %v", r.id, r.err)
+			}
+		}
+	}
+	if ok != 1 || lastOwner != 1 {
+		t.Fatalf("thành công %d, last_owner %d; muốn 1 và 1", ok, lastOwner)
+	}
+	if n := e.activeOwners(t); n != 1 {
+		t.Fatalf("ActiveOwners cuối = %d, muốn 1", n)
+	}
+	rows := e.auditRows(t)
+	issued := 0
+	for _, r := range rows {
+		if r.Action == app.ActionLinkIssued {
+			issued++
+		}
+	}
+	if issued != 1 {
+		t.Fatalf("số dòng link_issued = %d, muốn đúng 1", issued)
+	}
+}
+
+func TestResetStaffWaitsForChangeAssignmentsGrantingOwner(t *testing.T) {
+	// ChangeAssignments đang giữ LockOwnerCreation và giao thêm owner cho
+	// đối tượng: ResetStaff của người thiếu quyền phải chờ khóa, rồi thấy
+	// quyền owner mới và trả privilege_exceeded, không đổi gì.
+	//
+	// Khoá được giữ bằng transaction riêng lấy LockOwnerCreation (cùng cơ
+	// chế holdOwnerLock trong activate_test) để xếp hàng ChangeAssignments
+	// trước rồi ResetStaff sau; khi nhả khoá, ChangeAssignments commit việc
+	// giao owner trước và ResetStaff đọc phân công đã commit đó.
+	e := newResetEnv(t)
+	target := e.addStaff(t, "doi-tuong@minibox.vn", "Đối Tượng", domain.StatusActive,
+		[]domain.Assignment{{RoleCode: "warehouse"}})
+	version := e.account(t, target).Version()
+	release := e.holdOwnerLock(t)
+
+	var changeErr error
+	changeDone := make(chan struct{})
+	go func() {
+		defer close(changeDone)
+		changeErr = e.change.Handle(e.ownerCtx(), command.ChangeAssignmentsInput{
+			AccountID:   target,
+			Version:     version,
+			Assignments: []domain.Assignment{{RoleCode: domain.OwnerRole}},
+		})
+	}()
+	e.waitLockWaiters(t, 1, changeDone)
+
+	ctx := e.actorCtx(e.managerID, domain.PermStaffManage)
+	var resetErr error
+	resetDone := make(chan struct{})
+	go func() {
+		defer close(resetDone)
+		_, resetErr = e.reset.Handle(ctx, target)
+	}()
+	e.waitLockWaiters(t, 2, resetDone)
+	select {
+	case <-resetDone:
+		t.Fatalf("ResetStaff không được hoàn thành khi đang chờ khoá tạo chủ shop: %v", resetErr)
+	default:
+	}
+
+	release()
+	<-changeDone
+	if changeErr != nil {
+		t.Fatalf("ChangeAssignments giao owner: %v", changeErr)
+	}
+	select {
+	case <-resetDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ResetStaff không kết thúc sau khi khoá được thả")
+	}
+	err := resetErr
+	wantCode(t, err, "privilege_exceeded")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Forbidden {
+		t.Fatalf("privilege_exceeded phải là Forbidden, nhận %v", err)
+	}
+	if got := e.account(t, target); got.Status() != domain.StatusActive {
+		t.Fatalf("tài khoản bị đổi dù thiếu quyền: status %s", got.Status())
+	}
+	if !domain.IsOwner(e.grants(t, target)) {
+		t.Fatal("phân công bị đổi dù ResetStaff bị từ chối")
+	}
+	for _, r := range e.auditRows(t) {
+		if r.Action == app.ActionLinkIssued {
+			t.Fatalf("ghi link_issued dù bị từ chối: %+v", r)
+		}
+	}
+}
+
+func TestResetStaffWaitsForEnrollMFAHoldingAccountLock(t *testing.T) {
+	// EnrollMFA đang giữ khóa dòng tài khoản: ResetStaff chạy sau phải chờ,
+	// rồi xóa credential enroll vừa tạo; cuối cùng không còn credential MFA.
+	// Transaction giữ khóa mô phỏng EnrollMFA bằng ForUpdate rồi AddIfAbsent
+	// trong cùng transaction, giống TestEnrollMFAResetWhileWaitingLock.
+	e := newResetEnv(t)
+	target, _, _, _ := e.wantActiveStaffWithMFA(t)
+	if err := e.tx.Do(context.Background(), func(ctx context.Context) error {
+		return e.mfa.Delete(ctx, target)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	held, unlock, doneSignal := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		defer close(doneSignal)
+		done <- e.tx.Do(context.Background(), func(ctx context.Context) error {
+			acc, err := e.accounts.ForUpdate(ctx, target)
+			if err != nil {
+				return err
+			}
+			if !acc.CanSignIn() {
+				return apperr.New(apperr.Unauthorized, "unauthorized", "không đăng nhập được")
+			}
+			close(held)
+			<-unlock
+			cred := domain.NewTOTPCredential(uuid.NewV7(), target, domain.NewTOTPSecret(), e.clock.Now())
+			return e.mfa.AddIfAbsent(ctx, cred)
+		})
+	}()
+	<-held
+	var once sync.Once
+	release := func() { once.Do(func() { close(unlock); <-doneSignal }) }
+	t.Cleanup(release)
+
+	resetDone := make(chan error, 1)
+	go func() {
+		_, err := e.reset.Handle(e.ownerCtx(), target)
+		resetDone <- err
+	}()
+	e.waitAccountLockWaiter(t)
+	select {
+	case err := <-resetDone:
+		t.Fatalf("ResetStaff không được hoàn thành khi đang chờ khóa dòng: %v", err)
+	default:
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-resetDone:
+		if err != nil {
+			t.Fatalf("ResetStaff sau khi EnrollMFA nhả khóa: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ResetStaff không kết thúc sau khi khóa được thả")
+	}
+	if cred, _ := e.mfaState(t, target); cred != 0 {
+		t.Fatalf("còn %d credential MFA sau cấp lại link, muốn 0", cred)
+	}
+}
+
+func TestResetStaffWaitsForLoginHoldingAccountLock(t *testing.T) {
+	// Login đang giữ khóa dòng tài khoản trong lúc mở phiên: ResetStaff phải
+	// chờ, rồi thu hồi mọi phiên sống; cuối cùng không còn phiên chưa thu hồi.
+	// Transaction giữ khóa mô phỏng Login.openSession bằng ForUpdate rồi
+	// sessions.Add trong cùng transaction.
+	e := newResetEnv(t)
+	target, _, _, _ := e.wantActiveStaffWithMFA(t)
+
+	held, unlock, doneSignal := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		defer close(doneSignal)
+		done <- e.tx.Do(context.Background(), func(ctx context.Context) error {
+			acc, err := e.accounts.ForUpdate(ctx, target)
+			if err != nil {
+				return err
+			}
+			if !acc.CanSignIn() {
+				return apperr.New(apperr.Unauthorized, "unauthorized", "không đăng nhập được")
+			}
+			close(held)
+			<-unlock
+			s := domain.NewSession(uuid.NewV7(), target, e.clock.Now())
+			_, hash := domain.NewSecret()
+			return e.sessions.Add(ctx, s, hash)
+		})
+	}()
+	<-held
+	var once sync.Once
+	release := func() { once.Do(func() { close(unlock); <-doneSignal }) }
+	t.Cleanup(release)
+
+	resetDone := make(chan error, 1)
+	go func() {
+		_, err := e.reset.Handle(e.ownerCtx(), target)
+		resetDone <- err
+	}()
+	e.waitAccountLockWaiter(t)
+	select {
+	case err := <-resetDone:
+		t.Fatalf("ResetStaff không được hoàn thành khi đang chờ khóa dòng: %v", err)
+	default:
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-resetDone:
+		if err != nil {
+			t.Fatalf("ResetStaff sau khi Login nhả khóa: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ResetStaff không kết thúc sau khi khóa được thả")
+	}
+	if _, live := e.sessionState(t, target); live != 0 {
+		t.Fatalf("còn %d phiên sống sau cấp lại link, muốn 0", live)
+	}
+	if got := e.account(t, target); got.Status() != domain.StatusPending {
+		t.Fatalf("tài khoản sau cấp lại = %s, muốn pending", got.Status())
 	}
 }
