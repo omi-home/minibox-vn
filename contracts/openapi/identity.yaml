@@ -35,6 +35,14 @@ paths:
     post:
       operationId: login
       summary: Đăng nhập bằng email và mật khẩu.
+      parameters:
+        - name: X-Client-Address
+          in: header
+          required: false
+          description: Địa chỉ IP của người thử đăng nhập; không phải IP hợp lệ thì bị bỏ qua.
+          schema:
+            type: string
+            maxLength: 45
       requestBody:
         required: true
         content:
@@ -54,6 +62,12 @@ paths:
           $ref: "#/components/responses/RequestTooLarge"
         "401":
           description: Sai thông tin đăng nhập (`invalid_credentials`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
           content:
             application/problem+json:
               schema:

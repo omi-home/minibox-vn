@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -169,11 +170,24 @@ func (s *server) Activate(ctx context.Context, req gen.ActivateRequestObject) (g
 
 // Login đăng nhập bằng email và mật khẩu.
 func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
-	t, err := s.deps.Login.Handle(ctx, command.LoginInput{Identifier: req.Body.Identifier, Password: req.Body.Password})
+	t, err := s.deps.Login.Handle(ctx, command.LoginInput{Identifier: req.Body.Identifier, Password: req.Body.Password, Address: clientAddress(req.Params.XClientAddress)})
 	if err != nil {
 		return nil, err
 	}
 	return gen.Login200JSONResponse(tokenPair(t)), nil
+}
+
+// clientAddress chuẩn hóa header X-Client-Address thành IP dạng text: header
+// thiếu hoặc không phải IP hợp lệ đều thành rỗng, và đăng nhập bỏ qua giới
+// hạn theo IP.
+func clientAddress(raw *string) string {
+	if raw == nil {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(*raw); err == nil {
+		return addr.String()
+	}
+	return ""
 }
 
 // Refresh đổi refresh token lấy cặp token mới.

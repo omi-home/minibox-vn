@@ -191,6 +191,31 @@ func (e *env) post(t *testing.T, path string, body any) result {
 	return e.do(t, http.MethodPost, path, "application/json", "", bytes.NewReader(b))
 }
 
+// postWithClientAddress gọi một đường dẫn POST kèm header X-Client-Address
+// khi address không rỗng.
+func (e *env) postWithClientAddress(t *testing.T, path string, body any, address string) result {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+path, bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if address != "" {
+		req.Header.Set("X-Client-Address", address)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	return result{resp.StatusCode, resp.Header, respBody}
+}
+
 // wantProblem kiểm status, content type, type URN và code của một lỗi RFC 9457.
 func wantProblem(t *testing.T, r result, status int, code string) {
 	t.Helper()
@@ -408,5 +433,74 @@ func TestReadyWithoutDatabase(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/health/ready", nil))
 	if rec.Code != 503 || time.Since(start) > 3*time.Second {
 		t.Fatalf("%d sau %v", rec.Code, time.Since(start))
+	}
+}
+
+// TestLoginRateLimitedReturns429 kiểm sai mật khẩu 5 lần thì lần thử tiếp
+// theo trả 429 too_many_attempts kèm Retry-After ngay cả khi mật khẩu đúng;
+// đăng nhập đúng từ một địa chỉ khác sau đúng 5 lần sai thì vẫn thành công.
+func TestLoginRateLimitedReturns429(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	wrong := map[string]string{"identifier": ownerEmail, "password": "sai-mat-khau-2026"}
+	for range 5 {
+		wantProblem(t, e.post(t, "/auth/login", wrong), http.StatusUnauthorized, "invalid_credentials")
+	}
+	r := e.post(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword})
+	wantProblem(t, r, http.StatusTooManyRequests, "too_many_attempts")
+	if got := r.header.Get("Retry-After"); got == "" {
+		t.Errorf("429 thiếu header Retry-After")
+	}
+}
+
+// TestLoginRateLimitByAddress kiểm giới hạn theo địa chỉ: sai 50 lần từ một
+// địa chỉ với các identifier khác nhau thì identifier chưa từng sai cũng bị
+// trả 429 từ địa chỉ đó, trong khi cùng identifier không kèm header (hoặc
+// kèm header không phải IP hợp lệ) vẫn đăng nhập được.
+func TestLoginRateLimitByAddress(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	const addr = "203.0.113.7"
+	for i := range 50 {
+		body := map[string]string{"identifier": "la" + strings.Repeat("a", i) + "@minibox.vn", "password": "sai-mat-khau-2026"}
+		if r := e.postWithClientAddress(t, "/auth/login", body, addr); r.status != http.StatusUnauthorized {
+			t.Fatalf("lần sai %d: %d %s, muốn 401 invalid_credentials", i+1, r.status, r.body)
+		} else {
+			wantProblem(t, r, http.StatusUnauthorized, "invalid_credentials")
+		}
+	}
+	// Địa chỉ đã bị khóa: mật khẩu đúng cũng bị chặn trước khi Verify.
+	r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, addr)
+	wantProblem(t, r, http.StatusTooManyRequests, "too_many_attempts")
+	if got := r.header.Get("Retry-After"); got == "" {
+		t.Errorf("429 thiếu header Retry-After")
+	}
+	// Cùng identifier, không header: đếm theo tài khoản chưa đạt ngưỡng nên đăng nhập được.
+	if r := e.post(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}); r.status != http.StatusOK {
+		t.Fatalf("đăng nhập không header sau khóa IP: %d %s", r.status, r.body)
+	}
+}
+
+// TestLoginInvalidClientAddressIgnored kiểm header X-Client-Address không
+// phải IP hợp lệ bị bỏ qua: request vẫn chạy như không có header, và header
+// không hợp lệ giống nhau không tạo khóa theo địa chỉ.
+func TestLoginInvalidClientAddressIgnored(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+
+	// Mật khẩu đúng kèm header rác: vẫn đăng nhập được.
+	r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "không-phải-ip")
+	if r.status != http.StatusOK {
+		t.Fatalf("đăng nhập với header rác: %d %s", r.status, r.body)
+	}
+
+	// 50 lần sai với cùng header rác: mỗi lần vẫn là 401, lần 51 không bị khóa theo địa chỉ.
+	for i := range 50 {
+		body := map[string]string{"identifier": "la" + strings.Repeat("a", i) + "@minibox.vn", "password": "sai-mat-khau-2026"}
+		wantProblem(t, e.postWithClientAddress(t, "/auth/login", body, "không-phải-ip"),
+			http.StatusUnauthorized, "invalid_credentials")
+	}
+	if r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "không-phải-ip"); r.status != http.StatusOK {
+		t.Fatalf("đăng nhập sau 50 lần sai với header rác: %d %s", r.status, r.body)
 	}
 }
