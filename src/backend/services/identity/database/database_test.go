@@ -22,7 +22,10 @@ func TestStateMatchesMigrations(t *testing.T) {
 	pgtest.AssertState(t, "identity", os.DirFS("."))
 }
 
-func TestCheckConstraints(t *testing.T) {
+// migratedConn áp toàn bộ migration lên một database test mới và trả kết
+// nối bằng role app của identity; kết nối được đóng trong t.Cleanup.
+func migratedConn(t *testing.T) *pgx.Conn {
+	t.Helper()
 	ctx := context.Background()
 	db := pgtest.New(t)
 	scripts, err := fs.Sub(database.Scripts, "scripts")
@@ -36,7 +39,13 @@ func TestCheckConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(ctx)
+	t.Cleanup(func() { conn.Close(ctx) })
+	return conn
+}
+
+func TestCheckConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
 
 	const insert = `INSERT INTO identity.account
 		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
@@ -137,22 +146,10 @@ func TestSessionMethodsUpgrade(t *testing.T) {
 
 func TestOneTOTPCredentialPerAccount(t *testing.T) {
 	ctx := context.Background()
-	db := pgtest.New(t)
-	scripts, err := fs.Sub(database.Scripts, "scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
+	conn := migratedConn(t)
 
 	var accountID string
-	err = conn.QueryRow(ctx, `INSERT INTO identity.account
+	err := conn.QueryRow(ctx, `INSERT INTO identity.account
 		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
 		VALUES (gen_random_uuid(), 'staff', 'a@x.vn', 'a@x.vn', 'x', 'active', now(), now())
 		RETURNING id::text`).Scan(&accountID)
