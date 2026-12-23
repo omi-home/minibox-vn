@@ -394,3 +394,35 @@ func TestMFABigIdentityBodyIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+// TestMFASessionExpiredClearsCookie kiểm identity trả 401 session_expired thì xóa cookie,
+// kể cả khi phiên vừa được làm mới (stale).
+func TestMFASessionExpiredClearsCookie(t *testing.T) {
+	cases := []struct {
+		name, path, route string
+		stale             bool
+	}{
+		{"confirm tươi", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm", false},
+		{"verify tươi", "/api/auth/mfa/verify", "POST /auth/mfa/verify", false},
+		{"confirm sắp hết hạn", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm", true},
+		{"verify sắp hết hạn", "/api/auth/mfa/verify", "POST /auth/mfa/verify", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				problem(w, http.StatusUnauthorized, "session_expired")
+			})
+			d := freshData()
+			if tc.stale {
+				d = staleData()
+			}
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, d)))
+			wantProblem(t, res, http.StatusUnauthorized, "session_expired")
+			wantCleared(t, res)
+			if n := len(res.Header.Values("Set-Cookie")); n != 1 {
+				t.Errorf("Set-Cookie %d lần, muốn đúng lần xóa", n)
+			}
+		})
+	}
+}
