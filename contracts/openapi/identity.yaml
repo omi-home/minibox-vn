@@ -328,6 +328,8 @@ paths:
             type: string
             format: uuid
       responses:
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
         "200":
           description: Thông tin nhân viên.
           content:

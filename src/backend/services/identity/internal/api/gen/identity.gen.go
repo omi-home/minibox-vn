@@ -1319,6 +1319,22 @@ func (response GetStaff200JSONResponse) VisitGetStaffResponse(w http.ResponseWri
 	return err
 }
 
+type GetStaff400ApplicationProblemPlusJSONResponse struct {
+	InvalidRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetStaff400ApplicationProblemPlusJSONResponse) VisitGetStaffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetStaff401ApplicationProblemPlusJSONResponse Problem
 
 func (response GetStaff401ApplicationProblemPlusJSONResponse) VisitGetStaffResponse(w http.ResponseWriter) error {
@@ -1809,8 +1825,8 @@ var swaggerSpec = []string{
 	"QIsFbu3FQAw+5C8IRynpbSK08cvjtnns5gZPc7epYl6TFfPffWyOJrlQwnTSICxeDE9MtK6dP9EqrqQb",
 	"mlWEz4+EYx3lZ6diX8cF1zwfVmQwvTXHS58IbwJylzBiRcVrRrftEYCj4jpmY8KEay/m2soZJs3xBZuG",
 	"bfj1+NJQ6ZbnC1THeI7CrxBd55rczX/kcYzfdXSl2uKuy8SJ6UDzBhaOWYhQXPSYRX+chcLLkWKVPXju",
-	"AXd3DuN9hRdPdK2x0xtS7Y37vLxgGOOUX+70HnGLd+fOWUdKs2+OOddllDwnUQJ6LZ6nXr83XgCFrPKN",
-	"+G2kXtwlIn04IDMdKHt0ZSxOTu1XPE40R9ZhbnqeQUTv7Px/AA==",
+	"AXd3DuN9hRdPdK2x0xtS7Y37vLxgGOOUX+70HnGLd+fOWUdKs2+OOVctSl6Eo8VlcI2CC/RaPE+9fm+c",
+	"B+pf5Yv028jYuEtE+nBAZjpQLenKWJz8RLDicaI5khVzQfQMgGBn5/8DAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -85,7 +85,10 @@ func NewHandler(deps Deps) http.Handler {
 		ResponseErrorHandlerFunc: writeError,
 	})
 	mux := http.NewServeMux()
-	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: mux})
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
+		BaseRouter:       mux,
+		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) { httpx.WriteProblem(w, r, errInvalidRequest) },
+	})
 
 	validate := middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
 		Options:               openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}, // token do guard kiểm
