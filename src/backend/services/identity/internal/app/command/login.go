@@ -205,15 +205,19 @@ func (l *Login) reset(ctx context.Context, subject app.AttemptSubject) {
 	}
 }
 
-// openSession đọc lại tài khoản trong một transaction và chỉ thêm phiên, cấp token khi tài khoản vẫn đăng nhập được
-// và còn giữ đúng hash đã kiểm tra. Hash khác thì trả tài khoản vừa đọc mà không thêm phiên.
-// Cấp token lỗi thì phiên cũng không được lưu.
+// openSession khóa dòng tài khoản trong một transaction rồi chỉ thêm phiên,
+// cấp token khi tài khoản vẫn đăng nhập được và còn giữ đúng hash đã kiểm tra.
+// Khóa (FOR NO KEY UPDATE qua ForUpdate) được giữ tới hết transaction, nên
+// phiên mới được chèn cùng transaction với lần đọc sau khóa: đổi mật khẩu hay
+// khóa tài khoản cùng transaction thu hồi mọi phiên không thể xen vào giữa
+// lúc đọc và chèn (F-53). Hash khác thì trả tài khoản vừa đọc mà không thêm
+// phiên. Cấp token lỗi thì phiên cũng không được lưu.
 func (l *Login) openSession(ctx context.Context, id uuid.UUID, verified string, s domain.Session,
 	refreshPlain string, tokenHash []byte) (*domain.Account, app.Tokens, error) {
 	var fresh *domain.Account
 	var tokens app.Tokens
 	err := l.tx.Do(ctx, func(ctx context.Context) error {
-		a, err := l.accounts.ByID(ctx, id)
+		a, err := l.accounts.ForUpdate(ctx, id)
 		if err != nil {
 			return err
 		}

@@ -83,6 +83,12 @@ func (r *fakeAccounts) ByID(_ context.Context, id uuid.UUID) (*domain.Account, e
 	return nil, apperr.New(apperr.NotFound, "not_found", "Không tìm thấy dữ liệu.")
 }
 
+// ForUpdate trong fake cùng một bản đọc như ByID: khóa thật trên DB sẽ được
+// kiểm ở test DB đầy đủ của F-53; fake chỉ cần đưa đúng bản đọc sau khóa.
+func (r *fakeAccounts) ForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	return r.ByID(ctx, id)
+}
+
 func (r *fakeAccounts) ByIdentifier(_ context.Context, normalized string) (*domain.Account, error) {
 	if a, ok := r.byNorm[normalized]; ok {
 		return a, nil
@@ -943,4 +949,203 @@ func TestLoginSucceedsWhenCounterWritesFail(t *testing.T) {
 	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword, Address: "203.0.113.9"}); err != nil {
 		t.Fatalf("đăng nhập đúng vẫn phải thành công khi Reset hỏng: %v", err)
 	}
+}
+
+// TestLoginRejectsPasswordChangedWhileWaitingForAccountLock kiểm F-53: login
+// Verify xong rồi mới mở phiên; trong lúc đó mật khẩu được đổi (và transaction
+// đổi mật khẩu thu hồi mọi phiên rồi commit) trước khi phiên mới được thêm.
+// Login phải khóa dòng tài khoản trong transaction mở phiên, để đọc sau khóa
+// thấy hash mới và từ chối invalid_credentials mà không để lại phiên mới.
+// Đăng nhập bình thường vẫn đạt trong cùng môi trường này (case kế dưới).
+func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(ctx context.Context, accounts *store.AccountRepo, sessions *store.SessionRepo, locked *domain.Account, now time.Time) error
+	}{
+		{"mật khẩu đổi", func(ctx context.Context, accounts *store.AccountRepo, sessions *store.SessionRepo, locked *domain.Account, now time.Time) error {
+			locked.SetPasswordHash("cur$mat-khau-moi-2026", now)
+			if err := accounts.Update(ctx, locked); err != nil {
+				return err
+			}
+			// Đổi mật khẩu thu hồi mọi phiên: dòng account_update TRƯỚC RevokeAll
+			// (như ChangePassword) để phiên mở trước commit không sót.
+			return sessions.RevokeAll(ctx, locked.ID(), nil, now)
+		}},
+		{"tài khoản khóa", func(ctx context.Context, accounts *store.AccountRepo, _ *store.SessionRepo, locked *domain.Account, now time.Time) error {
+			if err := locked.Lock(now); err != nil {
+				return err
+			}
+			return accounts.Update(ctx, locked)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSessionEnv(t)
+			ctx := context.Background()
+			accounts := store.NewAccountRepo(e.pool)
+			sessions := store.NewSessionRepo(e.pool)
+			a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+			if err := e.u.Do(ctx, func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+				t.Fatal(err)
+			}
+			// Phiên cũ để đếm đúng: không phiên MỚI nào được thêm sau khi login từ chối.
+			oldSess := domain.NewSession(uuid.NewV7(), a.ID(), e.clock.Now())
+			_, oldHash := domain.NewSecret()
+			if err := e.u.Do(ctx, func(ctx context.Context) error { return sessions.Add(ctx, oldSess, oldHash) }); err != nil {
+				t.Fatal(err)
+			}
+
+			// Changer giữ dòng tài khoản tới hết transaction, làm thay đổi rồi
+			// chờ cả hai tín hiệu: lockHeld (đã khóa) và cleanup (test đã xác
+			// nhận login đang xếp hàng chờ khóa), rồi mới commit. Nhờ vậy login
+			// bắt buộc đọc dòng sau khi thay đổi commit.
+			lockHeld := make(chan struct{})
+			commitGate := make(chan struct{})
+			var commitOnce sync.Once
+			allowCommit := func() { commitOnce.Do(func() { close(commitGate) }) }
+			t.Cleanup(allowCommit)
+			changeDone := make(chan error, 1)
+			go func() {
+				changeDone <- e.u.Do(ctx, func(ctx context.Context) error {
+					locked, err := accounts.ForUpdate(ctx, a.ID())
+					if err != nil {
+						return err
+					}
+					if err := tc.change(ctx, accounts, sessions, locked, e.clock.Now()); err != nil {
+						return err
+					}
+					close(lockHeld)
+					<-commitGate
+					return nil
+				})
+			}()
+			<-lockHeld
+
+			// Verify đạt chạy ngay sau khi login vào; hook báo cho test và mở cho
+			// login được đi tiếp vào transaction mở phiên lặp hai lần (hook chỉ
+			// chặn tối đa một lần qua sync.Once).
+			loginAtForUpdate := make(chan struct{})
+			verifying := &hookedVerifyHasher{afterVerify: func() { close(loginAtForUpdate) }}
+			login, err := command.NewLogin(ctx, e.u, accounts, sessions, verifying,
+				&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo(), audit.Writer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			loginDone := make(chan error, 1)
+			var tokens app.Tokens
+			go func() {
+				var terr error
+				tokens, terr = login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+				loginDone <- terr
+			}()
+
+			// Login đã qua Verify thì phải đang chờ khóa dòng tài khoản trong
+			// transaction mở phiên. Khi login chưa khóa dòng (mã cũ), nó hoàn
+			// thành ngay và để lại phiên mới; waitAccountLockWaiter sẽ hết hạn
+			// và test FAIL đúng mục đích Step 2, có kèm số phiên thực tế.
+			<-loginAtForUpdate
+			e.waitAccountLockWaiter(t)
+			select {
+			case err := <-loginDone:
+				t.Fatalf("Login không được hoàn thành khi đang chờ khóa dòng tài khoản: %v", err)
+			default:
+			}
+			allowCommit()
+			if err := <-changeDone; err != nil {
+				t.Fatal(err)
+			}
+			var lerr error
+			select {
+			case lerr = <-loginDone:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Login không kết thúc sau khi transaction đổi mật khẩu khóa được thả")
+			}
+			var ae *apperr.Error
+			if !errors.As(lerr, &ae) || ae.Code != "invalid_credentials" || ae.Kind != apperr.Unauthorized ||
+				ae.Detail != domain.ErrInvalidCredentials.Detail {
+				t.Fatalf("err = %v, muốn invalid_credentials", lerr)
+			}
+			if tokens.RefreshToken != "" || tokens.AccessToken != "" {
+				t.Fatalf("tokens = %+v, muốn rỗng (không cấp token cho lần đăng nhập đã bị đổi/khóa)", tokens)
+			}
+			// Không phiên MỚI nào: vẫn đúng một phiên cũ (đã thu hồi ở case mật
+			// khẩu đổi, còn nguyên ở case khóa nhưng không tăng).
+			var n int
+			if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM refresh_session WHERE account_id = $1`, a.ID()).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Fatalf("còn %d phiên, muốn 1 (phiên cũ, không phiên mới)", n)
+			}
+		})
+	}
+
+	// Đăng nhập bình thường trong cùng môi trường DB thật vẫn đạt.
+	t.Run("bình thường", func(t *testing.T) {
+		e := newSessionEnv(t)
+		ctx := context.Background()
+		accounts := store.NewAccountRepo(e.pool)
+		sessions := store.NewSessionRepo(e.pool)
+		a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+		if err := e.u.Do(ctx, func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+			t.Fatal(err)
+		}
+		login, err := command.NewLogin(ctx, e.u, accounts, sessions, &fakeHasher{},
+			&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo(), audit.Writer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		toks, err := login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword})
+		if err != nil {
+			t.Fatalf("đăng nhập bình thường: %v", err)
+		}
+		if toks.RefreshToken == "" {
+			t.Fatal("đăng nhập bình thường phải trả refresh token")
+		}
+		var n int
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM refresh_session WHERE account_id = $1`, a.ID()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("đăng nhập bình thường thêm %d phiên, muốn 1", n)
+		}
+	})
+}
+
+// hookedVerifyHasher chạy afterVerify đúng một lần sau lần Verify thành công
+// đầu tiên, không chặn login; nó dùng để báo cho test rằng login sắp sửa vào
+// transaction mở phiên. Lần Verify thứ hai (nếu có) không chạy lại callback.
+type hookedVerifyHasher struct {
+	fakeHasher
+	afterVerify func()
+	once        sync.Once
+}
+
+func (h *hookedVerifyHasher) Verify(ctx context.Context, hash, password string) (bool, bool, error) {
+	ok, rehash, err := h.fakeHasher.Verify(ctx, hash, password)
+	if ok && h.afterVerify != nil {
+		h.once.Do(h.afterVerify)
+	}
+	return ok, rehash, err
+}
+
+// waitAccountLockWaiter chờ đến khi có một kết nối của database đang chờ khóa
+// hàng trên dòng account; deadline 10s, poll 10ms, giống waitLockWaiter trong
+// enroll_mfa_test.go (bản của sessionEnv vì pool ở đây là app pool).
+func (e *sessionEnv) waitAccountLockWaiter(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("không có transaction nào chờ khóa dòng tài khoản")
 }
