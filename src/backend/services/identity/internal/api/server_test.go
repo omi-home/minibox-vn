@@ -140,6 +140,7 @@ func setup(t *testing.T) *env {
 		ConfirmMFA:     command.NewConfirmMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
 		VerifyMFA:      command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
 		ChangePassword: command.NewChangePassword(tx, accounts, sessions, hasher, limiter, audit.Writer{}, clock),
+		Staff:          query.NewStaff(tx, store.NewStaffReader()),
 		Ping:           pool.Ping,
 	})
 	srv := httptest.NewServer(h)

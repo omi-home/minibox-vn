@@ -168,7 +168,8 @@ func runServer(ctx context.Context) error {
 			audit.Writer{}, signer, clock),
 		ChangePassword: command.NewChangePassword(tx, accounts, sessions, hasher, limiter,
 			audit.Writer{}, clock),
-		Ping: pool.Ping,
+		Staff: query.NewStaff(tx, store.NewStaffReader()),
+		Ping:  pool.Ping,
 	})
 	return httpx.Serve(ctx, listenAddr, h)
 }

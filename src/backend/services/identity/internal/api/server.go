@@ -62,6 +62,8 @@ type Deps struct {
 	VerifyMFA *command.VerifyMFA
 	// ChangePassword là use case đổi mật khẩu của chính người dùng.
 	ChangePassword *command.ChangePassword
+	// Staff là use case đọc nhân viên.
+	Staff *query.Staff
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }

@@ -35,6 +35,8 @@ var routes = map[string]access{
 	"VerifyMfa":      {public: true},
 	"GetMe":          {preMFA: true},
 	"ChangePassword": {},
+	"ListStaff":      {permission: "identity.staff.read"},
+	"GetStaff":       {permission: "identity.staff.read"},
 }
 
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")
