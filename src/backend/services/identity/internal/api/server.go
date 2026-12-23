@@ -71,15 +71,15 @@ func NewHandler(deps Deps) http.Handler {
 		panic("identity api: đọc OpenAPI: " + err.Error())
 	}
 	s := &server{deps}
-	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(s, []gen.StrictMiddlewareFunc{guard(deps.Verifier, time.Now)}, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  func(w http.ResponseWriter, r *http.Request, _ error) { httpx.WriteProblem(w, r, errInvalidRequest) },
 		ResponseErrorHandlerFunc: writeError,
 	})
 	mux := http.NewServeMux()
-	gen.HandlerWithOptions(authed{ServerInterface: strict, verifier: deps.Verifier}, gen.StdHTTPServerOptions{BaseRouter: mux})
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: mux})
 
 	validate := middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
-		Options:               openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}, // token do authed kiểm
+		Options:               openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}, // token do guard kiểm
 		ErrorHandlerWithOpts:  invalidRequest,
 		SilenceServersWarning: true,
 	})
@@ -97,16 +97,6 @@ func NewHandler(deps Deps) http.Handler {
 	}))
 	root.Handle("/", noStore(api))
 	return httpx.RequestLog(httpx.Recover(root))
-}
-
-// authed bọc GetMe bằng kiểm access token; các route còn lại không cần đăng nhập.
-type authed struct {
-	gen.ServerInterface
-	verifier *authn.Verifier
-}
-
-func (a authed) GetMe(w http.ResponseWriter, r *http.Request) {
-	a.verifier.Middleware(http.HandlerFunc(a.ServerInterface.GetMe)).ServeHTTP(w, r)
 }
 
 // noStore đặt Cache-Control: no-store cho mọi response, kể cả lỗi.
