@@ -143,6 +143,8 @@ func setup(t *testing.T) *env {
 		Staff:             query.NewStaff(tx, store.NewStaffReader()),
 		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
 		ChangeAssignments: command.NewChangeAssignments(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
+		LockStaff:         command.NewLockStaff(tx, accounts, sessions, assignments, audit.Writer{}, clock),
+		ResetStaff:        command.NewResetStaff(tx, accounts, sessions, mfa, assignments, audit.Writer{}, clock),
 		Ping:              pool.Ping,
 	})
 	srv := httptest.NewServer(h)

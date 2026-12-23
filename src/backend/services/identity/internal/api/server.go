@@ -68,6 +68,10 @@ type Deps struct {
 	CreateStaff *command.CreateStaff
 	// ChangeAssignments là use case đổi phân công vai trò của nhân viên.
 	ChangeAssignments *command.ChangeAssignments
+	// LockStaff là use case khóa và mở khóa nhân viên.
+	LockStaff *command.LockStaff
+	// ResetStaff là use case cấp lại link kích hoạt cho nhân viên.
+	ResetStaff *command.ResetStaff
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }

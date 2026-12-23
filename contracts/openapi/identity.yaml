@@ -452,6 +452,142 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
+  /staff/{id}/lock:
+    post:
+      operationId: lockStaff
+      summary: Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Đã khóa nhân viên và thu hồi mọi phiên của người đó.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc khóa nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+  /staff/{id}/unlock:
+    post:
+      operationId: unlockStaff
+      summary: Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Đã mở khóa nhân viên; không thu hồi phiên nào.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc mở khóa nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+  /staff/{id}/activation-link:
+    post:
+      operationId: resetStaff
+      summary: Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Đã cấp lại link kích hoạt; trả token kích hoạt dạng gốc và thu hồi mọi phiên của người đó.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffActivationLink"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc cấp lại link của nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
 components:
   responses:
     InvalidRequest:
@@ -713,6 +849,13 @@ components:
         id:
           type: string
           format: uuid
+        activationToken:
+          type: string
+          description: Token kích hoạt dạng gốc; chỉ trả một lần và không được ghi nhật ký.
+    StaffActivationLink:
+      type: object
+      required: [activationToken]
+      properties:
         activationToken:
           type: string
           description: Token kích hoạt dạng gốc; chỉ trả một lần và không được ghi nhật ký.

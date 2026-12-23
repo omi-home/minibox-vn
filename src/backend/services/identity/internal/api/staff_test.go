@@ -791,6 +791,261 @@ func TestStaffWriteInvalidDisplayName(t *testing.T) {
 	}
 }
 
+// seedActiveStaffWithSession tạo một nhân viên active tên "Đức" có mật khẩu
+// dạng băm và một phiên đăng nhập còn sống qua repo thật, rồi trả id và
+// refresh token dạng gốc (chỉ giữ trong test, không ghi log). Phiên dùng
+// qua refresh thật nên còn hạn 8 giờ từ lúc tạo.
+func (e *env) seedActiveStaffWithSession(t *testing.T) (uuid.UUID, string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	id := uuid.NewV7()
+	hash, err := store.NewArgon2Hasher().Hash(ctx, "mat-khau-duc-2026-x")
+	if err != nil {
+		t.Fatalf("băm mật khẩu Đức: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `
+		INSERT INTO account (id, kind, email, email_normalized, display_name, password_hash, status, version, created_at, updated_at)
+		VALUES ($1, 'staff', $2, $2, $3, $4, 'active', 3, $5, $5)`,
+		id, "duc@minibox.vn", "Đức", hash, now); err != nil {
+		t.Fatalf("tạo nhân viên Đức: %v", err)
+	}
+	plain, tokenHash := domain.NewSecret()
+	session := domain.NewSession(uuid.NewV7(), id, now)
+	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
+		return store.NewSessionRepo(e.pool).Add(ctx, session, tokenHash)
+	}); err != nil {
+		t.Fatalf("tạo phiên Đức: %v", err)
+	}
+	return id, plain
+}
+
+// sessionRevoked cho biết mọi phiên của tài khoản đều đã bị thu hồi.
+func (e *env) sessionRevoked(t *testing.T, id uuid.UUID) bool {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM refresh_session WHERE account_id = $1 AND revoked_at IS NULL`, id).Scan(&n); err != nil {
+		t.Fatalf("đếm phiên còn sống của %s: %v", id, err)
+	}
+	return n == 0
+}
+
+// accountState đọc status và version của tài khoản theo id.
+func (e *env) accountState(t *testing.T, id uuid.UUID) (string, int) {
+	t.Helper()
+	var status string
+	var version int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT status, version FROM account WHERE id = $1`, id).Scan(&status, &version); err != nil {
+		t.Fatalf("đọc trạng thái tài khoản %s: %v", id, err)
+	}
+	return status, version
+}
+
+// TestStaffStateLockUnlockAndResetSucceeds kiểm khóa/mở khóa/cấp lại link
+// thành công: khóa trả 204 và refresh token của nhân viên bị khóa trả 401,
+// nhật ký staff_locked đúng; mở khóa trả 204 và nhật ký staff_unlocked;
+// cấp lại link trả 200 kèm activationToken không rỗng, tài khoản về pending,
+// refresh token cũ trả 401, nhật ký link_issued; log không chứa token mới.
+func TestStaffStateLockUnlockAndResetSucceeds(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	scopedID, refresh := e.seedActiveStaffWithSession(t)
+	mfaAccess, _ := e.loginMFA(t)
+
+	r := e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/lock", "", mfaAccess, nil)
+	if r.status != http.StatusNoContent {
+		t.Fatalf("lockStaff: %d %s", r.status, r.body)
+	}
+	if len(r.body) != 0 {
+		t.Errorf("lockStaff body = %q, muốn rỗng", r.body)
+	}
+	if status, _ := e.accountState(t, scopedID); status != "locked" {
+		t.Errorf("trạng thái sau khóa = %q, muốn locked", status)
+	}
+	// Refresh token của người vừa bị khóa phải bị thu hồi: phiên bị đánh dấu
+	// đã thu hồi (refresh tự chặn qua trạng thái tài khoản nên chỉ cột này
+	// phân biệt được việc thu hồi thật).
+	if !e.sessionRevoked(t, scopedID) {
+		t.Errorf("phiên của Đức chưa bị thu hồi sau khi khóa")
+	}
+	wantProblem(t, e.post(t, "/auth/refresh", map[string]string{"refreshToken": refresh}), http.StatusUnauthorized, "session_expired")
+	if got := e.auditCount(t, "staff_locked"); got != 1 {
+		t.Fatalf("staff_locked = %d, muốn 1", got)
+	}
+
+	r = e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/unlock", "", mfaAccess, nil)
+	if r.status != http.StatusNoContent {
+		t.Fatalf("unlockStaff: %d %s", r.status, r.body)
+	}
+	if status, _ := e.accountState(t, scopedID); status != "active" {
+		t.Errorf("trạng thái sau mở khóa = %q, muốn active", status)
+	}
+	if got := e.auditCount(t, "staff_unlocked"); got != 1 {
+		t.Fatalf("staff_unlocked = %d, muốn 1", got)
+	}
+
+	r = e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/activation-link", "", mfaAccess, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("resetStaff: %d %s", r.status, r.body)
+	}
+	token, _ := r.json(t)["activationToken"].(string)
+	if token == "" {
+		t.Fatalf("resetStaff thiếu activationToken: %s", r.body)
+	}
+	if status, _ := e.accountState(t, scopedID); status != "pending" {
+		t.Errorf("trạng thái sau cấp lại link = %q, muốn pending", status)
+	}
+	if !e.sessionRevoked(t, scopedID) {
+		t.Errorf("phiên của Đức chưa bị thu hồi sau khi cấp lại link")
+	}
+	if got := e.auditCount(t, "link_issued"); got != 1 {
+		t.Fatalf("link_issued = %d, muốn 1", got)
+	}
+	if strings.Contains(e.logs.String(), token) {
+		t.Errorf("log chứa activationToken vừa cấp")
+	}
+}
+
+// TestStaffStateLastOwnerIs409 kiểm chủ shop đang hoạt động cuối cùng bị
+// từ chối khóa và cấp lại link bằng 409 last_owner, trạng thái không đổi,
+// không nhật ký mới.
+func TestStaffStateLastOwnerIs409(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	ownerID := e.ownerID(t)
+	mfaAccess, _ := e.loginMFA(t)
+	_, beforeVersion := e.accountState(t, ownerID)
+
+	wantProblem(t, e.do(t, http.MethodPost, "/staff/"+ownerID.String()+"/lock", "", mfaAccess, nil), http.StatusConflict, "last_owner")
+	wantProblem(t, e.do(t, http.MethodPost, "/staff/"+ownerID.String()+"/activation-link", "", mfaAccess, nil), http.StatusConflict, "last_owner")
+
+	status, version := e.accountState(t, ownerID)
+	if status != "active" || version != beforeVersion {
+		t.Errorf("chủ shop sau hai lần bị chặn = %s/version %d, muốn active/%d", status, version, beforeVersion)
+	}
+	if got := e.auditCount(t, "staff_locked"); got != 0 {
+		t.Errorf("staff_locked = %d, muốn 0", got)
+	}
+	if got := e.auditCount(t, "link_issued"); got != 0 {
+		t.Errorf("link_issued = %d, muốn 0", got)
+	}
+}
+
+// TestStaffStateStaleAuthTimeIs401AndWritesNothing kiểm thiếu step-up
+// (auth_time 6 phút) bị chặn 401 step_up_required ở cả ba thao tác, trạng
+// thái và nhật ký không đổi, trong khi phiên của nhân viên mục tiêu vẫn
+// dùng được (refresh thành công).
+func TestStaffStateStaleAuthTimeIs401AndWritesNothing(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	scopedID, refresh := e.seedActiveStaffWithSession(t)
+	_, ownerRefresh := e.loginMFA(t)
+	stale := e.staleAuthToken(t, ownerRefresh)
+
+	for _, suffix := range []string{"/lock", "/unlock", "/activation-link"} {
+		wantProblem(t, e.do(t, http.MethodPost, "/staff/"+scopedID.String()+suffix, "", stale, nil), http.StatusUnauthorized, "step_up_required")
+	}
+	if status, _ := e.accountState(t, scopedID); status != "active" {
+		t.Errorf("trạng thái sau khi thiếu step-up = %q, muốn active", status)
+	}
+	for _, action := range []string{"staff_locked", "staff_unlocked", "link_issued"} {
+		if got := e.auditCount(t, action); got != 0 {
+			t.Errorf("%s = %d, muốn 0", action, got)
+		}
+	}
+	// Phiên mục tiêu không bị thu hồi: refresh vẫn thành công.
+	if r := e.post(t, "/auth/refresh", map[string]string{"refreshToken": refresh}); r.status != http.StatusOK {
+		t.Errorf("refresh của nhân viên mục tiêu sau khi bị chặn: %d %s", r.status, r.body)
+	}
+}
+
+// seedCustomer tạo một tài khoản khách để kiểm id không phải nhân viên.
+func (e *env) seedCustomer(t *testing.T) uuid.UUID {
+	t.Helper()
+	id := uuid.NewV7()
+	now := time.Now().UTC()
+	if _, err := e.pool.Exec(context.Background(), `
+		INSERT INTO account (id, kind, email, email_normalized, display_name, status, version, created_at, updated_at)
+		VALUES ($1, 'customer', $2, $2, $3, 'active', 1, $4, $4)`,
+		id, "khach@minibox.vn", "Khách", now); err != nil {
+		t.Fatalf("tạo khách: %v", err)
+	}
+	return id
+}
+
+// TestStaffStateUnknownAndCustomerIDIs404 kiểm id lạ và id khách đều trả
+// 404 not_found ở cả ba thao tác, không nhật ký nào.
+func TestStaffStateUnknownAndCustomerIDIs404(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+	unknown := uuid.NewV7()
+	customer := e.seedCustomer(t)
+
+	for _, id := range []uuid.UUID{unknown, customer} {
+		for _, suffix := range []string{"/lock", "/unlock", "/activation-link"} {
+			wantProblem(t, e.do(t, http.MethodPost, "/staff/"+id.String()+suffix, "", mfaAccess, nil), http.StatusNotFound, "not_found")
+		}
+	}
+	for _, action := range []string{"staff_locked", "staff_unlocked", "link_issued"} {
+		if got := e.auditCount(t, action); got != 0 {
+			t.Errorf("%s = %d, muốn 0", action, got)
+		}
+	}
+	if status, _ := e.accountState(t, customer); status != "active" {
+		t.Errorf("khách sau ba lần gọi = %q, muốn active", status)
+	}
+}
+
+// TestStaffStateInvalidStateIs409 kiểm khóa lần hai và mở khóa tài khoản
+// không locked đều trả 409 account_state_invalid, không nhật ký thêm.
+func TestStaffStateInvalidStateIs409(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	scopedID, _ := e.seedActiveStaffWithSession(t)
+	mfaAccess, _ := e.loginMFA(t)
+
+	if r := e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/lock", "", mfaAccess, nil); r.status != http.StatusNoContent {
+		t.Fatalf("khóa lần đầu: %d %s", r.status, r.body)
+	}
+	wantProblem(t, e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/lock", "", mfaAccess, nil), http.StatusConflict, "account_state_invalid")
+	if got := e.auditCount(t, "staff_locked"); got != 1 {
+		t.Errorf("staff_locked = %d, muốn 1", got)
+	}
+
+	if r := e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/unlock", "", mfaAccess, nil); r.status != http.StatusNoContent {
+		t.Fatalf("mở khóa: %d %s", r.status, r.body)
+	}
+	wantProblem(t, e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/unlock", "", mfaAccess, nil), http.StatusConflict, "account_state_invalid")
+	if got := e.auditCount(t, "staff_unlocked"); got != 1 {
+		t.Errorf("staff_unlocked = %d, muốn 1", got)
+	}
+}
+
+// TestStaffStateMissingPermissionIs403 kiểm thiếu identity.staff.manage bị
+// chặn 403 forbidden ở cả ba thao tác, trạng thái và nhật ký không đổi.
+func TestStaffStateMissingPermissionIs403(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	e.grantCustomRole(t, "no-staff-manage", "Không quản lý nhân viên", 14, []string{domain.PermStaffRead})
+	scopedID, _ := e.seedActiveStaffWithSession(t)
+	mfaAccess, _ := e.loginMFA(t)
+
+	for _, suffix := range []string{"/lock", "/unlock", "/activation-link"} {
+		wantProblem(t, e.do(t, http.MethodPost, "/staff/"+scopedID.String()+suffix, "", mfaAccess, nil), http.StatusForbidden, "forbidden")
+	}
+	if status, _ := e.accountState(t, scopedID); status != "active" {
+		t.Errorf("trạng thái sau khi thiếu quyền = %q, muốn active", status)
+	}
+	for _, action := range []string{"staff_locked", "staff_unlocked", "link_issued"} {
+		if got := e.auditCount(t, action); got != 0 {
+			t.Errorf("%s = %d, muốn 0", action, got)
+		}
+	}
+}
+
 // TestStaffWriteCreateNeedsStaffManage kiểm thiếu identity.staff.manage
 // bị chặn 403 forbidden ở createStaff kể cả khi không gửi phân công, và
 // không tạo tài khoản hay nhật ký nào.

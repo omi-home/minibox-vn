@@ -120,3 +120,34 @@ func (s *server) ChangeAssignments(ctx context.Context, req gen.ChangeAssignment
 	}
 	return gen.ChangeAssignments204Response{}, nil
 }
+
+// LockStaff khóa một nhân viên và thu hồi mọi phiên của người đó; route khai
+// quyền identity.staff.manage và step-up trong routes. Khóa chủ shop cuối
+// cùng trả Conflict last_owner từ use case.
+func (s *server) LockStaff(ctx context.Context, req gen.LockStaffRequestObject) (gen.LockStaffResponseObject, error) {
+	if err := s.deps.LockStaff.Lock(ctx, uuid.UUID(req.Id)); err != nil {
+		return nil, err
+	}
+	return gen.LockStaff204Response{}, nil
+}
+
+// UnlockStaff mở khóa một nhân viên đã khóa; route khai quyền
+// identity.staff.manage và step-up trong routes.
+func (s *server) UnlockStaff(ctx context.Context, req gen.UnlockStaffRequestObject) (gen.UnlockStaffResponseObject, error) {
+	if err := s.deps.LockStaff.Unlock(ctx, uuid.UUID(req.Id)); err != nil {
+		return nil, err
+	}
+	return gen.UnlockStaff204Response{}, nil
+}
+
+// ResetStaff cấp lại link kích hoạt cho một nhân viên và trả token dạng gốc
+// một lần, không log; route khai quyền identity.staff.manage và step-up
+// trong routes. Cấp lại link của chủ shop cuối cùng trả Conflict last_owner
+// từ use case.
+func (s *server) ResetStaff(ctx context.Context, req gen.ResetStaffRequestObject) (gen.ResetStaffResponseObject, error) {
+	out, err := s.deps.ResetStaff.Handle(ctx, uuid.UUID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ResetStaff200JSONResponse{ActivationToken: out.ActivationToken}, nil
+}
