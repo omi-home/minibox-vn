@@ -106,6 +106,21 @@ func TestValidateAssignmentsTooManyCodes(t *testing.T) {
 	}))
 }
 
+func TestValidateAssignmentsDuplicateScopeCode(t *testing.T) {
+	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "warehouse", Warehouses: []string{"kho-hn", "kho-hcm", "kho-hn"}},
+	}))
+	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "production", Farms: []string{"farm-01", "farm-01"}},
+	}))
+	// Cùng một mã ở cả farm lẫn kho là hợp lệ vì kind khác nhau.
+	if err := domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "warehouse", Farms: []string{"kho-hn"}, Warehouses: []string{"kho-hn"}},
+	}); err != nil {
+		t.Fatalf("cùng mã ở farm và kho phải hợp lệ: %v", err)
+	}
+}
+
 func TestValidateAssignmentsOwnerScopedRejected(t *testing.T) {
 	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
 		{RoleCode: domain.OwnerRole, Warehouses: []string{"kho-hn"}},
@@ -128,7 +143,7 @@ func TestEffectivePermissionsUnconstrained(t *testing.T) {
 		},
 	})
 	want := map[string][]string{"*": {domain.PermStaffRead, domain.PermRoleRead}}
-	if !slices.EqualFunc(mapsKeys(got), []string{"*"}, func(a, b string) bool { return a == b }) {
+	if !slices.Equal(mapsKeys(got), []string{"*"}) {
 		t.Fatalf("khóa = %v, want [*]", mapsKeys(got))
 	}
 	if !slices.Equal(got["*"], want["*"]) {
@@ -168,6 +183,22 @@ func TestEffectivePermissionsScopedKeys(t *testing.T) {
 	}
 	if !slices.Equal(got["farm:farm-01"], []string{domain.PermAuditRead}) {
 		t.Fatalf("quyền theo farm = %v", got)
+	}
+}
+
+func TestEffectivePermissionsFarmsEmptyWarehousesSetHasNoGlobalKey(t *testing.T) {
+	got := domain.EffectivePermissions([]domain.Grant{
+		{
+			Assignment:  domain.Assignment{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}},
+			RoleName:    "Nhân viên kho",
+			Permissions: []string{domain.PermStaffRead},
+		},
+	})
+	if _, ok := got["*"]; ok {
+		t.Fatalf("Farms rỗng nhưng Warehouses có kho-hn thì không được có khóa *: %v", got)
+	}
+	if !slices.Equal(got["wh:kho-hn"], []string{domain.PermStaffRead}) {
+		t.Fatalf("quyền theo kho = %v", got)
 	}
 }
 

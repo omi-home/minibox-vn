@@ -2,18 +2,24 @@ package domain
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
-// Assignment là một lần giao vai trò cho nhân viên kèm phạm vi áp dụng; không
-// có mã phạm vi nào nghĩa là toàn hệ thống.
+// Assignment là một lần giao vai trò cho nhân viên kèm phạm vi áp dụng; cả hai
+// danh sách rỗng nghĩa là toàn hệ thống.
 type Assignment struct {
 	// RoleCode là mã của vai trò được giao.
 	RoleCode string
-	// Farms là các mã trang trại giới hạn phạm vi; rỗng là toàn hệ thống.
+	// Farms là các mã trang trại giới hạn phạm vi.
 	Farms []string
-	// Warehouses là các mã kho giới hạn phạm vi; rỗng là toàn hệ thống.
+	// Warehouses là các mã kho giới hạn phạm vi.
 	Warehouses []string
+}
+
+// global báo cáo phân công không giới hạn phạm vi.
+func (a Assignment) global() bool {
+	return len(a.Farms) == 0 && len(a.Warehouses) == 0
 }
 
 // Grant là một phân công kèm tên và tập quyền của vai trò, dùng khi hiển thị
@@ -33,8 +39,9 @@ var scopeCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 const maxScopeCodes = 50
 
 // ValidateAssignments kiểm tra tập phân công: không trùng vai trò, mỗi mã
-// phạm vi khớp ^[a-z0-9][a-z0-9-]{0,39}$ và không quá 50 mã mỗi phân công,
-// vai trò Chủ shop không giới hạn phạm vi. Vi phạm trả ErrAssignmentInvalid.
+// phạm vi khớp ^[a-z0-9][a-z0-9-]{0,39}$, không lặp trong cùng một danh sách
+// và không quá 50 mã mỗi phân công, vai trò Chủ shop không giới hạn phạm vi.
+// Vi phạm trả ErrAssignmentInvalid.
 func ValidateAssignments(assignments []Assignment) error {
 	seen := make(map[string]bool, len(assignments))
 	for _, a := range assignments {
@@ -42,22 +49,31 @@ func ValidateAssignments(assignments []Assignment) error {
 			return ErrAssignmentInvalid
 		}
 		seen[a.RoleCode] = true
-		if a.RoleCode == OwnerRole && (len(a.Farms) > 0 || len(a.Warehouses) > 0) {
+		if a.RoleCode == OwnerRole && !a.global() {
 			return ErrAssignmentInvalid
 		}
 		if len(a.Farms)+len(a.Warehouses) > maxScopeCodes {
 			return ErrAssignmentInvalid
 		}
-		for _, code := range a.Farms {
-			if !scopeCodePattern.MatchString(code) {
-				return ErrAssignmentInvalid
-			}
+		if err := validateScopeCodes(a.Farms); err != nil {
+			return err
 		}
-		for _, code := range a.Warehouses {
-			if !scopeCodePattern.MatchString(code) {
-				return ErrAssignmentInvalid
-			}
+		if err := validateScopeCodes(a.Warehouses); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// validateScopeCodes kiểm tra từng mã phạm vi khớp mẫu và không lặp trong
+// danh sách.
+func validateScopeCodes(codes []string) error {
+	seen := make(map[string]bool, len(codes))
+	for _, code := range codes {
+		if !scopeCodePattern.MatchString(code) || seen[code] {
+			return ErrAssignmentInvalid
+		}
+		seen[code] = true
 	}
 	return nil
 }
@@ -80,7 +96,7 @@ func EffectivePermissions(grants []Grant) map[string][]string {
 		}
 	}
 	for _, g := range grants {
-		if len(g.Farms) == 0 && len(g.Warehouses) == 0 {
+		if g.global() {
 			add("*", g.Permissions)
 			continue
 		}
@@ -116,7 +132,7 @@ func Covers(actor map[string][]string, permissions []string) bool {
 // hay không.
 func IsOwner(grants []Grant) bool {
 	for _, g := range grants {
-		if g.RoleCode == OwnerRole && len(g.Farms) == 0 && len(g.Warehouses) == 0 {
+		if g.RoleCode == OwnerRole && g.global() {
 			return true
 		}
 	}
@@ -128,8 +144,8 @@ func IsOwner(grants []Grant) bool {
 // mã kho, giữ thứ tự giá trị đã lưu.
 func (g Grant) Label() string {
 	scope := "Toàn hệ thống"
-	if len(g.Farms) > 0 || len(g.Warehouses) > 0 {
-		scope = strings.Join(append(append([]string(nil), g.Farms...), g.Warehouses...), ", ")
+	if !g.global() {
+		scope = strings.Join(slices.Concat(g.Farms, g.Warehouses), ", ")
 	}
 	return g.RoleName + ": " + scope
 }
