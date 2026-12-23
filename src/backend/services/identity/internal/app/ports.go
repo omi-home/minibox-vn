@@ -48,7 +48,7 @@ type SessionRepository interface {
 	Rotate(ctx context.Context, s domain.Session, oldHash, newHash []byte) error
 	// Save lưu phiên, ví dụ sau khi thu hồi.
 	Save(ctx context.Context, s domain.Session) error
-	// RevokeAll thu hồi mọi phiên chưa thu hồi của tài khoản tại now; except (nil thì mọi phiên) được giữ lại.
+	// RevokeAll thu hồi mọi phiên chưa thu hồi của tài khoản tại now; except khác nil thì phiên đó được giữ lại; nil thì thu hồi tất cả.
 	// Phiên đã thu hồi giữ thời điểm cũ.
 	RevokeAll(ctx context.Context, accountID uuid.UUID, except *uuid.UUID, now time.Time) error
 }
