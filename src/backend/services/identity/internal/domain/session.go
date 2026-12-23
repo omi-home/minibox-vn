@@ -93,7 +93,7 @@ func (s Session) ID() uuid.UUID { return s.id }
 // AccountID trả tài khoản sở hữu phiên.
 func (s Session) AccountID() uuid.UUID { return s.accountID }
 
-// AuthenticatedAt trả thời điểm xác thực bằng mật khẩu.
+// AuthenticatedAt trả thời điểm xác thực gần nhất (mật khẩu hoặc MFA).
 func (s Session) AuthenticatedAt() time.Time { return s.authenticatedAt }
 
 // LastRefreshedAt trả thời điểm làm mới gần nhất.
