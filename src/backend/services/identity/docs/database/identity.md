@@ -168,7 +168,7 @@ Phân công vai trò cho tài khoản.
 |---|---|---|
 | `id` | uuid | khóa chính |
 | `account_id` | uuid | khóa ngoại tới `account` |
-| `role_id` | uuid | khóa ngoại tới `role` |
+| `role_id` | uuid | khóa ngoại tới `role`, duy nhất theo `account_id` |
 | `created_at`, `updated_at` | timestamptz | |
 
 Dữ liệu mẫu ở `0007_seed-role.sql` tạo 9 vai trò nhân viên theo thứ tự
