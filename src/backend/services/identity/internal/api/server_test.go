@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/internal/pgtest"
+	"minibox/pkg/audit"
 	"minibox/pkg/authn"
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
@@ -101,7 +102,7 @@ func setup(t *testing.T) *env {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), realClock{}
 	assignments := store.NewAssignmentRepo()
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo())
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo(), audit.Writer{})
 	if err != nil {
 		t.Fatal(err)
 	}

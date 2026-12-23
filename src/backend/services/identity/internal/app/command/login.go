@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"minibox/pkg/apperr"
+	"minibox/pkg/audit"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/domain"
 )
@@ -39,13 +40,14 @@ type Login struct {
 	clock       app.Clock
 	assignments app.AssignmentRepository
 	limiter     app.AttemptLimiter
+	auditor     app.Auditor
 	dummyHash   string
 }
 
 // NewLogin tạo Login. Nó băm một mật khẩu ngẫu nhiên làm hash giả cùng tham số hiện hành,
 // để đăng nhập với tài khoản không tồn tại vẫn tốn một lần Verify như tài khoản thật.
 func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountRepository, sessions app.SessionRepository,
-	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock, assignments app.AssignmentRepository, limiter app.AttemptLimiter) (*Login, error) {
+	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock, assignments app.AssignmentRepository, limiter app.AttemptLimiter, auditor app.Auditor) (*Login, error) {
 	b := make([]byte, 32)
 	rand.Read(b) // từ Go 1.24 rand.Read không trả lỗi: lỗi hệ thống làm chương trình dừng hẳn.
 	dummy, err := hasher.Hash(ctx, base64.RawURLEncoding.EncodeToString(b))
@@ -53,7 +55,7 @@ func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountReposi
 		return nil, fmt.Errorf("login: tạo hash giả: %w", err)
 	}
 	return &Login{tx: tx, accounts: accounts, sessions: sessions, hasher: hasher, issuer: issuer, clock: clock,
-		assignments: assignments, limiter: limiter, dummyHash: dummy}, nil
+		assignments: assignments, limiter: limiter, auditor: auditor, dummyHash: dummy}, nil
 }
 
 // Handle kiểm tra mật khẩu và trả cặp token của phiên mới. Email lạ, sai mật khẩu hoặc tài khoản
@@ -67,6 +69,11 @@ func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountReposi
 // lần thử nên burst song song không vượt quá ngưỡng. Sai thì Fail theo IP
 // trong transaction riêng để vẫn được commit dù request trả lỗi; đăng nhập
 // đúng Reset chỉ bộ đếm theo tài khoản, không reset theo IP.
+//
+// Sai mật khẩu của tài khoản có thật ghi một dòng login_failed không người
+// thực hiện, đối tượng là tài khoản đó, cùng transaction với Fail theo IP;
+// email lạ không ghi, mật khẩu đúng chưa ghi login (ghi khi xong MFA).
+// Nhật ký không chứa mật khẩu.
 func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	now := l.clock.Now()
 	accountSubject := app.PasswordSubject(normalizeIdentifier(in.Identifier))
@@ -97,7 +104,11 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
 	}
 	if acc == nil || !ok || !acc.CanSignIn() {
-		l.fail(ctx, now, in.Address)
+		var failedAccount *domain.Account
+		if acc != nil {
+			failedAccount = acc
+		}
+		l.fail(ctx, now, in.Address, failedAccount)
 		return app.Tokens{}, domain.ErrInvalidCredentials
 	}
 
@@ -115,7 +126,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 			break
 		}
 		if attempt > 0 {
-			l.fail(ctx, now, in.Address)
+			l.fail(ctx, now, in.Address, fresh)
 			return app.Tokens{}, domain.ErrInvalidCredentials
 		}
 		hash = fresh.PasswordHash()
@@ -123,7 +134,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 			return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
 		}
 		if !ok {
-			l.fail(ctx, now, in.Address)
+			l.fail(ctx, now, in.Address, fresh)
 			return app.Tokens{}, domain.ErrInvalidCredentials
 		}
 	}
@@ -153,16 +164,31 @@ func (l *Login) reserve(ctx context.Context, now time.Time, account app.AttemptS
 }
 
 // fail ghi thêm một lần thử sai theo IP trong transaction riêng sau Verify để
-// bộ đếm vẫn được commit dù request trả lỗi; không có Address thì bỏ qua.
-// Context không bị hủy được dùng vì client ngắt giữa chừng vẫn phải bị đếm;
-// lỗi khi ghi chỉ log cảnh báo kèm nguyên nhân.
-func (l *Login) fail(ctx context.Context, now time.Time, address string) {
-	if address == "" {
+// bộ đếm vẫn được commit dù request trả lỗi; không có Address thì bỏ qua phần
+// đếm theo IP. Khi tài khoản có thật, một dòng login_failed không người thực
+// hiện được ghi cùng transaction với Fail, đối tượng là tài khoản đó, và không
+// chứa mật khẩu; email lạ không ghi. Khi không có Address và không có tài
+// khoản có thật thì không có việc gì để ghi nên bỏ qua hẳn, tránh mở
+// transaction rỗng. Context không bị hủy được dùng vì client ngắt giữa chừng
+// vẫn phải bị đếm; lỗi khi ghi chỉ log cảnh báo kèm nguyên nhân.
+func (l *Login) fail(ctx context.Context, now time.Time, address string, acc *domain.Account) {
+	if address == "" && acc == nil {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
 	if err := l.tx.Do(ctx, func(ctx context.Context) error {
-		return l.limiter.Fail(ctx, now, app.AddressSubject(address))
+		if address != "" {
+			if err := l.limiter.Fail(ctx, now, app.AddressSubject(address)); err != nil {
+				return err
+			}
+		}
+		if acc != nil {
+			return l.auditor.Write(ctx, audit.Entry{
+				Action: app.ActionLoginFailed,
+				Target: audit.Party{Kind: "account", ID: acc.ID(), Name: acc.DisplayName()},
+			})
+		}
+		return nil
 	}); err != nil {
 		slog.WarnContext(ctx, "login: ghi lần thử sai thất bại", "err", err)
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"minibox/pkg/audit"
 	"minibox/pkg/authn"
 	"minibox/pkg/config"
 	"minibox/pkg/httpx"
@@ -137,7 +138,7 @@ func runServer(ctx context.Context) error {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
 	assignments := store.NewAssignmentRepo()
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo())
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo(), audit.Writer{})
 	if err != nil {
 		return err
 	}
