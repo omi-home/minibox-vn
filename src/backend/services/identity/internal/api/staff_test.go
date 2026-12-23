@@ -314,12 +314,7 @@ func (e *env) auditCount(t *testing.T, action string) int {
 // nguyên qua repo thật.
 func (e *env) wantScopedUnchanged(t *testing.T, scopedID uuid.UUID) {
 	t.Helper()
-	var status string
-	var version int
-	if err := e.pool.QueryRow(context.Background(),
-		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
-		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
-	}
+	status, version := e.accountState(t, scopedID)
 	if status != "active" || version != 7 {
 		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
 	}
@@ -756,9 +751,9 @@ func TestStaffWriteInvalidDisplayName(t *testing.T) {
 }
 
 // seedActiveStaffWithSession tạo một nhân viên active tên "Đức" có mật khẩu
-// dạng băm và một phiên đăng nhập còn sống qua repo thật, rồi trả id và
-// refresh token dạng gốc (chỉ giữ trong test, không ghi log). Phiên dùng
-// qua refresh thật nên còn hạn 8 giờ từ lúc tạo.
+// dạng băm, một phân công giới hạn theo kho, và một phiên đăng nhập còn sống
+// qua repo thật, rồi trả id và refresh token dạng gốc (chỉ giữ trong test,
+// không ghi log). Phiên dùng qua refresh thật nên còn hạn 8 giờ từ lúc tạo.
 func (e *env) seedActiveStaffWithSession(t *testing.T) (uuid.UUID, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -777,9 +772,15 @@ func (e *env) seedActiveStaffWithSession(t *testing.T) (uuid.UUID, string) {
 	plain, tokenHash := domain.NewSecret()
 	session := domain.NewSession(uuid.NewV7(), id, now)
 	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
-		return store.NewSessionRepo(e.pool).Add(ctx, session, tokenHash)
+		if err := store.NewSessionRepo(e.pool).Add(ctx, session, tokenHash); err != nil {
+			return err
+		}
+		return store.NewAssignmentRepo().Replace(ctx, id, []domain.Assignment{
+			{RoleCode: "warehouse", Warehouses: []string{"kho-hn", "kho-hcm"}},
+			{RoleCode: "technical", Farms: []string{"farm-01"}},
+		}, now)
 	}); err != nil {
-		t.Fatalf("tạo phiên Đức: %v", err)
+		t.Fatalf("tạo phiên và phân công Đức: %v", err)
 	}
 	return id, plain
 }
@@ -807,11 +808,26 @@ func (e *env) accountState(t *testing.T, id uuid.UUID) (string, int) {
 	return status, version
 }
 
+// seedSession tạo một phiên còn sống mới cho tài khoản đã có qua repo thật
+// và trả refresh token dạng gốc (chỉ giữ trong test, không ghi log).
+func (e *env) seedSession(t *testing.T, accountID uuid.UUID) string {
+	t.Helper()
+	plain, tokenHash := domain.NewSecret()
+	session := domain.NewSession(uuid.NewV7(), accountID, time.Now().UTC())
+	if err := uow.New(e.pool).Do(context.Background(), func(ctx context.Context) error {
+		return store.NewSessionRepo(e.pool).Add(ctx, session, tokenHash)
+	}); err != nil {
+		t.Fatalf("tạo phiên mới: %v", err)
+	}
+	return plain
+}
+
 // TestStaffStateLockUnlockAndResetSucceeds kiểm khóa/mở khóa/cấp lại link
 // thành công: khóa trả 204 và refresh token của nhân viên bị khóa trả 401,
 // nhật ký staff_locked đúng; mở khóa trả 204 và nhật ký staff_unlocked;
 // cấp lại link trả 200 kèm activationToken không rỗng, tài khoản về pending,
-// refresh token cũ trả 401, nhật ký link_issued; log không chứa token mới.
+// refresh token của phiên tạo sau mở khóa trả 401 vì phiên bị thu hồi khi
+// cấp lại link, nhật ký link_issued; log không chứa token mới.
 func TestStaffStateLockUnlockAndResetSucceeds(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
@@ -850,6 +866,10 @@ func TestStaffStateLockUnlockAndResetSucceeds(t *testing.T) {
 		t.Fatalf("staff_unlocked = %d, muốn 1", got)
 	}
 
+	// Phiên mới sau mở khóa: cấp lại link phải thu hồi phiên này, không chỉ
+	// phiên cũ đã bị thu hồi lúc khóa.
+	afterUnlockRefresh := e.seedSession(t, scopedID)
+
 	r = e.do(t, http.MethodPost, "/staff/"+scopedID.String()+"/activation-link", "", mfaAccess, nil)
 	if r.status != http.StatusOK {
 		t.Fatalf("resetStaff: %d %s", r.status, r.body)
@@ -864,6 +884,10 @@ func TestStaffStateLockUnlockAndResetSucceeds(t *testing.T) {
 	if !e.sessionRevoked(t, scopedID) {
 		t.Errorf("phiên của Đức chưa bị thu hồi sau khi cấp lại link")
 	}
+	// Refresh token của phiên tạo sau mở khóa cũng phải trả 401 vì phiên bị
+	// thu hồi khi cấp lại link (refresh tự chặn qua trạng thái pending
+	// không phân biệt được RevokeAll, cột revoked_at ở trên mới phân biệt).
+	wantProblem(t, e.post(t, "/auth/refresh", map[string]string{"refreshToken": afterUnlockRefresh}), http.StatusUnauthorized, "session_expired")
 	if got := e.auditCount(t, "link_issued"); got != 1 {
 		t.Fatalf("link_issued = %d, muốn 1", got)
 	}
