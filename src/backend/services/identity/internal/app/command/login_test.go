@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -799,11 +800,47 @@ func TestLoginAuditsFailedSignIn(t *testing.T) {
 	}
 
 	for _, en := range f.auditor.entries {
-		for _, v := range append(slices.Clone(en.Before), slices.Clone(en.After)...) {
-			if strings.Contains(v, "sai-mat-khau-2026") || strings.Contains(v, goodPassword) {
-				t.Fatalf("entry chứa mật khẩu: %+v", en)
-			}
+		s := fmt.Sprintf("%+v", en)
+		if strings.Contains(s, "sai-mat-khau-2026") || strings.Contains(s, goodPassword) {
+			t.Fatalf("entry chứa mật khẩu: %s", s)
 		}
+	}
+}
+
+// Tài khoản khóa: mật khẩu đúng không ghi login_failed, mật khẩu sai ghi đúng một.
+func TestLoginAuditsLockedAccount(t *testing.T) {
+	locked := account("khoa@minibox.vn", domain.StatusLocked, "cur$"+goodPassword)
+	f := newLoginFixture(t, locked)
+
+	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "khoa@minibox.vn", Password: goodPassword, Address: "203.0.113.9"})
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+		t.Fatalf("err = %v, muốn invalid_credentials", err)
+	}
+	if len(f.auditor.entries) != 0 {
+		t.Fatalf("mật khẩu đúng của tài khoản khóa ghi %d entry, muốn 0", len(f.auditor.entries))
+	}
+
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "khoa@minibox.vn", Password: "sai-mat-khau-2026", Address: "203.0.113.9"}); err == nil {
+		t.Fatal("sai mật khẩu phải lỗi")
+	}
+	if len(f.auditor.entries) != 1 || f.auditor.entries[0].Action != app.ActionLoginFailed ||
+		f.auditor.entries[0].Target.ID != locked.ID() {
+		t.Fatalf("entries = %+v, muốn đúng một login_failed của tài khoản khóa", f.auditor.entries)
+	}
+}
+
+// Sai mật khẩu không có Address vẫn ghi đúng một login_failed.
+func TestLoginAuditsFailedSignInWithoutAddress(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026"}); err == nil {
+		t.Fatal("sai mật khẩu phải lỗi")
+	}
+	if len(f.auditor.entries) != 1 || f.auditor.entries[0].Action != app.ActionLoginFailed ||
+		f.auditor.entries[0].Target.ID != a.ID() {
+		t.Fatalf("entries = %+v, muốn đúng một login_failed", f.auditor.entries)
 	}
 }
 
@@ -852,6 +889,38 @@ func TestLoginAuditsFailedSignInInDB(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("email lạ ghi thêm dòng audit, tổng %d muốn 1", n)
+	}
+}
+
+// Auditor lỗi trên DB thật với Address: kết quả vẫn invalid_credentials và
+// không còn dòng address: nào trong attempt_limit, chứng minh Fail và nhật ký
+// cùng một transaction.
+func TestLoginAuditorFailureRollsBackAddressCounter(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx := context.Background()
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	accounts := store.NewAccountRepo(e.pool)
+	if err := e.u.Do(ctx, func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	auditor := &fakeAuditor{err: errors.New("ghi nhật ký hỏng")}
+	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), &fakeHasher{},
+		&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo(), auditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026", Address: "203.0.113.9"})
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+		t.Fatalf("err = %v, muốn invalid_credentials", err)
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM attempt_limit WHERE subject LIKE 'address:%'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("còn %d dòng address: sau khi auditor lỗi, muốn 0 (cùng transaction)", n)
 	}
 }
 

@@ -72,8 +72,9 @@ func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountReposi
 //
 // Sai mật khẩu của tài khoản có thật ghi một dòng login_failed không người
 // thực hiện, đối tượng là tài khoản đó, cùng transaction với Fail theo IP;
-// email lạ không ghi, mật khẩu đúng chưa ghi login (ghi khi xong MFA).
-// Nhật ký không chứa mật khẩu.
+// email lạ, mật khẩu đúng nhưng tài khoản bị khóa hoặc chưa kích hoạt thì
+// không ghi, mật khẩu đúng chưa ghi login (ghi khi xong MFA). Nhật ký không
+// chứa mật khẩu.
 func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	now := l.clock.Now()
 	accountSubject := app.PasswordSubject(normalizeIdentifier(in.Identifier))
@@ -104,11 +105,11 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
 	}
 	if acc == nil || !ok || !acc.CanSignIn() {
-		var failedAccount *domain.Account
-		if acc != nil {
-			failedAccount = acc
+		var failed *domain.Account
+		if acc != nil && !ok {
+			failed = acc
 		}
-		l.fail(ctx, now, in.Address, failedAccount)
+		l.fail(ctx, now, in.Address, failed)
 		return app.Tokens{}, domain.ErrInvalidCredentials
 	}
 
@@ -165,16 +166,14 @@ func (l *Login) reserve(ctx context.Context, now time.Time, account app.AttemptS
 
 // fail ghi thêm một lần thử sai theo IP trong transaction riêng sau Verify để
 // bộ đếm vẫn được commit dù request trả lỗi; không có Address thì bỏ qua phần
-// đếm theo IP. Khi tài khoản có thật, một dòng login_failed không người thực
-// hiện được ghi cùng transaction với Fail, đối tượng là tài khoản đó, và không
-// chứa mật khẩu; email lạ không ghi. Khi không có Address và không có tài
-// khoản có thật thì không có việc gì để ghi nên bỏ qua hẳn, tránh mở
-// transaction rỗng. Context không bị hủy được dùng vì client ngắt giữa chừng
-// vẫn phải bị đếm; lỗi khi ghi chỉ log cảnh báo kèm nguyên nhân.
+// đếm theo IP. Khi sai mật khẩu của tài khoản có thật, một dòng login_failed
+// không người thực hiện được ghi cùng transaction với Fail, đối tượng là tài
+// khoản đó, và không chứa mật khẩu; email lạ và mật khẩu đúng của tài khoản
+// không đăng nhập được thì không ghi. Mọi lần thất bại đều mở và commit một
+// transaction (kể cả khi không có việc gì để ghi) để hành vi đồng nhất, phần
+// chênh do một INSERT được chấp nhận. Context không bị hủy được dùng vì client
+// ngắt giữa chừng vẫn phải bị đếm; lỗi khi ghi chỉ log cảnh báo kèm nguyên nhân.
 func (l *Login) fail(ctx context.Context, now time.Time, address string, acc *domain.Account) {
-	if address == "" && acc == nil {
-		return
-	}
 	ctx = context.WithoutCancel(ctx)
 	if err := l.tx.Do(ctx, func(ctx context.Context) error {
 		if address != "" {
