@@ -13,7 +13,7 @@ erDiagram
     refresh_session ||--o{ refresh_token : "xoay vòng"
     account ||--o| totp_credential : "xác thực TOTP"
     account ||--o{ recovery_code : "khôi phục"
-    account ||--o{ audit_log : "thực hiện"
+    account |o--o{ audit_log : "thực hiện"
     attempt_limit
     role ||--o{ role_permission : "có quyền"
     account ||--o{ role_assignment : "được giao"
