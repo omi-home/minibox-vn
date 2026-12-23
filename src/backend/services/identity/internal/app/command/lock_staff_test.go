@@ -9,7 +9,6 @@ import (
 	"uuid"
 
 	"minibox/pkg/apperr"
-	"minibox/pkg/audit"
 	"minibox/pkg/currentuser"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/app/command"
@@ -41,48 +40,30 @@ func newLockEnv(t *testing.T) *lockEnv {
 	return e
 }
 
-// soloLockEnv dựng env sạch từ setup(t) (không qua staffEnv) với đúng các chủ shop cho trước.
+// soloLockEnv dùng lại newSoloEnv (env sạch đếm chủ shop chính xác) rồi bọc thêm
+// LockStaff và Login thật; ownerIDs là actorIDs của soloEnv, ownerCtx là actorCtx của staffEnv.
 type soloLockEnv struct {
-	*lockEnv
-	ownerIDs   []uuid.UUID
-	ownerCtxFn func(id uuid.UUID) context.Context
+	*soloEnv
+	lock     *command.LockStaff
+	login    *command.Login
+	ownerIDs []uuid.UUID
+	ownerCtx func(id uuid.UUID) context.Context
 }
 
 func newSoloLockEnv(t *testing.T, emails ...string) *soloLockEnv {
 	t.Helper()
-	base := setup(t)
-	s := &staffEnv{env: base, auditor: audit.Writer{}}
-	ae := &assignEnv{staffEnv: s, sessions: store.NewSessionRepo(base.pool), roles: store.NewRoleRepo()}
-	e := &soloLockEnv{lockEnv: &lockEnv{assignEnv: ae}}
-	e.lock = command.NewLockStaff(ae.tx, ae.accounts, ae.sessions, ae.assignments, s.auditor, ae.clock)
-	issuer := &sessionIssuer{}
-	login, err := command.NewLogin(context.Background(), ae.tx, ae.accounts, ae.sessions, store.NewArgon2Hasher(), issuer, ae.clock, ae.assignments, store.NewAttemptRepo(), s.auditor)
+	s := newSoloEnv(t, emails...)
+	e := &soloLockEnv{soloEnv: s, ownerIDs: s.actorIDs}
+	// ownerCtx trả context mang chủ shop thật trong DB với đủ quyền (staffEnv.actorCtx).
+	e.ownerCtx = func(id uuid.UUID) context.Context {
+		return e.actorCtx(id, domain.Permissions()...)
+	}
+	e.lock = command.NewLockStaff(e.tx, e.accounts, e.sessions, e.assignments, e.auditor, e.clock)
+	login, err := command.NewLogin(context.Background(), e.tx, e.accounts, e.sessions, store.NewArgon2Hasher(), &sessionIssuer{}, e.clock, e.assignments, store.NewAttemptRepo(), e.auditor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.login = login
-	for _, email := range emails {
-		id := uuid.NewV7()
-		acc := domain.RestoreAccount(id, domain.KindStaff, email, email, nil, "Diễn Viên "+email, "hash", domain.StatusActive, 1, lockNow, lockNow)
-		if err := ae.tx.Do(context.Background(), func(ctx context.Context) error {
-			if err := ae.accounts.Add(ctx, acc); err != nil {
-				return err
-			}
-			return ae.assignments.Replace(ctx, id, []domain.Assignment{{RoleCode: domain.OwnerRole}}, lockNow)
-		}); err != nil {
-			t.Fatalf("tạo chủ shop %s: %v", email, err)
-		}
-		e.ownerIDs = append(e.ownerIDs, id)
-	}
-	e.ownerCtxFn = func(id uuid.UUID) context.Context {
-		return currentuser.With(context.Background(), currentuser.User{
-			ID:                    id,
-			Kind:                  "staff",
-			AuthenticatedAt:       lockNow,
-			AuthenticationMethods: []string{"pwd", "mfa"},
-			Permissions:           map[string][]string{"*": domain.Permissions()},
-		})
-	}
 	return e
 }
 
@@ -213,7 +194,7 @@ func TestLockStaffLastOwnerRejected(t *testing.T) {
 		t.Fatalf("ActiveOwners khởi đầu = %d, muốn 1", n)
 	}
 
-	err := e.lock.Lock(e.ownerCtxFn(id), id)
+	err := e.lock.Lock(e.ownerCtx(id), id)
 	wantCode(t, err, "last_owner")
 	var ae *apperr.Error
 	if errors.As(err, &ae) && ae.Kind != apperr.Conflict {
@@ -230,7 +211,7 @@ func TestLockStaffLastOwnerRejected(t *testing.T) {
 func TestLockStaffConcurrentOwnersExactlyOneSucceeds(t *testing.T) {
 	e := newSoloLockEnv(t, "chu-mot@minibox.vn", "chu-hai@minibox.vn")
 	id1, id2 := e.ownerIDs[0], e.ownerIDs[1]
-	ctx := e.ownerCtxFn(id1)
+	ctx := e.ownerCtx(id1)
 
 	type result struct {
 		id  uuid.UUID
@@ -374,6 +355,48 @@ func TestLockStaffUnlockPendingWithoutPasswordGoesPending(t *testing.T) {
 	if rows[1].Action != app.ActionStaffUnlocked || !equalStrings(rows[1].Before, []string{"locked"}) ||
 		!equalStrings(rows[1].After, []string{"pending"}) {
 		t.Fatalf("unlock audit = %+v, muốn unlocked [locked]->[pending]", rows[1])
+	}
+}
+
+func TestLockStaffUnlockPrivilegeExceededForOwnerWhenManager(t *testing.T) {
+	e := newLockEnv(t)
+	// OwnerId là chủ shop active thứ hai trong assignEnv; khóa nó bằng ownerCtx rồi
+	// manager chỉ có PermStaffManage toàn hệ thống mở khóa phải bị privilege_exceeded.
+	if err := e.lock.Lock(e.ownerCtx(), e.assignEnv.ownerID); err != nil {
+		t.Fatalf("Lock chủ shop bằng owner: %v", err)
+	}
+	before := e.assignEnv.auditRows(t)
+
+	err := e.lock.Unlock(e.managerCtx(), e.assignEnv.ownerID)
+	wantCode(t, err, "privilege_exceeded")
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Kind != apperr.Forbidden {
+		t.Fatalf("privilege_exceeded phải là Forbidden, nhận %v", err)
+	}
+	if got := e.assignEnv.account(t, e.assignEnv.ownerID); got.Status() != domain.StatusLocked {
+		t.Fatalf("status chủ shop = %s, muốn vẫn locked khi manager mở khóa vượt quyền", got.Status())
+	}
+	after := e.assignEnv.auditRows(t)
+	if len(after) != len(before) {
+		t.Fatalf("audit rows = %d trước %d, muốn không ghi thêm khi bị từ chối: %+v", len(after), len(before), after)
+	}
+}
+
+func TestLockStaffUnlockActiveAccountState(t *testing.T) {
+	e := newLockEnv(t)
+	target := e.addStaff(t, "unlock-active@minibox.vn", "Người Đang Hoạt Động", domain.StatusActive, nil)
+
+	err := e.lock.Unlock(e.ownerCtx(), target)
+	wantCode(t, err, "account_state_invalid")
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Kind != apperr.Conflict {
+		t.Fatalf("mở khóa tài khoản active phải là Conflict account_state_invalid, nhận %v", err)
+	}
+	if got := e.assignEnv.account(t, target); got.Status() != domain.StatusActive {
+		t.Fatalf("status = %s, muốn vẫn active (không đổi gì)", got.Status())
+	}
+	if rows := e.assignEnv.auditRows(t); len(rows) != 0 {
+		t.Fatalf("audit rows = %d, muốn không ghi khi bị từ chối", len(rows))
 	}
 }
 
