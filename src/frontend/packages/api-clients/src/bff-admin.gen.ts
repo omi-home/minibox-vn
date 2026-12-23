@@ -96,7 +96,7 @@ export interface components {
             displayName: string;
             /** @enum {string} */
             kind: "customer" | "staff";
-            /** @description Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token; rỗng khi phiên chưa qua MFA. */
+            /** @description Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token. */
             permissions: string[];
             /** @description Các phân công vai trò của tài khoản kèm phạm vi. */
             roles: components["schemas"]["UserRole"][];

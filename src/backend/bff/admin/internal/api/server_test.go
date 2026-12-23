@@ -313,17 +313,14 @@ func TestForwardsTraceparent(t *testing.T) {
 	}
 }
 
-// meHandler trả hồ sơ /me với các cờ MFA, quyền và vai trò cho trước.
-func meHandler(mfaVerified bool, mfaEnabled bool, perms []string, withRole bool) func(http.ResponseWriter, *http.Request) {
+// meHandler trả hồ sơ /me với các cờ MFA, quyền và hai vai trò cho trước.
+func meHandler(mfaVerified bool, mfaEnabled bool, perms []string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+accessTok {
 			problem(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		roles := "[]"
-		if withRole {
-			roles = `[{"code":"warehouse","name":"Nhân viên kho","farms":[],"warehouses":["kho-hn","kho-hcm"]}]`
-		}
+		const roles = `[{"code":"warehouse","name":"Nhân viên kho","farms":[],"warehouses":["kho-hn","kho-hcm"]},{"code":"production","name":"Điều phối sản xuất","farms":["farm-01","farm-02"],"warehouses":[]}]`
 		p := func() string {
 			b, _ := json.Marshal(perms)
 			return string(b)
@@ -336,25 +333,23 @@ func meHandler(mfaVerified bool, mfaEnabled bool, perms []string, withRole bool)
 
 func TestSessionMFAStates(t *testing.T) {
 	cases := []struct {
-		name        string
-		verified    bool
-		enabled     bool
-		perms       []string
-		withRole    bool
-		wantState   string
-		wantPerms   []string
-		wantRoles   int
-		checkCookie bool
+		name      string
+		verified  bool
+		enabled   bool
+		perms     []string
+		wantState string
+		wantPerms []string
 	}{
-		{"chưa xác minh nhưng đã bật MFA", false, true, []string{"identity.staff.read"}, true, "mfa_required", nil, 0, true},
-		{"chưa bật MFA", false, false, []string{"identity.staff.read"}, true, "mfa_setup_required", nil, 0, true},
-		{"đã xác minh MFA", true, true, []string{"identity.staff.read", "identity.role.read"}, true, "signed_in", []string{"identity.staff.read", "identity.role.read"}, 1, false},
+		{"chưa xác minh nhưng đã bật MFA", false, true, []string{"identity.staff.read"}, "mfa_required", nil},
+		{"chưa bật MFA", false, false, []string{"identity.staff.read"}, "mfa_setup_required", nil},
+		{"đã xác minh MFA", true, true, []string{"identity.staff.read", "identity.role.read"}, "signed_in", []string{"identity.staff.read", "identity.role.read"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			e.f.set("GET /me", meHandler(tc.verified, tc.enabled, tc.perms, tc.withRole))
+			e.f.set("GET /me", meHandler(tc.verified, tc.enabled, tc.perms))
 			res := e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, freshData())))
+			wantNoSetCookie(t, res)
 			s := wantSession(t, res, tc.wantState)
 			if tc.wantState != "signed_in" {
 				if _, co := s["user"]; co {
@@ -376,26 +371,12 @@ func TestSessionMFAStates(t *testing.T) {
 				if !reflect.DeepEqual(got, tc.wantPerms) {
 					t.Errorf("permissions = %v, muốn %v", got, tc.wantPerms)
 				}
-				roles, _ := u["roles"].([]any)
-				if len(roles) != tc.wantRoles {
-					t.Errorf("roles = %v, muốn %d phần tử", u["roles"], tc.wantRoles)
+				wantRoles := []any{
+					map[string]any{"code": "warehouse", "name": "Nhân viên kho", "farms": []any{}, "warehouses": []any{"kho-hn", "kho-hcm"}},
+					map[string]any{"code": "production", "name": "Điều phối sản xuất", "farms": []any{"farm-01", "farm-02"}, "warehouses": []any{}},
 				}
-				if len(roles) == 1 {
-					r0, _ := roles[0].(map[string]any)
-					wh, _ := r0["warehouses"].([]any)
-					whStr := make([]string, 0, len(wh))
-					for _, x := range wh {
-						whStr = append(whStr, x.(string))
-					}
-					if r0["code"] != "warehouse" || !reflect.DeepEqual(whStr, []string{"kho-hn", "kho-hcm"}) {
-						t.Errorf("role = %v, muốn warehouse với warehouses [kho-hn kho-hcm]", r0)
-					}
-				}
-			}
-			// Phiên chưa xóa: không được xóa cookie ở hai trạng thái MFA.
-			if tc.checkCookie {
-				if c := sessionCookie(res); c != nil && c.MaxAge < 0 {
-					t.Errorf("cookie bị xóa ở trạng thái %s", tc.wantState)
+				if !reflect.DeepEqual(u["roles"], wantRoles) {
+					t.Errorf("roles = %v, muốn %v", u["roles"], wantRoles)
 				}
 			}
 		})

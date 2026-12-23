@@ -274,21 +274,9 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	perms := me.Permissions
-	if perms == nil {
-		perms = []string{}
-	}
 	roles := make([]gen.UserRole, 0, len(me.Roles))
 	for _, role := range me.Roles {
-		farms := role.Farms
-		if farms == nil {
-			farms = []string{}
-		}
-		warehouses := role.Warehouses
-		if warehouses == nil {
-			warehouses = []string{}
-		}
-		roles = append(roles, gen.UserRole{Code: role.Code, Name: role.Name, Farms: farms, Warehouses: warehouses})
+		roles = append(roles, gen.UserRole(role))
 	}
 	writeSession(w, gen.Session{State: gen.SignedIn, User: &gen.User{
 		Id:          me.Id,
@@ -296,7 +284,7 @@ func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
 		DisplayName: me.DisplayName,
 		Kind:        gen.UserKind(me.Kind),
 		MfaEnabled:  me.MfaEnabled,
-		Permissions: perms,
+		Permissions: me.Permissions,
 		Roles:       roles,
 	}})
 }

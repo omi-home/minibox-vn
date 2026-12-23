@@ -161,7 +161,7 @@ components:
           enum: [customer, staff]
         permissions:
           type: array
-          description: Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token; rỗng khi phiên chưa qua MFA.
+          description: Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token.
           items:
             type: string
         roles:
