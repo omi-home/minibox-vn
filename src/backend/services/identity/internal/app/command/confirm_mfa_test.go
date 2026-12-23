@@ -1,0 +1,417 @@
+package command_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"uuid"
+
+	"minibox/pkg/apperr"
+	"minibox/pkg/audit"
+	"minibox/services/identity/internal/app"
+	"minibox/services/identity/internal/app/command"
+	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/store"
+)
+
+// confirmEnv thêm các phụ thuộc thật của ConfirmMFA vào enrollEnv; chỉ issuer là giả.
+type confirmEnv struct {
+	*enrollEnv
+	sessions *store.SessionRepo
+	issuer   *sessionIssuer
+	confirm  *command.ConfirmMFA
+}
+
+func newConfirmEnv(t *testing.T) *confirmEnv {
+	t.Helper()
+	base := newEnrollEnv(t)
+	e := &confirmEnv{enrollEnv: base, sessions: store.NewSessionRepo(base.pool), issuer: &sessionIssuer{}}
+	e.confirm = e.withIssuer(e.issuer)
+	return e
+}
+
+// withIssuer tạo ConfirmMFA trên DB của e với issuer cho trước.
+func (e *confirmEnv) withIssuer(issuer app.TokenIssuer) *command.ConfirmMFA {
+	return command.NewConfirmMFA(e.u, e.accounts, e.sessions, e.mfa, store.NewAssignmentRepo(),
+		store.NewAttemptRepo(), audit.Writer{}, issuer, e.clock)
+}
+
+// openSession mở phiên chỉ có mật khẩu cho tài khoản, trả refresh token và phiên.
+func (e *confirmEnv) openSession(t *testing.T, accountID uuid.UUID) (string, domain.Session) {
+	t.Helper()
+	s := domain.NewSession(uuid.NewV7(), accountID, e.clock.Now())
+	plain, hash := domain.NewSecret()
+	if err := e.u.Do(context.Background(), func(ctx context.Context) error {
+		return e.sessions.Add(ctx, s, hash)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return plain, s
+}
+
+// enrolling tạo tài khoản đang đăng ký MFA dở cùng một phiên, trả thêm secret TOTP.
+func (e *confirmEnv) enrolling(t *testing.T) (a *domain.Account, token string, s domain.Session, secret []byte) {
+	t.Helper()
+	a = e.addAccount(t, domain.StatusActive, "hash-mat-khau")
+	out, err := e.enroll.Handle(context.Background(), a.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, s = e.openSession(t, a.ID())
+	return a, token, s, decodeSecret(t, out.Secret)
+}
+
+func (e *confirmEnv) goodCode(secret []byte) string {
+	return domain.TOTPCode(secret, e.clock.Now().Unix()/30)
+}
+
+// badCode trả mã 6 số chắc chắn không khớp bước nào trong khoảng được nhận.
+func (e *confirmEnv) badCode(secret []byte) string {
+	for _, code := range []string{"000000", "111111", "222222", "333333"} {
+		if _, ok := domain.MatchTOTP(secret, code, e.clock.Now(), nil); !ok {
+			return code
+		}
+	}
+	panic("ba bước không thể khớp cả bốn mã")
+}
+
+func (e *confirmEnv) failures(t *testing.T, accountID uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT COALESCE((SELECT failure_count FROM attempt_limit WHERE subject = $1), 0)`,
+		app.MFASubject(accountID).Key).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// wantUntouched kiểm lần xác nhận hỏng không bật MFA, không cấp mã khôi phục,
+// không nâng phiên và không ghi nhật ký.
+func (e *confirmEnv) wantUntouched(t *testing.T, accountID uuid.UUID) {
+	t.Helper()
+	var confirmed, codes, mfaSessions, logs int
+	if err := e.pool.QueryRow(context.Background(), `SELECT
+		(SELECT count(*) FROM totp_credential WHERE account_id = $1 AND confirmed_at IS NOT NULL),
+		(SELECT count(*) FROM recovery_code WHERE account_id = $1),
+		(SELECT count(*) FROM refresh_session WHERE account_id = $1 AND 'mfa' = ANY(authentication_methods)),
+		(SELECT count(*) FROM audit_log)`, accountID).Scan(&confirmed, &codes, &mfaSessions, &logs); err != nil {
+		t.Fatal(err)
+	}
+	if confirmed != 0 || codes != 0 || mfaSessions != 0 || logs != 0 {
+		t.Fatalf("credential xác nhận = %d, mã khôi phục = %d, phiên mfa = %d, nhật ký = %d; muốn đều 0",
+			confirmed, codes, mfaSessions, logs)
+	}
+}
+
+func TestConfirmMFAEnablesMFAAndUpgradesSession(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, s, secret := e.enrolling(t)
+	if err := e.u.Do(ctx, func(ctx context.Context) error {
+		return store.NewAssignmentRepo().Replace(ctx, a.ID(), []domain.Assignment{{RoleCode: domain.OwnerRole}}, e.clock.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Một lần sai trước đó: mã đúng phải xóa bộ đếm.
+	if _, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.badCode(secret)}); err == nil {
+		t.Fatal("mã sai phải lỗi")
+	}
+	e.clock.Advance(time.Minute)
+
+	code := e.goodCode(secret)
+	got, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: code})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+
+	format := regexp.MustCompile(`^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$`)
+	distinct := map[string]bool{}
+	for _, c := range got.RecoveryCodes {
+		if !format.MatchString(c) {
+			t.Errorf("mã khôi phục %q sai dạng", c)
+		}
+		distinct[c] = true
+	}
+	if len(got.RecoveryCodes) != 10 || len(distinct) != 10 {
+		t.Fatalf("%d mã khôi phục, %d mã khác nhau, muốn 10", len(got.RecoveryCodes), len(distinct))
+	}
+
+	if got.Tokens.RefreshToken != token || got.Tokens.AccessToken == "" || !got.Tokens.SessionExpiresAt.Equal(s.ExpiresAt()) {
+		t.Fatalf("Tokens = %+v, muốn giữ refresh token và hạn phiên %v", got.Tokens, s.ExpiresAt())
+	}
+	subject := e.issuer.last
+	if subject.Account.ID() != a.ID() || !slices.Equal(subject.Methods, []string{"pwd", "mfa"}) || !subject.AuthTime.Equal(e.clock.Now()) {
+		t.Fatalf("chủ thể token: methods = %v, auth time = %v", subject.Methods, subject.AuthTime)
+	}
+	if want := map[string][]string{"*": domain.Permissions()}; !reflect.DeepEqual(subject.Permissions, want) {
+		t.Fatalf("Permissions = %v, muốn %v", subject.Permissions, want)
+	}
+
+	// Trạng thái đã lưu: phiên có mfa, refresh token còn dùng được, credential đã xác nhận.
+	if err := e.u.Do(ctx, func(ctx context.Context) error {
+		saved, used, err := e.sessions.ForUpdate(ctx, domain.HashSecret(token))
+		if err != nil {
+			return err
+		}
+		if used || !slices.Equal(saved.Methods(), []string{"pwd", "mfa"}) || !saved.AuthenticatedAt().Equal(e.clock.Now()) ||
+			!saved.ExpiresAt().Equal(s.ExpiresAt()) {
+			t.Errorf("phiên lưu sai: used = %v, %+v", used, saved)
+		}
+		cred, err := e.mfa.ForUpdate(ctx, a.ID())
+		if err != nil {
+			return err
+		}
+		if !cred.Confirmed() || cred.LastUsedStep() == nil {
+			t.Error("credential phải đã xác nhận và nhớ bước vừa dùng")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.failures(t, a.ID()); n != 0 {
+		t.Errorf("bộ đếm sau mã đúng = %d, muốn 0", n)
+	}
+
+	e.wantEnrolmentAudit(t, a)
+
+	// Không nơi nào trong hai bảng vừa ghi chứa mã khôi phục, mã TOTP hay refresh token dạng gốc.
+	var dump string
+	if err := e.pool.QueryRow(ctx, `SELECT (SELECT string_agg(r::text, ' ') FROM recovery_code r) || ' ' ||
+		(SELECT string_agg(concat_ws(' ', action, actor_name, target_kind, target_name,
+			before_values::text, after_values::text), ' ') FROM audit_log)`).Scan(&dump); err != nil {
+		t.Fatal(err)
+	}
+	for _, plain := range append(slices.Clone(got.RecoveryCodes), token) {
+		if strings.Contains(dump, plain) || strings.Contains(dump, strings.ReplaceAll(plain, "-", "")) {
+			t.Fatal("DB chứa mã khôi phục hoặc refresh token dạng gốc")
+		}
+	}
+	var auditCode int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE $1 = ANY(before_values || after_values)`, code).Scan(&auditCode); err != nil {
+		t.Fatal(err)
+	}
+	if auditCode != 0 {
+		t.Fatal("nhật ký chứa mã TOTP")
+	}
+
+	// Mọi mã trả về đều dùng được đúng một lần.
+	for _, c := range got.RecoveryCodes {
+		for _, want := range []bool{true, false} {
+			if err := e.u.Do(ctx, func(ctx context.Context) error {
+				ok, err := e.mfa.UseRecoveryCode(ctx, a.ID(), domain.HashSecret(c), e.clock.Now())
+				if ok != want {
+					t.Errorf("UseRecoveryCode = %v, muốn %v", ok, want)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// wantEnrolmentAudit kiểm nhật ký có đúng mfa_enrolled rồi login, người thực hiện và đối tượng là a.
+func (e *confirmEnv) wantEnrolmentAudit(t *testing.T, a *domain.Account) {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(),
+		`SELECT action, actor_account_id, actor_name, target_kind, target_id, target_name FROM audit_log ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var actions []string
+	for rows.Next() {
+		var action, actorName, kind, targetName string
+		var actorID, targetID uuid.UUID
+		if err := rows.Scan(&action, &actorID, &actorName, &kind, &targetID, &targetName); err != nil {
+			t.Fatal(err)
+		}
+		if actorID != a.ID() || targetID != a.ID() || kind != "account" || actorName != a.DisplayName() || targetName != a.DisplayName() {
+			t.Errorf("%s: actor = %v %q, target = %s %v %q", action, actorID, actorName, kind, targetID, targetName)
+		}
+		actions = append(actions, action)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(actions, []string{"mfa_enrolled", "login"}) {
+		t.Fatalf("nhật ký = %v, muốn [mfa_enrolled login]", actions)
+	}
+}
+
+func TestConfirmMFAWrongCodesLockAccountTemporarily(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+
+	for i := range 5 {
+		_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.badCode(secret)})
+		wantEnrollCode(t, err, apperr.Validation, "mfa_code_invalid")
+		// Đọc ngoài transaction của lệnh: bộ đếm đã commit dù lệnh trả lỗi.
+		if n := e.failures(t, a.ID()); n != i+1 {
+			t.Fatalf("bộ đếm sau lần sai %d = %d", i+1, n)
+		}
+	}
+
+	// Mã đúng và phiên mới cũng không vượt được khóa tạm.
+	other, _ := e.openSession(t, a.ID())
+	for _, tok := range []string{token, other} {
+		_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: tok, Code: e.goodCode(secret)})
+		wantTooManyLogin(t, err)
+	}
+	e.wantUntouched(t, a.ID())
+
+	// Hết khóa tạm thì mã đúng lại dùng được.
+	e.clock.Advance(time.Minute)
+	if _, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)}); err != nil {
+		t.Fatalf("sau khi hết khóa: %v", err)
+	}
+}
+
+func TestConfirmMFAParallelWrongCodesStayBounded(t *testing.T) {
+	e := newConfirmEnv(t)
+	a, token, _, secret := e.enrolling(t)
+	const n = 12
+	errs := e.parallel(n, command.ConfirmMFAInput{RefreshToken: token, Code: e.badCode(secret)})
+
+	codes := countCodes(t, errs)
+	if codes["mfa_code_invalid"] != domain.AccountThreshold || codes["too_many_attempts"] != n-domain.AccountThreshold {
+		t.Fatalf("kết quả = %v, muốn %d mã được kiểm tra", codes, domain.AccountThreshold)
+	}
+	if got := e.failures(t, a.ID()); got != domain.AccountThreshold {
+		t.Fatalf("bộ đếm = %d, muốn %d", got, domain.AccountThreshold)
+	}
+}
+
+func TestConfirmMFAParallelSameCodeSucceedsOnce(t *testing.T) {
+	e := newConfirmEnv(t)
+	a, token, _, secret := e.enrolling(t)
+	const n = 8
+	errs := e.parallel(n, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)})
+
+	codes := countCodes(t, errs)
+	if codes[""] != 1 || codes["mfa_already_enabled"] != n-1 {
+		t.Fatalf("kết quả = %v, muốn đúng một lần thành công", codes)
+	}
+	e.wantEnrolmentAudit(t, a)
+	if got := e.failures(t, a.ID()); got != 0 {
+		t.Fatalf("mfa_already_enabled không được đếm là lần thử sai, bộ đếm = %d", got)
+	}
+}
+
+// parallel gọi confirm n lần cùng lúc với in, trả lỗi của từng lần.
+func (e *confirmEnv) parallel(n int, in command.ConfirmMFAInput) []error {
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			_, errs[i] = e.confirm.Handle(context.Background(), in)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return errs
+}
+
+// countCodes đếm theo mã lỗi; thành công đếm vào khóa rỗng.
+func countCodes(t *testing.T, errs []error) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, err := range errs {
+		var ae *apperr.Error
+		switch {
+		case err == nil:
+			out[""]++
+		case errors.As(err, &ae):
+			out[ae.Code]++
+		default:
+			t.Fatalf("lỗi ngoài hợp đồng: %v", err)
+		}
+	}
+	return out
+}
+
+func TestConfirmMFARejectsUnusableSession(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]func(t *testing.T, e *confirmEnv, a *domain.Account, token string) string{
+		"token lạ": func(*testing.T, *confirmEnv, *domain.Account, string) string { return "khong-co" },
+		"token đã dùng": func(t *testing.T, e *confirmEnv, _ *domain.Account, token string) string {
+			refresh := command.NewRefresh(e.u, e.accounts, e.sessions, e.issuer, e.clock, store.NewAssignmentRepo())
+			if _, err := refresh.Handle(ctx, token); err != nil {
+				t.Fatal(err)
+			}
+			return token
+		},
+		"phiên đã thu hồi": func(t *testing.T, e *confirmEnv, _ *domain.Account, token string) string {
+			if err := command.NewLogout(e.u, e.sessions, e.clock).Handle(ctx, token); err != nil {
+				t.Fatal(err)
+			}
+			return token
+		},
+		"phiên nghỉ quá lâu": func(_ *testing.T, e *confirmEnv, _ *domain.Account, token string) string {
+			e.clock.Advance(domain.SessionIdleTimeout)
+			return token
+		},
+		"tài khoản bị khóa": func(t *testing.T, e *confirmEnv, a *domain.Account, token string) string {
+			if _, err := e.pool.Exec(ctx, `UPDATE account SET status = 'locked' WHERE id = $1`, a.ID()); err != nil {
+				t.Fatal(err)
+			}
+			return token
+		},
+	}
+	for name, prepare := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newConfirmEnv(t)
+			a, token, _, secret := e.enrolling(t)
+			token = prepare(t, e, a, token)
+
+			_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)})
+			wantSessionExpired(t, err)
+			e.wantUntouched(t, a.ID())
+			if n := e.failures(t, a.ID()); n != 0 {
+				t.Fatalf("phiên không dùng được không được đếm lần thử, bộ đếm = %d", n)
+			}
+		})
+	}
+}
+
+func TestConfirmMFAWithoutEnrolmentIsRejected(t *testing.T) {
+	e := newConfirmEnv(t)
+	a := e.addAccount(t, domain.StatusActive, "hash-mat-khau")
+	token, _ := e.openSession(t, a.ID())
+
+	_, err := e.confirm.Handle(context.Background(), command.ConfirmMFAInput{RefreshToken: token, Code: "123456"})
+	wantEnrollCode(t, err, apperr.Conflict, "mfa_not_enabled")
+	e.wantUntouched(t, a.ID())
+}
+
+// Cấp token lỗi thì không được bật MFA: người dùng chưa thấy mã khôi phục nào.
+func TestConfirmMFAIssueFailureRollsBack(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+	in := command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)}
+	boom := errors.New("khóa ký hỏng")
+
+	got, err := e.withIssuer(&fakeIssuer{err: boom}).Handle(ctx, in)
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn %v", err, boom)
+	}
+	if len(got.RecoveryCodes) != 0 {
+		t.Fatal("lệnh lỗi không được trả mã khôi phục")
+	}
+	e.wantUntouched(t, a.ID())
+	if _, err := e.confirm.Handle(ctx, in); err != nil {
+		t.Fatalf("thử lại cùng mã sau rollback: %v", err)
+	}
+}
