@@ -17,7 +17,7 @@ const StepUpMaxAge = 5 * time.Minute
 
 var (
 	errUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Chưa xác thực.")
-	errMFARequired  = apperr.New(apperr.Forbidden, "mfa_required", "Tài khoản nhân viên cần bật MFA.")
+	errMFARequired  = apperr.New(apperr.Forbidden, "mfa_required", "Phiên của nhân viên cần xác thực MFA.")
 	errForbidden    = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")
 	errStepUp       = apperr.New(apperr.StepUpRequired, "step_up_required", "Cần xác thực lại gần đây.")
 )
