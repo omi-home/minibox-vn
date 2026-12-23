@@ -14,11 +14,6 @@ import (
 	"minibox/services/identity/internal/store"
 )
 
-// mustAssignmentRepo tạo AssignmentRepo cho test.
-func mustAssignmentRepo() *store.AssignmentRepo {
-	return store.NewAssignmentRepo()
-}
-
 // newStaffAccount tạo tài khoản staff với email và trạng thái cho trước.
 func newStaffAccount(t *testing.T, email string, status domain.AccountStatus, password bool) *domain.Account {
 	t.Helper()
@@ -61,26 +56,32 @@ func wantGrants(t *testing.T, got []domain.Grant, want []domain.Grant) {
 }
 
 // TestAssignmentRepoRoundTrip bắt lỗi Replace→Grants trả sai vai trò, phạm
-// vi hoặc quyền: technical (2 quyền), warehouse giới hạn kho, production
-// giới hạn farm. Thứ tự Grants theo position tăng dần: production (3)
-// trước warehouse (4) trước technical (9). Chuyển đổi trạng thái qua
-// accounts luôn đi kèm với seed 0007 (staff mặc định có owner), nên
-// fixtures dùng RestoreAccount để kiểm soát trạng thái.
+// vi hoặc quyền, hoặc lặp quyền/phạm vi: technical có 2 quyền và 2 mã kho,
+// warehouse giới hạn kho và không quyền, production giới hạn farm, sales
+// không giới hạn bên cạnh. Thứ tự Grants theo position tăng dần: sales (2)
+// trước production (3) trước warehouse (4) trước technical (9). Fixtures
+// dùng RestoreAccount để kiểm soát trạng thái.
 func TestAssignmentRepoRoundTrip(t *testing.T) {
 	pool, u := setup(t)
 	accounts := store.NewAccountRepo(pool)
-	repo := mustAssignmentRepo()
+	repo := store.NewAssignmentRepo()
 	ctx := context.Background()
 
 	a := newStaffAccount(t, "assign-rt@x.vn", domain.StatusActive, true)
 	now := a.CreatedAt()
 
 	input := []domain.Assignment{
-		{RoleCode: "technical"},
+		{RoleCode: "technical", Warehouses: []string{"kho-hn", "kho-hcm"}},
 		{RoleCode: "warehouse", Warehouses: []string{"kho-hn", "kho-hcm"}},
 		{RoleCode: "production", Farms: []string{"farm-01"}},
+		{RoleCode: "sales"},
 	}
 	want := []domain.Grant{
+		{
+			Assignment:  domain.Assignment{RoleCode: "sales"},
+			RoleName:    "Bán hàng và CSKH",
+			Permissions: []string{},
+		},
 		{
 			Assignment:  domain.Assignment{RoleCode: "production", Farms: []string{"farm-01"}},
 			RoleName:    "Điều phối sản xuất",
@@ -92,7 +93,7 @@ func TestAssignmentRepoRoundTrip(t *testing.T) {
 			Permissions: []string{},
 		},
 		{
-			Assignment:  domain.Assignment{RoleCode: "technical"},
+			Assignment:  domain.Assignment{RoleCode: "technical", Warehouses: []string{"kho-hn", "kho-hcm"}},
 			RoleName:    "Kỹ thuật",
 			Permissions: []string{domain.PermStaffRead, domain.PermAuditRead},
 		},
@@ -135,7 +136,7 @@ func TestAssignmentRepoRoundTrip(t *testing.T) {
 func TestAssignmentRepoReplaceEmpty(t *testing.T) {
 	pool, u := setup(t)
 	accounts := store.NewAccountRepo(pool)
-	repo := mustAssignmentRepo()
+	repo := store.NewAssignmentRepo()
 	ctx := context.Background()
 
 	a := newStaffAccount(t, "assign-empty@x.vn", domain.StatusActive, true)
@@ -207,7 +208,7 @@ func TestAssignmentRepoReplaceEmpty(t *testing.T) {
 func TestAssignmentRepoUnknownRole(t *testing.T) {
 	pool, u := setup(t)
 	accounts := store.NewAccountRepo(pool)
-	repo := mustAssignmentRepo()
+	repo := store.NewAssignmentRepo()
 	ctx := context.Background()
 
 	a := newStaffAccount(t, "assign-unknown@x.vn", domain.StatusActive, true)
@@ -257,7 +258,7 @@ func TestAssignmentRepoUnknownRole(t *testing.T) {
 func TestAssignmentRepoActiveOwners(t *testing.T) {
 	pool, u := setup(t)
 	accounts := store.NewAccountRepo(pool)
-	repo := mustAssignmentRepo()
+	repo := store.NewAssignmentRepo()
 	ctx := context.Background()
 
 	activeOwner := newStaffAccount(t, "assign-owner-active@x.vn", domain.StatusActive, true)

@@ -17,5 +17,6 @@ type AssignmentRepository interface {
 	// Mã vai trò không có trong role trả Validation assignment_invalid và không đổi gì (transaction rollback).
 	Replace(ctx context.Context, accountID uuid.UUID, assignments []domain.Assignment, now time.Time) error
 	// ActiveOwners đếm số chủ shop đang hoạt động: tài khoản staff trạng thái active có phân công owner toàn hệ thống.
+	// Phải gọi AccountRepository.LockOwnerCreation trước đó trong cùng transaction, không sẽ có hai transaction cùng đọc số cũ và để 0 chủ shop.
 	ActiveOwners(ctx context.Context) (int, error)
 }

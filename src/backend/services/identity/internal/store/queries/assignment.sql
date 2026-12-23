@@ -13,14 +13,19 @@ INSERT INTO role_assignment_scope (id, role_assignment_id, kind, code, created_a
 VALUES ($1, $2, $3, $4, $5, $5);
 
 -- name: ListGrants :many
-SELECT ra.id AS assignment_id, r.code AS role_code, r.name AS role_name, rp.permission_code,
-       ras.kind, ras.code AS scope_code
+SELECT r.code AS role_code, r.name AS role_name,
+       COALESCE((SELECT array_agg(rp.permission_code ORDER BY rp.permission_code)
+                 FROM role_permission rp WHERE rp.role_id = r.id), ARRAY[]::text[])::text[] AS permissions,
+       COALESCE((SELECT array_agg(ras.code ORDER BY ras.created_at, ras.id)
+                 FROM role_assignment_scope ras
+                 WHERE ras.role_assignment_id = ra.id AND ras.kind = 'farm'), ARRAY[]::text[])::text[] AS farms,
+       COALESCE((SELECT array_agg(ras.code ORDER BY ras.created_at, ras.id)
+                 FROM role_assignment_scope ras
+                 WHERE ras.role_assignment_id = ra.id AND ras.kind = 'warehouse'), ARRAY[]::text[])::text[] AS warehouses
 FROM role_assignment ra
 JOIN role r ON r.id = ra.role_id
-LEFT JOIN role_permission rp ON rp.role_id = r.id
-LEFT JOIN role_assignment_scope ras ON ras.role_assignment_id = ra.id
 WHERE ra.account_id = $1
-ORDER BY r.position, ra.id, rp.permission_code, ras.created_at, ras.id;
+ORDER BY r.position, ra.id;
 
 -- name: CountActiveOwners :one
 SELECT count(*)

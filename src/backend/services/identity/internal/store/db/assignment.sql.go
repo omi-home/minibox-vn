@@ -94,23 +94,27 @@ func (q *Queries) InsertRoleAssignmentScope(ctx context.Context, arg InsertRoleA
 }
 
 const listGrants = `-- name: ListGrants :many
-SELECT ra.id AS assignment_id, r.code AS role_code, r.name AS role_name, rp.permission_code,
-       ras.kind, ras.code AS scope_code
+SELECT r.code AS role_code, r.name AS role_name,
+       COALESCE((SELECT array_agg(rp.permission_code ORDER BY rp.permission_code)
+                 FROM role_permission rp WHERE rp.role_id = r.id), ARRAY[]::text[])::text[] AS permissions,
+       COALESCE((SELECT array_agg(ras.code ORDER BY ras.created_at, ras.id)
+                 FROM role_assignment_scope ras
+                 WHERE ras.role_assignment_id = ra.id AND ras.kind = 'farm'), ARRAY[]::text[])::text[] AS farms,
+       COALESCE((SELECT array_agg(ras.code ORDER BY ras.created_at, ras.id)
+                 FROM role_assignment_scope ras
+                 WHERE ras.role_assignment_id = ra.id AND ras.kind = 'warehouse'), ARRAY[]::text[])::text[] AS warehouses
 FROM role_assignment ra
 JOIN role r ON r.id = ra.role_id
-LEFT JOIN role_permission rp ON rp.role_id = r.id
-LEFT JOIN role_assignment_scope ras ON ras.role_assignment_id = ra.id
 WHERE ra.account_id = $1
-ORDER BY r.position, ra.id, rp.permission_code, ras.created_at, ras.id
+ORDER BY r.position, ra.id
 `
 
 type ListGrantsRow struct {
-	AssignmentID   uuid.UUID
-	RoleCode       string
-	RoleName       string
-	PermissionCode pgtype.Text
-	Kind           pgtype.Text
-	ScopeCode      pgtype.Text
+	RoleCode    string
+	RoleName    string
+	Permissions []string
+	Farms       []string
+	Warehouses  []string
 }
 
 func (q *Queries) ListGrants(ctx context.Context, accountID uuid.UUID) ([]ListGrantsRow, error) {
@@ -123,12 +127,11 @@ func (q *Queries) ListGrants(ctx context.Context, accountID uuid.UUID) ([]ListGr
 	for rows.Next() {
 		var i ListGrantsRow
 		if err := rows.Scan(
-			&i.AssignmentID,
 			&i.RoleCode,
 			&i.RoleName,
-			&i.PermissionCode,
-			&i.Kind,
-			&i.ScopeCode,
+			&i.Permissions,
+			&i.Farms,
+			&i.Warehouses,
 		); err != nil {
 			return nil, err
 		}

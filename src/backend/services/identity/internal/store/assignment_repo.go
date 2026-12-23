@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,51 +28,29 @@ func (r *AssignmentRepo) Grants(ctx context.Context, accountID uuid.UUID) ([]dom
 		return nil, mapErr(err)
 	}
 	grants := make([]domain.Grant, 0, len(rows))
-	indexByID := make(map[uuid.UUID]int, len(rows))
-	seenPerm := make(map[uuid.UUID]map[string]bool, len(rows))
-	seenScope := make(map[uuid.UUID]map[string]bool, len(rows))
+	catalogue := domain.Permissions()
 	for _, row := range rows {
-		idx, ok := indexByID[row.AssignmentID]
-		if !ok {
-			idx = len(grants)
-			indexByID[row.AssignmentID] = idx
-			grants = append(grants, domain.Grant{
-				Assignment:  domain.Assignment{RoleCode: row.RoleCode},
-				RoleName:    row.RoleName,
-				Permissions: []string{},
-			})
-			seenPerm[row.AssignmentID] = make(map[string]bool)
-			seenScope[row.AssignmentID] = make(map[string]bool)
-		}
-		g := &grants[idx]
-		if row.PermissionCode.Valid && row.PermissionCode.String != "" && !seenPerm[row.AssignmentID][row.PermissionCode.String] {
-			seenPerm[row.AssignmentID][row.PermissionCode.String] = true
-			g.Permissions = append(g.Permissions, row.PermissionCode.String)
-		}
-		if row.Kind.Valid && row.Kind.String != "" && row.ScopeCode.Valid && row.ScopeCode.String != "" {
-			key := row.Kind.String + "\x00" + row.ScopeCode.String
-			if !seenScope[row.AssignmentID][key] {
-				seenScope[row.AssignmentID][key] = true
-				switch row.Kind.String {
-				case "farm":
-					g.Farms = append(g.Farms, row.ScopeCode.String)
-				case "warehouse":
-					g.Warehouses = append(g.Warehouses, row.ScopeCode.String)
-				}
+		perms := row.Permissions
+		slices.SortStableFunc(perms, func(a, b string) int {
+			ia, ib := slices.Index(catalogue, a), slices.Index(catalogue, b)
+			switch {
+			case ia < ib:
+				return -1
+			case ia > ib:
+				return 1
+			default:
+				return 0
 			}
-		}
-	}
-	for i := range grants {
-		grants[i].Permissions = orderByCatalogue(grants[i].Permissions)
-		if grants[i].Farms == nil {
-			grants[i].Farms = []string{}
-		}
-		if grants[i].Warehouses == nil {
-			grants[i].Warehouses = []string{}
-		}
-	}
-	if grants == nil {
-		grants = []domain.Grant{}
+		})
+		grants = append(grants, domain.Grant{
+			Assignment: domain.Assignment{
+				RoleCode:   row.RoleCode,
+				Farms:      row.Farms,
+				Warehouses: row.Warehouses,
+			},
+			RoleName:    row.RoleName,
+			Permissions: perms,
+		})
 	}
 	return grants, nil
 }
@@ -116,29 +95,9 @@ func (r *AssignmentRepo) Replace(ctx context.Context, accountID uuid.UUID, assig
 	return nil
 }
 
-// orderByCatalogue sắp mã quyền theo danh mục domain.Permissions() qua RestoreRole (mã ngoài danh mục xếp cuối, giữ thứ tự tương đối).
-func orderByCatalogue(codes []string) []string {
-	rank := make(map[string]int, len(domain.Permissions()))
-	for i, code := range domain.Permissions() {
-		rank[code] = i
-	}
-	out := append([]string(nil), codes...)
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && rankOf(rank, out[j]) < rankOf(rank, out[j-1]); j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
-	return out
-}
-
-func rankOf(rank map[string]int, code string) int {
-	if v, ok := rank[code]; ok {
-		return v
-	}
-	return len(rank) + 1
-}
-
 // ActiveOwners đếm chủ shop đang hoạt động: tài khoản staff trạng thái active có phân công owner toàn hệ thống.
+// Phải gọi AccountRepository.LockOwnerCreation trước đó trong cùng transaction, nếu không hai transaction
+// cùng gỡ owner của nhau có thể cùng đọc số cũ và để lại 0 chủ shop.
 func (r *AssignmentRepo) ActiveOwners(ctx context.Context) (int, error) {
 	n, err := queries(ctx).CountActiveOwners(ctx)
 	if err != nil {
