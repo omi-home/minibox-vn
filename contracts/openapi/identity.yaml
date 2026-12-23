@@ -696,8 +696,7 @@ components:
       properties:
         displayName:
           type: string
-          minLength: 1
-          maxLength: 100
+          maxLength: 1024
         email:
           type: string
           minLength: 1

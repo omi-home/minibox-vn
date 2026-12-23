@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"uuid"
 
@@ -305,14 +308,62 @@ func (e *env) auditCount(t *testing.T, action string) int {
 	return n
 }
 
+// scopedGrants đọc toàn bộ phân công của Ánh trực tiếp qua pool thành
+// domain.Grant, để kiểm không đổi sau PUT bị chặn. Actor bị chặn cũng thiếu
+// quyền đọc nhân viên nên không gọi GET /staff/{id} được trong hai test này.
+func (e *env) scopedGrants(t *testing.T, scopedID uuid.UUID) []domain.Grant {
+	t.Helper()
+	ctx := context.Background()
+	var grants []domain.Grant
+	err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
+		var err error
+		grants, err = store.NewAssignmentRepo().Grants(ctx, scopedID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("đọc phân công Ánh: %v", err)
+	}
+	return grants
+}
+
+// wantScopedGrants kiểm grants của Ánh giữ đúng hai phân công seed.
+func wantScopedGrants(t *testing.T, grants []domain.Grant) {
+	t.Helper()
+	if len(grants) != 2 {
+		t.Fatalf("grants = %+v, muốn 2 phân công", grants)
+	}
+	byRole := map[string]domain.Grant{}
+	for _, g := range grants {
+		byRole[g.RoleCode] = g
+	}
+	warehouse, ok := byRole["warehouse"]
+	if !ok {
+		t.Fatalf("thiếu warehouse trong %+v", grants)
+	}
+	if !slices.Equal(warehouse.Warehouses, []string{"kho-hn", "kho-hcm"}) || len(warehouse.Farms) != 0 {
+		t.Errorf("warehouse = %+v, muốn warehouses [kho-hn kho-hcm], farms rỗng", warehouse.Assignment)
+	}
+	technical, ok := byRole["technical"]
+	if !ok {
+		t.Fatalf("thiếu technical trong %+v", grants)
+	}
+	if !slices.Equal(technical.Farms, []string{"farm-01"}) || len(technical.Warehouses) != 0 {
+		t.Errorf("technical = %+v, muốn farms [farm-01], warehouses rỗng", technical.Assignment)
+	}
+}
+
 // accountByEmailNorm đọc status và version của tài khoản theo email chuẩn
-// hóa; n là số tài khoản khớp.
+// hóa; n là số tài khoản khớp. Chỉ pgx.ErrNoRows mới trả n=0; lỗi DB khác
+// làm test hỏng ngay.
 func (e *env) accountByEmailNorm(t *testing.T, norm string) (status string, version int, n int) {
 	t.Helper()
 	err := e.pool.QueryRow(context.Background(),
 		`SELECT status, version FROM account WHERE email_normalized = $1`, norm).Scan(&status, &version)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", 0, 0
+	}
+	if err != nil {
+		t.Fatalf("đọc tài khoản %s: %v", norm, err)
 	}
 	return status, version, 1
 }
@@ -378,6 +429,28 @@ func wantAssignments(t *testing.T, item map[string]any, want []map[string]any) {
 		}
 		if got := wantStringSlice(t, map[string]any{"x": a["warehouses"]}, "x"); !slices.Equal(got, w["warehouses"].([]string)) {
 			t.Errorf("%s.warehouses = %v, muốn %v", code, got, w["warehouses"])
+		}
+	}
+}
+
+// insertCustomRole thêm một vai trò tùy chỉnh với tập quyền toàn hệ thống
+// cho trước qua SQL trực tiếp, chưa giao cho ai.
+func (e *env) insertCustomRole(t *testing.T, code, name string, position int, perms []string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	roleID := uuid.NewV7()
+	if _, err := e.pool.Exec(ctx, `
+		INSERT INTO role (id, code, name, description, limitation, position, version, created_at, updated_at)
+		VALUES ($1, $2, $3, 'Vai trò dùng trong test phân công.', 'Chỉ dùng trong test.', $4, 1, $5, $5)`,
+		roleID, code, name, position, now); err != nil {
+		t.Fatalf("tạo vai trò %s: %v", code, err)
+	}
+	for _, p := range perms {
+		if _, err := e.pool.Exec(ctx, `
+			INSERT INTO role_permission (id, role_id, permission_code, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $4)`, uuid.NewV7(), roleID, p, now); err != nil {
+			t.Fatalf("cấp quyền %s cho %s: %v", p, code, err)
 		}
 	}
 }
@@ -541,14 +614,7 @@ func TestStaffWriteStaleAuthTimeIs401AndWritesNothing(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("GET nhân viên Ánh sau khi bị chặn: %d %s", r.status, r.body)
 	}
-	item := r.json(t)
-	if item["version"] != float64(7) {
-		t.Errorf("version Ánh = %v, muốn giữ 7", item["version"])
-	}
-	wantAssignments(t, item, []map[string]any{
-		{"roleCode": "warehouse", "farms": []string{}, "warehouses": []string{"kho-hn", "kho-hcm"}},
-		{"roleCode": "technical", "farms": []string{"farm-01"}, "warehouses": []string{}},
-	})
+	wantScopedStaff(t, r.json(t), scopedID)
 }
 
 // TestStaffWriteStaleVersionIs409 kiểm version cũ (6 thay vì 7) bị chặn 409
@@ -573,21 +639,14 @@ func TestStaffWriteStaleVersionIs409(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("GET nhân viên Ánh sau 409: %d %s", r.status, r.body)
 	}
-	item := r.json(t)
-	if item["version"] != float64(7) {
-		t.Errorf("version Ánh = %v, muốn giữ 7", item["version"])
-	}
-	wantAssignments(t, item, []map[string]any{
-		{"roleCode": "warehouse", "farms": []string{}, "warehouses": []string{"kho-hn", "kho-hcm"}},
-		{"roleCode": "technical", "farms": []string{"farm-01"}, "warehouses": []string{}},
-	})
+	wantScopedStaff(t, r.json(t), scopedID)
 }
 
 // TestStaffWriteAssignmentsNeedAssignmentManage kiểm chỉ có
 // identity.staff.manage mà gửi phân công khác rỗng thì createStaff bị chặn
 // 403 forbidden và không tạo gì, còn gửi phân công rỗng thì thành công;
-// changeAssignments cũng bị chặn 403 ở route rừng vì thiếu
-// identity.assignment.manage.
+// changeAssignments cũng bị chặn 403 ở guard của route vì thiếu
+// identity.assignment.manage, kèm không đổi version hay phân công.
 func TestStaffWriteAssignmentsNeedAssignmentManage(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
@@ -626,6 +685,109 @@ func TestStaffWriteAssignmentsNeedAssignmentManage(t *testing.T) {
 	wantProblem(t, r, http.StatusForbidden, "forbidden")
 	if got := e.auditCount(t, "assignment_changed"); got != 0 {
 		t.Errorf("assignment_changed = %d, muốn 0 khi thiếu assignment.manage", got)
+	}
+	// Bị chặn 403 ở guard: Ánh giữ nguyên version 7 và hai phân công cũ.
+	// Actor thiếu cả staff.read nên đọc trạng thái qua pool/repo, không qua GET.
+	var status string
+	var version int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
+		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
+	}
+	if status != "active" || version != 7 {
+		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
+	}
+	wantScopedGrants(t, e.scopedGrants(t, scopedID))
+}
+
+// TestStaffWriteScopedAssignmentManageIs403 kiểm người có
+// identity.staff.manage toàn hệ thống nhưng identity.assignment.manage chỉ
+// ở wh:kho-hn: POST kèm phân công và PUT đều trả 403 forbidden ở phạm vi
+// toàn hệ thống, không tạo tài khoản, không đổi Ánh, không ghi nhật ký.
+func TestStaffWriteScopedAssignmentManageIs403(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	// Hai vai trò tùy chỉnh, mỗi vai trò giao đúng một lần cho chủ shop:
+	// staff-create có mỗi staff.manage toàn hệ thống; assign-scoped có mỗi
+	// assignment.manage nhưng chỉ giao theo kho-hn nên quyền nằm ở
+	// wh:kho-hn, không ở "*".
+	e.grantCustomRole(t, "staff-create", "Tạo nhân viên", 12, []string{domain.PermStaffManage})
+	e.insertCustomRole(t, "assign-scoped", "Phân công theo kho", 13, []string{domain.PermAssignmentManage})
+	e.replaceOwnerAssignments(t,
+		domain.Assignment{RoleCode: "staff-create"},
+		domain.Assignment{RoleCode: "assign-scoped", Warehouses: []string{"kho-hn"}},
+	)
+	scopedID := e.seedScopedStaff(t)
+	mfaAccess, _ := e.loginMFA(t)
+
+	r := e.doJSON(t, http.MethodPost, "/staff", mfaAccess, map[string]any{
+		"displayName": "Đức Anh",
+		"email":       "duc-scoped@minibox.vn",
+		"assignments": []map[string]any{assignmentJSON("warehouse", []string{}, []string{"kho-hn"})},
+	})
+	wantProblem(t, r, http.StatusForbidden, "forbidden")
+	if _, _, n := e.accountByEmailNorm(t, "duc-scoped@minibox.vn"); n != 0 {
+		t.Errorf("tài khoản bị tạo dù assignment.manage chỉ ở kho-hn: %d", n)
+	}
+	if got := e.auditCount(t, "staff_created"); got != 0 {
+		t.Errorf("staff_created = %d, muốn 0 khi assignment.manage chỉ ở kho-hn", got)
+	}
+
+	r = e.doJSON(t, http.MethodPut, "/staff/"+scopedID.String()+"/assignments", mfaAccess, map[string]any{
+		"version":     7,
+		"assignments": []map[string]any{assignmentJSON("sales", []string{}, []string{})},
+	})
+	wantProblem(t, r, http.StatusForbidden, "forbidden")
+	if got := e.auditCount(t, "assignment_changed"); got != 0 {
+		t.Errorf("assignment_changed = %d, muốn 0 khi assignment.manage chỉ ở kho-hn", got)
+	}
+	var status string
+	var version int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
+		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
+	}
+	if status != "active" || version != 7 {
+		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
+	}
+	wantScopedGrants(t, e.scopedGrants(t, scopedID))
+}
+
+// TestStaffWriteInvalidDisplayName kiểm tên rỗng và tên 101 ký tự đều bị
+// domain trả 400 display_name_invalid (không phải invalid_request của hợp
+// đồng), không tạo tài khoản và không ghi nhật ký.
+func TestStaffWriteInvalidDisplayName(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+
+	for _, tc := range []struct {
+		name string
+		disp string
+	}{
+		{"rỗng", ""},
+		{"101 ký tự", strings.Repeat("Đ", 101)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			email := "ten-loi-" + tc.name + "@minibox.vn"
+			if tc.name == "rỗng" {
+				email = "ten-rong@minibox.vn"
+			} else {
+				email = "ten-dai@minibox.vn"
+			}
+			r := e.doJSON(t, http.MethodPost, "/staff", mfaAccess, map[string]any{
+				"displayName": tc.disp,
+				"email":       email,
+				"assignments": []map[string]any{},
+			})
+			wantProblem(t, r, http.StatusBadRequest, "display_name_invalid")
+			if _, _, n := e.accountByEmailNorm(t, email); n != 0 {
+				t.Errorf("tài khoản bị tạo dù tên %s không hợp lệ: %d", tc.name, n)
+			}
+		})
+	}
+	if got := e.auditCount(t, "staff_created"); got != 0 {
+		t.Errorf("staff_created = %d, muốn 0 khi tên không hợp lệ", got)
 	}
 }
 
