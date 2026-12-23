@@ -3,7 +3,10 @@ package store
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -16,9 +19,14 @@ var ErrSecretCipherKeySize = errors.New("store: khóa mã hóa secret phải đ�
 // ErrSecretCipherSealed báo bản mã hóa secret hỏng hoặc bị sửa.
 var ErrSecretCipherSealed = errors.New("store: bản mã hóa secret hỏng hoặc bị sửa")
 
+// digestInfo là context info khi dẫn khóa con cho Digest từ khóa gốc, tách riêng
+// khỏi khóa AES để lộ một nơi không lộ nơi còn lại.
+const digestInfo = "minibox recovery code"
+
 // SecretCipher mã hóa secret TOTP bằng AES-256-GCM với AAD là id tài khoản.
 type SecretCipher struct {
-	gcm cipher.AEAD
+	gcm       cipher.AEAD
+	digestKey []byte
 }
 
 // NewSecretCipher tạo SecretCipher từ khóa 32 byte; khóa khác 32 byte trả ErrSecretCipherKeySize.
@@ -34,7 +42,11 @@ func NewSecretCipher(key []byte) (*SecretCipher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: tạo bộ mã hóa secret: %w", err)
 	}
-	return &SecretCipher{gcm: gcm}, nil
+	digestKey, err := hkdf.Key(sha256.New, key, nil, digestInfo, 32)
+	if err != nil {
+		return nil, fmt.Errorf("store: dẫn khóa con cho mã khôi phục: %w", err)
+	}
+	return &SecretCipher{gcm: gcm, digestKey: digestKey}, nil
 }
 
 // Seal mã hóa plain bằng nonce ngẫu nhiên đặt ở đầu, AAD là id tài khoản dạng nhị phân.
@@ -56,4 +68,15 @@ func (c *SecretCipher) Open(sealed []byte, accountID uuid.UUID) ([]byte, error) 
 		return nil, fmt.Errorf("%w: %w", ErrSecretCipherSealed, err)
 	}
 	return plain, nil
+}
+
+// Digest trả băm có khóa 32 byte của value gắn với accountID: HMAC-SHA-256 bằng khóa con
+// riêng (HKDF từ khóa gốc, info digestInfo) trên accountID nối value. Cùng khóa, value và
+// accountID cho cùng kết quả, đổi một trong ba cho kết quả khác; không khóa thì dò được
+// vì value (mã khôi phục) chỉ có entropy thấp. Không dùng thẳng khóa AES.
+func (c *SecretCipher) Digest(value []byte, accountID uuid.UUID) []byte {
+	mac := hmac.New(sha256.New, c.digestKey)
+	mac.Write(accountID[:])
+	mac.Write(value)
+	return mac.Sum(nil)
 }

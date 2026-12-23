@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"testing"
 
 	"uuid"
@@ -88,5 +89,41 @@ func TestSecretCipherKeySize(t *testing.T) {
 	}
 	if _, err := store.NewSecretCipher(make([]byte, 32)); err != nil {
 		t.Errorf("NewSecretCipher(32 byte) lỗi: %v", err)
+	}
+}
+
+// TestSecretCipherDigest bắt lỗi Digest không khóa (chỉ SHA-256 của value,
+// dò được khi lộ bảng vì mã khôi phục chỉ có 40 bit), không xác định theo
+// (khóa, accountID, value), hoặc không cho ra 32 byte.
+func TestSecretCipherDigest(t *testing.T) {
+	key1 := bytes.Repeat([]byte{1}, 32)
+	key2 := bytes.Repeat([]byte{2}, 32)
+	c1 := mustSecretCipher(t, key1)
+	c1Again := mustSecretCipher(t, key1)
+	c2 := mustSecretCipher(t, key2)
+	accountID := uuid.NewV7()
+	otherAccountID := uuid.NewV7()
+	value := []byte("7KQ2-M9XD-hash-32-byte")
+	otherValue := []byte("khac-value-hash-32-byte")
+
+	got := c1.Digest(value, accountID)
+	if len(got) != 32 {
+		t.Fatalf("Digest dài %d byte, want 32", len(got))
+	}
+	if again := c1Again.Digest(value, accountID); !bytes.Equal(got, again) {
+		t.Fatalf("cùng khóa, value, accountID phải cho cùng kết quả: %x vs %x", got, again)
+	}
+	if other := c2.Digest(value, accountID); bytes.Equal(got, other) {
+		t.Fatal("đổi khóa phải cho kết quả khác")
+	}
+	if other := c1.Digest(value, otherAccountID); bytes.Equal(got, other) {
+		t.Fatal("đổi accountID phải cho kết quả khác")
+	}
+	if other := c1.Digest(otherValue, accountID); bytes.Equal(got, other) {
+		t.Fatal("đổi value phải cho kết quả khác")
+	}
+	sum := sha256.Sum256(value)
+	if bytes.Equal(got, sum[:]) {
+		t.Fatal("Digest không được bằng SHA-256 của value (dò được khi lộ bảng)")
 	}
 }
