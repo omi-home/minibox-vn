@@ -72,6 +72,10 @@ type Deps struct {
 	LockStaff *command.LockStaff
 	// ResetStaff là use case cấp lại link kích hoạt cho nhân viên.
 	ResetStaff *command.ResetStaff
+	// Roles là use case đọc vai trò và người giữ vai trò.
+	Roles *query.Roles
+	// ChangeRole là use case sửa tập quyền của một vai trò.
+	ChangeRole *command.ChangeRole
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }

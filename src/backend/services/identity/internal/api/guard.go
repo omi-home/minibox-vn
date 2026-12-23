@@ -43,6 +43,9 @@ var routes = map[string]access{
 	"LockStaff":         {permission: domain.PermStaffManage, stepUp: true},
 	"UnlockStaff":       {permission: domain.PermStaffManage, stepUp: true},
 	"ResetStaff":        {permission: domain.PermStaffManage, stepUp: true},
+	"ListRoles":         {permission: domain.PermRoleRead},
+	"GetRole":           {permission: domain.PermRoleRead},
+	"ChangeRole":        {permission: domain.PermRoleManage, stepUp: true},
 }
 
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")

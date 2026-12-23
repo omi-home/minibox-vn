@@ -93,6 +93,15 @@ type ChangePasswordRequest struct {
 	RefreshToken    string `json:"refreshToken"`
 }
 
+// ChangeRoleRequest defines model for ChangeRoleRequest.
+type ChangeRoleRequest struct {
+	// Permissions Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục.
+	Permissions []string `json:"permissions"`
+
+	// Version Version vai trò đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+	Version int `json:"version"`
+}
+
 // ConfirmMFARequest defines model for ConfirmMFARequest.
 type ConfirmMFARequest struct {
 	Code         string `json:"code"`
@@ -179,6 +188,43 @@ type Problem struct {
 // RefreshRequest defines model for RefreshRequest.
 type RefreshRequest struct {
 	RefreshToken string `json:"refreshToken"`
+}
+
+// Role defines model for Role.
+type Role struct {
+	Code        string `json:"code"`
+	Description string `json:"description"`
+
+	// HolderCount Số phân công đang giữ vai trò.
+	HolderCount int `json:"holderCount"`
+
+	// Holders Người đang giữ vai trò kèm phạm vi đã giao; ở danh sách luôn rỗng.
+	Holders    []RoleHolder `json:"holders"`
+	Limitation string       `json:"limitation"`
+	Name       string       `json:"name"`
+
+	// Permissions Tập mã quyền hiện tại, đã sắp theo danh mục.
+	Permissions []string `json:"permissions"`
+
+	// Version Số phiên bản để khóa lạc quan khi sửa quyền.
+	Version int `json:"version"`
+}
+
+// RoleHolder defines model for RoleHolder.
+type RoleHolder struct {
+	DisplayName string `json:"displayName"`
+
+	// Farms Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+	Farms []string           `json:"farms"`
+	Id    openapi_types.UUID `json:"id"`
+
+	// Warehouses Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+	Warehouses []string `json:"warehouses"`
+}
+
+// RoleList defines model for RoleList.
+type RoleList struct {
+	Items []Role `json:"items"`
 }
 
 // Staff defines model for Staff.
@@ -275,6 +321,9 @@ type RefreshJSONRequestBody = RefreshRequest
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = ChangePasswordRequest
 
+// ChangeRoleJSONRequestBody defines body for ChangeRole for application/json ContentType.
+type ChangeRoleJSONRequestBody = ChangeRoleRequest
+
 // CreateStaffJSONRequestBody defines body for CreateStaff for application/json ContentType.
 type CreateStaffJSONRequestBody = CreateStaffRequest
 
@@ -310,6 +359,15 @@ type ServerInterface interface {
 	// ChangePassword Đổi mật khẩu của chính người dùng; cần phiên đã qua MFA.
 	// (POST /me/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// ListRoles Danh sách vai trò; cần quyền identity.role.read ở phạm vi toàn hệ thống.
+	// (GET /roles)
+	ListRoles(w http.ResponseWriter, r *http.Request)
+	// GetRole Chi tiết một vai trò kèm người giữ; cần quyền identity.role.read ở phạm vi toàn hệ thống.
+	// (GET /roles/{code})
+	GetRole(w http.ResponseWriter, r *http.Request, code string)
+	// ChangeRole Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	// (PUT /roles/{code}/permissions)
+	ChangeRole(w http.ResponseWriter, r *http.Request, code string)
 	// ListStaff Danh sách nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	// (GET /staff)
 	ListStaff(w http.ResponseWriter, r *http.Request)
@@ -486,6 +544,72 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRoles operation middleware
+func (siw *ServerInterfaceWrapper) ListRoles(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRoles(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRole operation middleware
+func (siw *ServerInterfaceWrapper) GetRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "code" -------------
+	var code string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "code", r.PathValue("code"), &code, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRole(w, r, code)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeRole operation middleware
+func (siw *ServerInterfaceWrapper) ChangeRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "code" -------------
+	var code string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "code", r.PathValue("code"), &code, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "code", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeRole(w, r, code)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -789,6 +913,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/staff/{id}/lock", wrapper.LockStaff)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/staff/{id}/unlock", wrapper.UnlockStaff)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/staff/{id}/activation-link", wrapper.ResetStaff)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/roles", wrapper.ListRoles)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/roles/{code}", wrapper.GetRole)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/roles/{code}/permissions", wrapper.ChangeRole)
 
 	return m
 }
@@ -1428,6 +1555,222 @@ func (response ChangePassword429ApplicationProblemPlusJSONResponse) VisitChangeP
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRolesRequestObject struct {
+}
+
+type ListRolesResponseObject interface {
+	VisitListRolesResponse(w http.ResponseWriter) error
+}
+
+type ListRoles200JSONResponse RoleList
+
+func (response ListRoles200JSONResponse) VisitListRolesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRoles401ApplicationProblemPlusJSONResponse Problem
+
+func (response ListRoles401ApplicationProblemPlusJSONResponse) VisitListRolesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRoles403ApplicationProblemPlusJSONResponse Problem
+
+func (response ListRoles403ApplicationProblemPlusJSONResponse) VisitListRolesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRoleRequestObject struct {
+	Code string `json:"code"`
+}
+
+type GetRoleResponseObject interface {
+	VisitGetRoleResponse(w http.ResponseWriter) error
+}
+
+type GetRole200JSONResponse Role
+
+func (response GetRole200JSONResponse) VisitGetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRole401ApplicationProblemPlusJSONResponse Problem
+
+func (response GetRole401ApplicationProblemPlusJSONResponse) VisitGetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRole403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetRole403ApplicationProblemPlusJSONResponse) VisitGetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRole404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetRole404ApplicationProblemPlusJSONResponse) VisitGetRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRoleRequestObject struct {
+	Code string `json:"code"`
+	Body *ChangeRoleJSONRequestBody
+}
+
+type ChangeRoleResponseObject interface {
+	VisitChangeRoleResponse(w http.ResponseWriter) error
+}
+
+type ChangeRole204Response struct {
+}
+
+func (response ChangeRole204Response) VisitChangeRoleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ChangeRole400ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeRole400ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRole401ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeRole401ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRole403ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeRole403ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRole404ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeRole404ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRole409ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeRole409ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeRole413ApplicationProblemPlusJSONResponse struct {
+	RequestTooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeRole413ApplicationProblemPlusJSONResponse) VisitChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.RequestTooLargeApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2105,6 +2448,15 @@ type StrictServerInterface interface {
 	// ChangePassword Đổi mật khẩu của chính người dùng; cần phiên đã qua MFA.
 	// (POST /me/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// ListRoles Danh sách vai trò; cần quyền identity.role.read ở phạm vi toàn hệ thống.
+	// (GET /roles)
+	ListRoles(ctx context.Context, request ListRolesRequestObject) (ListRolesResponseObject, error)
+	// GetRole Chi tiết một vai trò kèm người giữ; cần quyền identity.role.read ở phạm vi toàn hệ thống.
+	// (GET /roles/{code})
+	GetRole(ctx context.Context, request GetRoleRequestObject) (GetRoleResponseObject, error)
+	// ChangeRole Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+	// (PUT /roles/{code}/permissions)
+	ChangeRole(ctx context.Context, request ChangeRoleRequestObject) (ChangeRoleResponseObject, error)
 	// ListStaff Danh sách nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	// (GET /staff)
 	ListStaff(ctx context.Context, request ListStaffRequestObject) (ListStaffResponseObject, error)
@@ -2437,6 +2789,89 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// ListRoles operation middleware
+func (sh *strictHandler) ListRoles(w http.ResponseWriter, r *http.Request) {
+	var request ListRolesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListRoles(ctx, request.(ListRolesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRoles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRolesResponseObject); ok {
+		if err := validResponse.VisitListRolesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRole operation middleware
+func (sh *strictHandler) GetRole(w http.ResponseWriter, r *http.Request, code string) {
+	var request GetRoleRequestObject
+
+	request.Code = code
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRole(ctx, request.(GetRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRoleResponseObject); ok {
+		if err := validResponse.VisitGetRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeRole operation middleware
+func (sh *strictHandler) ChangeRole(w http.ResponseWriter, r *http.Request, code string) {
+	var request ChangeRoleRequestObject
+
+	request.Code = code
+
+	var body ChangeRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ChangeRole(ctx, request.(ChangeRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeRoleResponseObject); ok {
+		if err := validResponse.VisitChangeRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListStaff operation middleware
 func (sh *strictHandler) ListStaff(w http.ResponseWriter, r *http.Request) {
 	var request ListStaffRequestObject
@@ -2634,70 +3069,77 @@ func (sh *strictHandler) UnlockStaff(w http.ResponseWriter, r *http.Request, id 
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"2UNQ/IwQeS23iXOE5Z2dfw4A",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
