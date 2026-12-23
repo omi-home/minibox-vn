@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: identity
-  version: 1.0.0
+  version: 2.0.0
   description: Hợp đồng API của dịch vụ identity (tài khoản và phiên đăng nhập).
 paths:
   /auth/activate:
