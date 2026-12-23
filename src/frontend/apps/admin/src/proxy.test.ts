@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { config, proxy, sessionCookieOf } from "./proxy";
+import { config, gate, proxy, sessionCookieOf } from "./proxy";
 
 const ORIGIN = "https://admin.minibox.test";
 const BFF = "http://bff-admin:8080";
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 const page = (path: string, init: ConstructorParameters<typeof NextRequest>[1] = { headers: { cookie: "__Host-minibox_admin=old" } }) => new NextRequest(ORIGIN + path, init);
-const session = (state: "anonymous" | "signed_in", setCookie?: string) =>
+const session = (state: "anonymous" | "signed_in" | "mfa_required" | "mfa_setup_required", setCookie?: string) =>
   new Response(JSON.stringify({ state }), { headers: { "content-type": "application/json", ...(setCookie ? { "set-cookie": setCookie } : {}) } });
 const location = (response: Response) => response.headers.get("location")?.replace(ORIGIN, "") ?? null;
 const go = async (path: string, response: Response) => {
@@ -43,6 +43,59 @@ test("đã đăng nhập vào /login thì về /, vào / được", async () => 
 test("/activate luôn vào được dù đã đăng nhập hay chưa", async () => {
   expect(await go("/activate", session("anonymous"))).toBeNull();
   expect(await go("/activate", session("signed_in"))).toBeNull();
+  // task trước có /activate kèm tiền tố là lỗi thật, giữ cho mọi độ dài
+  expect(gate("/activate", "mfa_required")).toBeUndefined();
+  expect(gate("/activate", "mfa_setup_required")).toBeUndefined();
+});
+
+test("mfa_required: mọi trang trừ /mfa và /activate thì về /mfa", async () => {
+  for (const path of ["/", "/orders", "/login", "/mfa/setup"]) {
+    expect(await go(path, session("mfa_required")), path).toBe("/mfa");
+    expect(gate(path, "mfa_required"), path).toBe("/mfa");
+  }
+  expect(await go("/mfa", session("mfa_required"))).toBeNull();
+  expect(await go("/activate", session("mfa_required"))).toBeNull();
+  expect(gate("/mfa", "mfa_required")).toBeUndefined();
+  expect(gate("/api/anything", "mfa_required")).toBeUndefined();
+});
+
+test("mfa_setup_required: về /mfa/setup trừ /mfa/setup và /activate", async () => {
+  for (const path of ["/", "/orders", "/login", "/mfa"]) {
+    expect(await go(path, session("mfa_setup_required")), path).toBe("/mfa/setup");
+    expect(gate(path, "mfa_setup_required"), path).toBe("/mfa/setup");
+  }
+  expect(await go("/mfa/setup", session("mfa_setup_required"))).toBeNull();
+  expect(await go("/activate", session("mfa_setup_required"))).toBeNull();
+  expect(gate("/mfa/setup", "mfa_setup_required")).toBeUndefined();
+});
+
+test("signed_in vào /login hoặc /mfa thì về /, vào /mfa/setup được ở lại", async () => {
+  expect(await go("/mfa", session("signed_in"))).toBe("/");
+  expect(await go("/mfa/setup", session("signed_in"))).toBeNull();
+  expect(gate("/mfa", "signed_in")).toBe("/");
+  expect(gate("/mfa/setup", "signed_in")).toBeUndefined();
+  expect(gate("/login", "signed_in")).toBe("/");
+});
+
+test("anonymous vào /mfa hoặc /mfa/setup thì về /login", async () => {
+  expect(await go("/mfa", session("anonymous"))).toBe("/login");
+  expect(await go("/mfa/setup", session("anonymous"))).toBe("/login");
+  expect(gate("/mfa", "anonymous")).toBe("/login");
+  expect(gate("/mfa/setup", "anonymous")).toBe("/login");
+});
+
+test("BFF lỗi thì không chuyển trang với mọi trạng thái MFA chờ", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ code: "service_unavailable" }, { status: 503 }));
+  expect(location(await proxy(page("/mfa")))).toBeNull();
+  fetchMock.mockResolvedValueOnce(Response.json({ code: "service_unavailable" }, { status: 503 }));
+  expect(location(await proxy(page("/mfa/setup")))).toBeNull();
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+  expect(location(await proxy(page("/")))).toBeNull();
+  // state lạ từ BFF bị coi là unknown, không chuyển
+  expect(await go("/", new Response(JSON.stringify({ state: "bogus" }), { headers: { "content-type": "application/json" } }))).toBeNull();
+  expect(gate("/", "unknown")).toBeUndefined();
+  expect(gate("/mfa", "unknown")).toBeUndefined();
+  expect(gate("/mfa/setup", "unknown")).toBeUndefined();
 });
 
 test("BFF lỗi mạng hoặc 5xx thì không chuyển về /login", async () => {

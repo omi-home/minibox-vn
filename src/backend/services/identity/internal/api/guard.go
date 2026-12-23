@@ -9,6 +9,7 @@ import (
 	"minibox/pkg/authn"
 	"minibox/pkg/authz"
 	"minibox/services/identity/internal/api/gen"
+	"minibox/services/identity/internal/domain"
 )
 
 // access là điều kiện để gọi một route. Giá trị rỗng nghĩa là cần token và MFA.
@@ -35,6 +36,8 @@ var routes = map[string]access{
 	"VerifyMfa":      {public: true},
 	"GetMe":          {preMFA: true},
 	"ChangePassword": {},
+	"ListStaff":      {permission: domain.PermStaffRead},
+	"GetStaff":       {permission: domain.PermStaffRead},
 }
 
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")
