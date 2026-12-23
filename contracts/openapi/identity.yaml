@@ -248,6 +248,47 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /me/password:
+    post:
+      operationId: changePassword
+      summary: Đổi mật khẩu của chính người dùng; cần phiên đã qua MFA.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: Đã đổi mật khẩu; phiên hiện tại còn dùng được, phiên khác bị thu hồi.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mật khẩu mới không hợp lệ (`password_too_short`, `password_too_long`, `password_too_common`) hoặc mật khẩu hiện tại sai (`current_password_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc phiên đã hết hạn (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử mật khẩu hiện tại sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   responses:
     InvalidRequest:
@@ -363,7 +404,7 @@ components:
           format: date-time
     Me:
       type: object
-      required: [id, email, displayName, kind]
+      required: [id, email, displayName, kind, mfaEnabled, mfaVerified, permissions, roles]
       properties:
         id:
           type: string
@@ -375,6 +416,57 @@ components:
         kind:
           type: string
           enum: [customer, staff]
+        mfaEnabled:
+          type: boolean
+          description: Tài khoản đã đăng ký và xác nhận MFA hay chưa.
+        mfaVerified:
+          type: boolean
+          description: Access token của phiên hiện tại đã qua MFA hay chưa (amr chứa mfa).
+        permissions:
+          type: array
+          description: Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token; rỗng khi phiên chưa qua MFA.
+          items:
+            type: string
+        roles:
+          type: array
+          description: Các phân công vai trò của tài khoản kèm phạm vi.
+          items:
+            $ref: "#/components/schemas/MeRole"
+    MeRole:
+      type: object
+      required: [code, name, farms, warehouses]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; rỗng nghĩa là toàn hệ thống.
+          items:
+            type: string
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken, currentPassword, newPassword]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        newPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
     Problem:
       type: object
       description: Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.

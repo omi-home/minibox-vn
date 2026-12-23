@@ -129,17 +129,18 @@ func setup(t *testing.T) *env {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	h := api.NewHandler(api.Deps{
-		Verifier:   authn.NewVerifierWithKeys(issuer, "minibox", signer),
-		Keys:       signer,
-		Activate:   command.NewActivate(tx, accounts, hasher, clock),
-		Login:      login,
-		Refresh:    command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
-		Logout:     command.NewLogout(tx, sessions, clock),
-		Me:         query.NewMe(tx, accounts, mfa, assignments),
-		EnrollMFA:  command.NewEnrollMFA(tx, accounts, mfa, clock),
-		ConfirmMFA: command.NewConfirmMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
-		VerifyMFA:  command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
-		Ping:       pool.Ping,
+		Verifier:       authn.NewVerifierWithKeys(issuer, "minibox", signer),
+		Keys:           signer,
+		Activate:       command.NewActivate(tx, accounts, hasher, clock),
+		Login:          login,
+		Refresh:        command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
+		Logout:         command.NewLogout(tx, sessions, clock),
+		Me:             query.NewMe(tx, accounts, mfa, assignments),
+		EnrollMFA:      command.NewEnrollMFA(tx, accounts, mfa, clock),
+		ConfirmMFA:     command.NewConfirmMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
+		VerifyMFA:      command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
+		ChangePassword: command.NewChangePassword(tx, accounts, sessions, hasher, limiter, audit.Writer{}, clock),
+		Ping:           pool.Ping,
 	})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)

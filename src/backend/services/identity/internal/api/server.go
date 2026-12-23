@@ -11,11 +11,9 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	middleware "github.com/oapi-codegen/nethttp-middleware"
-	"github.com/oapi-codegen/runtime/types"
 
 	"minibox/pkg/apperr"
 	"minibox/pkg/authn"
-	"minibox/pkg/currentuser"
 	"minibox/pkg/httpx"
 	"minibox/services/identity/internal/api/gen"
 	"minibox/services/identity/internal/app"
@@ -62,6 +60,8 @@ type Deps struct {
 	ConfirmMFA *command.ConfirmMFA
 	// VerifyMFA là use case xác minh MFA khi đăng nhập hoặc xác thực lại.
 	VerifyMFA *command.VerifyMFA
+	// ChangePassword là use case đổi mật khẩu của chính người dùng.
+	ChangePassword *command.ChangePassword
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }
@@ -215,17 +215,4 @@ func (s *server) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.L
 		return nil, err
 	}
 	return gen.Logout204Response{}, nil
-}
-
-// GetMe trả hồ sơ của người dùng trong access token.
-func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
-	u, ok := currentuser.From(ctx)
-	if !ok {
-		return nil, apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
-	}
-	m, err := s.deps.Me.Handle(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	return gen.GetMe200JSONResponse{Id: types.UUID(m.ID), Email: m.Email, DisplayName: m.DisplayName, Kind: gen.MeKind(m.Kind)}, nil
 }
