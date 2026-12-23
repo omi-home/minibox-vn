@@ -154,6 +154,14 @@ func TestForwardRequiresSession(t *testing.T) {
 			t.Error("không được gọi identity khi refresh bị từ chối")
 		}
 	})
+	t.Run("refresh lỗi liên lạc: 503 không đụng cookie", func(t *testing.T) {
+		s, f, codec := newForwardServer(t)
+		f.set("POST /auth/refresh", failing)
+		d := staleData()
+		res := forwardDo(t, s, codec, &d, callMe(s), writeMe)
+		wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+		wantNoSetCookie(t, res)
+	})
 }
 
 func TestForwardRefreshKeepsNewCookieWhenLaterStepFails(t *testing.T) {
@@ -316,6 +324,17 @@ func TestForwardBodyLimitAndSuccess(t *testing.T) {
 		if me.Email != "chu@minibox.vn" {
 			t.Errorf("me = %+v", me)
 		}
+		wantNoSetCookie(t, res)
+	})
+	t.Run("200 body không phải JSON: write lỗi thành 503", func(t *testing.T) {
+		s, f, codec := newForwardServer(t)
+		f.set("GET /me", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `không phải json`)
+		})
+		d := freshData()
+		res := forwardDo(t, s, codec, &d, callMe(s), writeMe)
+		wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
 		wantNoSetCookie(t, res)
 	})
 	t.Run("body vượt 1 MiB bị chặn trước write", func(t *testing.T) {
