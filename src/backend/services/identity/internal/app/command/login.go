@@ -128,7 +128,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		}
 	}
 
-	l.reset(ctx, app.PasswordSubject(normalizeIdentifier(in.Identifier)))
+	l.reset(ctx, accountSubject)
 	if needsRehash {
 		l.rehash(ctx, acc.ID(), hash, in.Password)
 	}
@@ -143,6 +143,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 func (l *Login) reserve(ctx context.Context, now time.Time, account app.AttemptSubject, address string) error {
 	return l.tx.Do(ctx, func(ctx context.Context) error {
 		if address != "" {
+			// shortcut: loạt request song song từ một IP có thể vượt ngưỡng 50, giữ chỗ theo IP khi thấy bị dò nhiều email.
 			if err := l.limiter.Check(ctx, now, app.AddressSubject(address)); err != nil {
 				return err
 			}

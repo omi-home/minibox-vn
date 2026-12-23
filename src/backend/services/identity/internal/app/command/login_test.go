@@ -644,20 +644,11 @@ func TestLoginCommitsAttemptCounter(t *testing.T) {
 	}
 }
 
-// loadHasher đếm số lần Verify để kiểm song song 20 lần sai không vượt qua giới hạn.
-type loadHasher struct{ verifies atomic.Int32 }
-
-func (h *loadHasher) Hash(_ context.Context, _ string) (string, error) { return "cur$x", nil }
-func (h *loadHasher) Verify(_ context.Context, _, _ string) (bool, bool, error) {
-	h.verifies.Add(1)
-	return false, false, nil
-}
-
 func TestLoginParallelWrongGuessesBoundedVerify(t *testing.T) {
 	e := newSessionEnv(t)
 	ctx := context.Background()
 	accounts := store.NewAccountRepo(e.pool)
-	hasher := &loadHasher{}
+	hasher := &fakeHasher{}
 	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), hasher,
 		&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo())
 	if err != nil {
