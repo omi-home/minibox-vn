@@ -87,7 +87,7 @@ type RefreshSession struct {
 	CreatedAt pgtype.Timestamptz
 	// Thời điểm sửa gần nhất.
 	UpdatedAt pgtype.Timestamptz
-	// Chuỗi xác thực của phiên; phiên trước MFA chỉ có 32 (mật khẩu).
+	// Phương thức xác thực của phiên: pwd (mật khẩu), mfa (mã hai lớp).
 	AuthenticationMethods []string
 }
 

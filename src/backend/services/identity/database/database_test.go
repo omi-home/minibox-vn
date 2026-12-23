@@ -128,8 +128,8 @@ func TestSessionMethodsUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("đọc phiên sau nâng cấp: %v", err)
 	}
-	if !slices.Equal(methods, []string{"32"}) {
-		t.Errorf("authentication_methods = %v, muốn [32]", methods)
+	if !slices.Equal(methods, []string{"pwd"}) {
+		t.Errorf("authentication_methods = %v, muốn [pwd]", methods)
 	}
 	var gotAccount string
 	var stillActive bool

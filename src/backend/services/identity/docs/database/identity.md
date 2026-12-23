@@ -58,7 +58,7 @@ Phiên đăng nhập. `authenticated_at` và `last_refreshed_at` phục vụ h�
 | `expires_at` | timestamptz | hạn tuyệt đối |
 | `revoked_at` | timestamptz null | null khi còn hiệu lực |
 | `created_at`, `updated_at` | timestamptz | |
-| `authentication_methods` | text[] | chuỗi xác thực của phiên; mặc định `{32}` |
+| `authentication_methods` | text[] | phương thức xác thực của phiên (pwd, mfa); mặc định `{pwd}` |
 
 ## `refresh_token`
 
