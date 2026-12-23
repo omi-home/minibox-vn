@@ -171,12 +171,17 @@ func (s *server) Activate(w http.ResponseWriter, r *http.Request) {
 }
 
 // Login đăng nhập qua identity và giữ cặp token trong cookie phiên; response không chứa token.
+// Địa chỉ khách được gửi cho identity trong X-Client-Address để giới hạn theo địa chỉ.
 func (s *server) Login(w http.ResponseWriter, r *http.Request) {
 	var body gen.LoginRequest
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	resp, err := s.deps.Identity.Login(r.Context(), nil, identity.LoginJSONRequestBody{Identifier: body.Identifier, Password: body.Password})
+	var params *identity.LoginParams
+	if addr := clientAddress(r); addr != "" {
+		params = &identity.LoginParams{XClientAddress: &addr}
+	}
+	resp, err := s.deps.Identity.Login(r.Context(), params, identity.LoginJSONRequestBody{Identifier: body.Identifier, Password: body.Password})
 	if err != nil {
 		unavailable(w, r, err)
 		return

@@ -261,6 +261,15 @@ export interface operations {
             };
             403: components["responses"]["OriginRejected"];
             413: components["responses"]["RequestTooLarge"];
+            /** @description Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             503: components["responses"]["ServiceUnavailable"];
         };
     };

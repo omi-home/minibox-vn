@@ -73,6 +73,12 @@ paths:
           $ref: "#/components/responses/OriginRejected"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /api/auth/logout:
