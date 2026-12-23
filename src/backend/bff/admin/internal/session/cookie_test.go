@@ -2,8 +2,11 @@ package session
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,9 +146,104 @@ func TestNewCodecKeyLength(t *testing.T) {
 
 func TestWriteTooLarge(t *testing.T) {
 	d := testData()
-	d.AccessToken = strings.Repeat("a", 5000)
+	// Chuỗi ngẫu nhiên không nén được: kể cả đã nén vẫn vượt 4096 byte.
+	random := make([]byte, 5000)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	d.AccessToken = base64.RawURLEncoding.EncodeToString(random)
 	if err := newCodec(t, 1).Write(httptest.NewRecorder(), d); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+// randomScopeCode sinh mã phạm vi 40 ký tự ngẫu nhiên theo mẫu
+// ^[a-z0-9][a-z0-9-]{0,39}$.
+func randomScopeCode(t *testing.T) string {
+	t.Helper()
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	code := make([]byte, 40)
+	for i := range code {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code[i] = alphabet[n.Int64()]
+	}
+	return string(code)
+}
+
+// jwtWithPerms dựng access token JWT chứa perms gồm 50 phạm vi
+// wh:<mã 40 ký tự ngẫu nhiên>, mỗi phạm vi đủ 6 quyền.
+func jwtWithPerms(t *testing.T) string {
+	t.Helper()
+	allPerms := []string{
+		"identity.staff.read", "identity.staff.manage", "identity.assignment.manage",
+		"identity.role.read", "identity.role.manage", "identity.audit.read",
+	}
+	perms := make(map[string][]string, 50)
+	for range 50 {
+		perms["wh:"+randomScopeCode(t)] = allPerms
+	}
+	enc := base64.RawURLEncoding
+	header, err := json.Marshal(map[string]string{"alg": "ES256", "typ": "JWT", "kid": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"iss": "minibox-identity", "sub": "00000000-0000-0000-0000-000000000001",
+		"aud": "minibox", "exp": 2147483647, "iat": 2147483000,
+		"jti": "00000000-0000-0000-0000-000000000002", "kind": "staff",
+		"auth_time": 2147483000, "amr": []string{"pwd", "mfa"}, "perms": perms,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%s.%s.%s", enc.EncodeToString(header), enc.EncodeToString(payload),
+		enc.EncodeToString(bytes.Repeat([]byte("x"), 64)))
+}
+
+func TestWriteReadCompressed(t *testing.T) {
+	c := newCodec(t, 1)
+	want := testData()
+	want.AccessToken = jwtWithPerms(t)
+
+	w := httptest.NewRecorder()
+	if err := c.Write(w, want); err != nil {
+		t.Fatalf("Write 50 phạm vi: %v", err)
+	}
+	cs := w.Result().Cookies()
+	if len(cs) != 1 {
+		t.Fatalf("want 1 cookie, got %d", len(cs))
+	}
+	if n := len(cs[0].String()); n >= 4096 {
+		t.Fatalf("cookie size %d", n)
+	}
+	got, ok := readWith(c, cs[0])
+	if !ok || got.AccessToken != want.AccessToken || got.RefreshToken != want.RefreshToken ||
+		!got.AccessTokenExpiresAt.Equal(want.AccessTokenExpiresAt) ||
+		!got.SessionExpiresAt.Equal(want.SessionExpiresAt) {
+		t.Fatalf("round trip mismatch: ok=%v got=%+v", ok, got)
+	}
+}
+
+func TestReadRejectsUncompressed(t *testing.T) {
+	c := newCodec(t, 1)
+	// Định dạng cũ: JSON mã hóa thẳng, không nén, đúng khóa và AAD.
+	plain, err := json.Marshal(testData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, c.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	ck := &http.Cookie{
+		Name:  cookieName,
+		Value: base64.RawURLEncoding.EncodeToString(c.aead.Seal(nonce, nonce, plain, []byte(cookieName))),
+	}
+	if _, ok := readWith(c, ck); ok {
+		t.Fatal("định dạng cũ không nén: want false")
 	}
 }
 

@@ -2,12 +2,15 @@
 package session
 
 import (
+	"bytes"
+	"compress/flate"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 )
@@ -58,7 +61,11 @@ func (c *Codec) Read(r *http.Request) (Data, bool) {
 	if err != nil || len(raw) < ns+c.aead.Overhead() {
 		return Data{}, false
 	}
-	plain, err := c.aead.Open(nil, raw[:ns], raw[ns:], []byte(cookieName))
+	sealed, err := c.aead.Open(nil, raw[:ns], raw[ns:], []byte(cookieName))
+	if err != nil {
+		return Data{}, false
+	}
+	plain, err := io.ReadAll(flate.NewReader(bytes.NewReader(sealed)))
 	if err != nil {
 		return Data{}, false
 	}
@@ -71,10 +78,22 @@ func (c *Codec) Read(r *http.Request) (Data, bool) {
 
 // Write mã hóa d và đặt cookie phiên, hết hạn đúng lúc SessionExpiresAt.
 func (c *Codec) Write(w http.ResponseWriter, d Data) error {
-	plain, err := json.Marshal(d)
+	raw, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
+	var buf bytes.Buffer
+	fw, err := flate.NewWriter(&buf, flate.BestCompression)
+	if err != nil {
+		return err
+	}
+	if _, err := fw.Write(raw); err != nil {
+		return err
+	}
+	if err := fw.Close(); err != nil {
+		return err
+	}
+	plain := buf.Bytes()
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return err
