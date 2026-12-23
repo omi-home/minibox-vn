@@ -308,27 +308,30 @@ func (e *env) auditCount(t *testing.T, action string) int {
 	return n
 }
 
-// scopedGrants đọc toàn bộ phân công của Ánh trực tiếp qua pool thành
-// domain.Grant, để kiểm không đổi sau PUT bị chặn. Actor bị chặn cũng thiếu
-// quyền đọc nhân viên nên không gọi GET /staff/{id} được trong hai test này.
-func (e *env) scopedGrants(t *testing.T, scopedID uuid.UUID) []domain.Grant {
+// wantScopedUnchanged kiểm Ánh không đổi sau một PUT bị chặn: status và
+// version qua pool (actor bị chặn cũng thiếu quyền đọc nhân viên nên không
+// gọi GET /staff/{id} được trong hai test này), và hai phân công seed giữ
+// nguyên qua repo thật.
+func (e *env) wantScopedUnchanged(t *testing.T, scopedID uuid.UUID) {
 	t.Helper()
+	var status string
+	var version int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
+		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
+	}
+	if status != "active" || version != 7 {
+		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
+	}
 	ctx := context.Background()
 	var grants []domain.Grant
-	err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
+	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
 		var err error
 		grants, err = store.NewAssignmentRepo().Grants(ctx, scopedID)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("đọc phân công Ánh: %v", err)
 	}
-	return grants
-}
-
-// wantScopedGrants kiểm grants của Ánh giữ đúng hai phân công seed.
-func wantScopedGrants(t *testing.T, grants []domain.Grant) {
-	t.Helper()
 	if len(grants) != 2 {
 		t.Fatalf("grants = %+v, muốn 2 phân công", grants)
 	}
@@ -672,17 +675,7 @@ func TestStaffWriteAssignmentsNeedAssignmentManage(t *testing.T) {
 		t.Errorf("assignment_changed = %d, muốn 0 khi thiếu assignment.manage", got)
 	}
 	// Bị chặn 403 ở guard: Ánh giữ nguyên version 7 và hai phân công cũ.
-	// Actor thiếu cả staff.read nên đọc trạng thái qua pool/repo, không qua GET.
-	var status string
-	var version int
-	if err := e.pool.QueryRow(context.Background(),
-		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
-		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
-	}
-	if status != "active" || version != 7 {
-		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
-	}
-	wantScopedGrants(t, e.scopedGrants(t, scopedID))
+	e.wantScopedUnchanged(t, scopedID)
 }
 
 // TestStaffWriteScopedAssignmentManageIs403 kiểm người có
@@ -726,16 +719,7 @@ func TestStaffWriteScopedAssignmentManageIs403(t *testing.T) {
 	if got := e.auditCount(t, "assignment_changed"); got != 0 {
 		t.Errorf("assignment_changed = %d, muốn 0 khi assignment.manage chỉ ở kho-hn", got)
 	}
-	var status string
-	var version int
-	if err := e.pool.QueryRow(context.Background(),
-		`SELECT status, version FROM account WHERE id = $1`, scopedID).Scan(&status, &version); err != nil {
-		t.Fatalf("đọc lại Ánh sau PUT bị chặn: %v", err)
-	}
-	if status != "active" || version != 7 {
-		t.Errorf("Ánh sau PUT bị chặn = %s/version %d, muốn active/7", status, version)
-	}
-	wantScopedGrants(t, e.scopedGrants(t, scopedID))
+	e.wantScopedUnchanged(t, scopedID)
 }
 
 // TestStaffWriteInvalidDisplayName kiểm tên rỗng và tên 101 ký tự đều bị
