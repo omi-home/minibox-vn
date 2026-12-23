@@ -4,7 +4,21 @@ import HomePage from "./page";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/shared/bff", () => ({
-  getSession: async () => ({ state: "signed_in", user: { id: "1", email: "mai@minibox.test", displayName: "Mai Anh", kind: "staff" } }),
+  getSession: async () => ({
+    state: "signed_in",
+    user: {
+      id: "1",
+      email: "mai@minibox.test",
+      displayName: "Mai Ánh",
+      kind: "staff",
+      permissions: ["identity.staff.read"],
+      roles: [
+        { code: "warehouse", name: "Nhân viên kho", farms: [], warehouses: ["kho-hn"] },
+        { code: "qc", name: "QC và bảo hành", farms: [], warehouses: [] },
+      ],
+      mfaEnabled: true,
+    },
+  }),
 }));
 
 // cmdk đo danh sách bằng ResizeObserver, jsdom không có.
@@ -29,7 +43,7 @@ afterEach(() => {
 
 test("trang chủ: h1 chào tên, email làm mô tả, trạng thái trống và mục menu Trang chủ", async () => {
   render(await HomePage());
-  expect(screen.getByRole("heading", { level: 1, name: "Xin chào, Mai Anh" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Xin chào, Mai Ánh" })).toBeTruthy();
   expect(screen.getAllByText("mai@minibox.test").length).toBeGreaterThan(0);
   expect(screen.getByText("Chưa có mục quản lý nào")).toBeTruthy();
   expect(screen.getByText("Các mục sẽ hiện ở đây khi tính năng được bật và bạn có quyền dùng.")).toBeTruthy();

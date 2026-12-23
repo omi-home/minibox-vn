@@ -8,11 +8,12 @@ const SESSION_COOKIE = "__Host-minibox_admin";
 const BFF_TIMEOUT_MS = 3000;
 
 /** Trạng thái phiên proxy cần để chọn trang; `unknown` khi BFF không trả lời. */
-type State = "anonymous" | "signed_in" | "unknown";
+type State = "anonymous" | "signed_in" | "mfa_required" | "mfa_setup_required" | "unknown";
 
 /**
  * Chọn trang phải chuyển tới theo trạng thái phiên: chưa đăng nhập vào trang khác `/login`, `/activate` → `/login`;
- * đã đăng nhập vào `/login` → `/`. `/activate` luôn vào được; `/api/*` do BFF tự trả lỗi.
+ * đã qua MFA vào `/login` hoặc `/mfa` → `/` (được ở lại `/mfa/setup` để xem mã khôi phục); chưa qua MFA thì về
+ * `/mfa` (đã bật MFA) hoặc `/mfa/setup` (chưa bật) trừ đúng trang đích và `/activate`. `/api/*` do BFF tự trả lỗi.
  *
  * @param path - Đường dẫn của request.
  * @param state - Trạng thái phiên.
@@ -20,8 +21,10 @@ type State = "anonymous" | "signed_in" | "unknown";
  */
 export function gate(path: string, state: State): string | undefined {
   if (state === "unknown" || path === "/activate" || path.startsWith("/api/")) return undefined;
-  if (path === "/login") return state === "signed_in" ? "/" : undefined;
-  return state === "anonymous" ? "/login" : undefined;
+  if (state === "mfa_required") return path === "/mfa" ? undefined : "/mfa";
+  if (state === "mfa_setup_required") return path === "/mfa/setup" ? undefined : "/mfa/setup";
+  if (state === "signed_in") return path === "/login" || path === "/mfa" ? "/" : undefined;
+  return path === "/login" ? undefined : "/login";
 }
 
 /**
@@ -52,7 +55,10 @@ async function askSession(request: NextRequest, bff: string): Promise<{ state: S
     const setCookies = response.headers.getSetCookie();
     if (!response.ok) return { state: "unknown", setCookies };
     const body = (await response.json()) as { state?: string };
-    const state = body.state === "signed_in" || body.state === "anonymous" ? body.state : "unknown";
+    const state =
+      body.state === "signed_in" || body.state === "anonymous" || body.state === "mfa_required" || body.state === "mfa_setup_required"
+        ? body.state
+        : "unknown";
     return { state, setCookies };
   } catch {
     return { state: "unknown", setCookies: [] };
