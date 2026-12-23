@@ -229,38 +229,29 @@ func (s *server) Logout(w http.ResponseWriter, r *http.Request) {
 // GetSession trả trạng thái phiên: làm mới access token khi cần, phiên hết hạn thì xóa cookie
 // và trả anonymous. Cặp token vừa xoay luôn được ghi vào cookie ngay sau khi làm mới, kể cả khi
 // bước sau lỗi; identity lỗi thì trả 503 và không bao giờ xóa phiên.
+// Ruling: dùng cùng lõi resolveSession với authorized nhưng giữ hình anonymous cho riêng
+// GET /session (thiếu cookie, hết hạn và identity từ chối đều thành anonymous kèm xóa cookie khi
+// phiên từng hợp lệ); các route khác qua forward nhận 401 session_expired.
 func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
-	d, ok := s.deps.Sessions.Read(r)
-	if !ok {
+	d, state, err := s.resolveSession(w, r)
+	switch state {
+	case authMissing, authExpired:
 		writeSession(w, gen.Session{State: gen.Anonymous})
 		return
-	}
-	if !d.SessionExpiresAt.After(time.Now()) {
-		s.anonymous(w)
-		return
-	}
-	fresh, changed, err := s.deps.Refresher.Ensure(r.Context(), d)
-	switch {
-	case errors.Is(err, session.ErrExpired):
-		s.anonymous(w)
-		return
-	case err != nil:
+	case authUnavailable:
 		unavailable(w, r, err)
 		return
-	}
-	if changed {
-		if err := s.deps.Sessions.Write(w, fresh); err != nil {
-			slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
-			httpx.WriteProblem(w, r, err)
-			return
-		}
+	case authCookieError:
+		slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
+		httpx.WriteProblem(w, r, err)
+		return
 	}
 
 	// Giới hạn riêng cho GET /me: app admin chỉ chờ 3 giây.
 	ctx, cancel := context.WithTimeout(r.Context(), meTimeout)
 	defer cancel()
 	resp, err := s.deps.Identity.GetMe(ctx, func(_ context.Context, req *http.Request) error {
-		req.Header.Set("Authorization", "Bearer "+fresh.AccessToken)
+		req.Header.Set("Authorization", "Bearer "+d.AccessToken)
 		return nil
 	})
 	if err != nil {
