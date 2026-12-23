@@ -27,6 +27,7 @@ import (
 // enrollEnv gom các phụ thuộc thật của EnrollMFA trên một database đã migrate,
 // dùng pool của role identity_app như wiring thật.
 type enrollEnv struct {
+	pool     *pgxpool.Pool
 	u        *uow.UnitOfWork
 	accounts *store.AccountRepo
 	mfa      *store.MFARepo
@@ -59,7 +60,7 @@ func newEnrollEnv(t *testing.T) *enrollEnv {
 	accounts := store.NewAccountRepo(pool)
 	mfaRepo := store.NewMFARepo(cipher)
 	return &enrollEnv{
-		u: u, accounts: accounts, mfa: mfaRepo, clock: clock,
+		pool: pool, u: u, accounts: accounts, mfa: mfaRepo, clock: clock,
 		enroll: command.NewEnrollMFA(u, accounts, mfaRepo, clock),
 	}
 }
@@ -234,38 +235,20 @@ func TestEnrollMFAAccountCannotSignInIsRejected(t *testing.T) {
 }
 
 // TestEnrollMFAResetWhileWaitingLock kiểm F-57: enroll chờ khóa dòng tài khoản,
-// trong lúc chờ một transaction khác ResetAccess và commit; enroll lấy được khóa
-// phải thấy trạng thái đã reset, trả unauthorized và không tạo totp_credential.
-// ResetAccess mô phỏng tại DB bằng accounts.Update ngoài transaction enroll.
+// trong lúc transaction giữ khóa ResetAccess và commit; enroll lấy được khóa phải
+// thấy trạng thái đã reset, trả unauthorized và không tạo totp_credential.
 func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 	e := newEnrollEnv(t)
 	ctx := context.Background()
 	a := e.addAccount(t, domain.StatusActive, "hash-mat-khau")
 
-	// Transaction giữ khóa dòng tài khoản để enroll phải chờ.
-	held := make(chan struct{})
-	release := make(chan struct{})
+	// Transaction giữ khóa làm ForUpdate rồi ResetAccess + Update, báo held và chờ
+	// release để enroll xếp hàng chờ khóa trước khi nó commit.
+	held, unlock, doneSignal := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
+		defer close(doneSignal)
 		done <- e.u.Do(ctx, func(ctx context.Context) error {
-			if _, err := e.accounts.ForUpdate(ctx, a.ID()); err != nil {
-				return err
-			}
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-
-	// resetter chờ khóa được của transaction giữ, reset và commit trước khi thả enroll.
-	// started báo resetter đã ở trong transaction và sắp gọi ForUpdate, để enroll
-	// chỉ bắt đầu sau khi resetter đã vào hàng chờ khóa.
-	started := make(chan struct{})
-	resetDone := make(chan error, 1)
-	go func() {
-		resetDone <- e.u.Do(ctx, func(ctx context.Context) error {
-			close(started)
 			acc, err := e.accounts.ForUpdate(ctx, a.ID())
 			if err != nil {
 				return err
@@ -273,30 +256,34 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 			if err := acc.ResetAccess(e.clock.Now()); err != nil {
 				return err
 			}
-			return e.accounts.Update(ctx, acc)
+			if err := e.accounts.Update(ctx, acc); err != nil {
+				return err
+			}
+			close(held)
+			<-unlock
+			return nil
 		})
 	}()
-	<-started
+	<-held
 
-	// enroll bắt đầu sau resetter một nhịp để enroll chính là bên chờ phía sau.
+	var once sync.Once
+	release := func() { once.Do(func() { close(unlock); <-doneSignal }) }
+	t.Cleanup(release)
+
+	// Enroll bắt đầu sau held; pg_stat_activity xác nhận nó đang chờ khóa.
 	enrollDone := make(chan error, 1)
 	go func() {
 		_, err := e.enroll.Handle(ctx, a.ID())
 		enrollDone <- err
 	}()
-
-	// Chờ để resetter và enroll đều đã xếp hàng chờ khóa của transaction giữ.
-	time.Sleep(500 * time.Millisecond)
+	e.waitLockWaiter(t)
 	select {
 	case err := <-enrollDone:
 		t.Fatalf("Enroll không được hoàn thành khi đang chờ khóa dòng: %v", err)
 	default:
 	}
-	close(release)
+	release()
 	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-resetDone; err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -315,4 +302,24 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 	if !errors.As(err, &ae) || ae.Kind != apperr.NotFound {
 		t.Fatalf("credential phải không tồn tại, nhận %v", err)
 	}
+}
+
+// waitLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng,
+// như waitForLockWaiter trong store/session_repo_test.go.
+func (e *enrollEnv) waitLockWaiter(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("không có transaction enforce nào chờ khóa")
 }

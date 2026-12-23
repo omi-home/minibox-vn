@@ -12,7 +12,7 @@ WHERE id = $1 AND version = $9;
 SELECT * FROM account WHERE id = $1;
 
 -- name: GetAccountForUpdate :one
-SELECT * FROM account WHERE id = $1 FOR UPDATE;
+SELECT * FROM account WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: GetAccountByIdentifier :one
 SELECT * FROM account WHERE email_normalized = $1 OR username = $1 LIMIT 1;

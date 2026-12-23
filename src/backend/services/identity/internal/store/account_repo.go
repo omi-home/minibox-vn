@@ -70,7 +70,8 @@ func (r *AccountRepo) ByID(ctx context.Context, id uuid.UUID) (*domain.Account, 
 	return accountFromRow(row), nil
 }
 
-// ForUpdate đọc và khóa dòng tài khoản tới hết transaction; không có trả NotFound.
+// ForUpdate đọc và khóa dòng tài khoản tới hết transaction bằng FOR NO KEY UPDATE
+// (xem AccountRepository.ForUpdate); không có trả NotFound.
 func (r *AccountRepo) ForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
 	row, err := queries(ctx).GetAccountForUpdate(ctx, id)
 	if err != nil {

@@ -20,7 +20,10 @@ type AccountRepository interface {
 	Update(ctx context.Context, a *domain.Account) error
 	// ByID đọc tài khoản theo id.
 	ByID(ctx context.Context, id uuid.UUID) (*domain.Account, error)
-	// ForUpdate đọc và khóa dòng tài khoản tới hết transaction; tài khoản vừa được khóa được đọc sau khi giữ khóa.
+	// ForUpdate đọc và khóa dòng tài khoản tới hết transaction bằng FOR NO KEY UPDATE:
+	// vẫn chặn Update và ForUpdate khác nhưng không chặn FOR KEY SHARE của kiểm khóa ngoại,
+	// nên tránh deadlock với luồng chèn dòng tham chiếu tới cùng tài khoản. Tài khoản vừa
+	// được khóa được đọc sau khi giữ khóa.
 	ForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error)
 	// ByIdentifier đọc tài khoản theo email đã chuẩn hóa hoặc tên đăng nhập.
 	ByIdentifier(ctx context.Context, normalized string) (*domain.Account, error)

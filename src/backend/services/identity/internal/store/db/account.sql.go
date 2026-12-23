@@ -68,7 +68,7 @@ func (q *Queries) GetAccountByIdentifier(ctx context.Context, emailNormalized st
 }
 
 const getAccountForUpdate = `-- name: GetAccountForUpdate :one
-SELECT id, kind, email, email_normalized, username, display_name, password_hash, status, version, created_at, updated_at FROM account WHERE id = $1 FOR UPDATE
+SELECT id, kind, email, email_normalized, username, display_name, password_hash, status, version, created_at, updated_at FROM account WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) GetAccountForUpdate(ctx context.Context, id uuid.UUID) (Account, error) {

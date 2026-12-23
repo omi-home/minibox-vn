@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,7 +264,9 @@ func TestAccountUsername(t *testing.T) {
 }
 
 // TestAccountForUpdate kiểm: không có tài khoản trả NotFound; một transaction giữ
-// ForUpdate thì Update ở transaction khác phải chờ tới khi transaction đầu kết thúc.
+// ForUpdate thì Update ở transaction khác phải chờ tới khi transaction đầu kết thúc,
+// nhưng chèn dòng tham chiếu tới tài khoản (kiểm khóa ngoại FOR KEY SHARE) vẫn được.
+// FOR NO KEY UPDATE chặn được Update và ForUpdate khác mà không chặn kiểm khóa ngoại.
 func TestAccountForUpdate(t *testing.T) {
 	pool, u := setup(t)
 	repo := store.NewAccountRepo(pool)
@@ -282,11 +285,13 @@ func TestAccountForUpdate(t *testing.T) {
 	})
 	wantKind(t, err, apperr.NotFound, "not_found")
 
-	held := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
+	// Transaction giữ khóa dòng tài khoản tới khi release được gọi; t.Cleanup nhả
+	// khóa bằng sync.Once như holdOwnerLock để test hỏng không bị treo.
+	held, unlock, doneSignal := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	doneCh := make(chan error, 1)
 	go func() {
-		done <- u.Do(ctx, func(ctx context.Context) error {
+		defer close(doneSignal)
+		doneCh <- u.Do(ctx, func(ctx context.Context) error {
 			got, err := repo.ForUpdate(ctx, a.ID())
 			if err != nil {
 				return err
@@ -295,11 +300,14 @@ func TestAccountForUpdate(t *testing.T) {
 				t.Errorf("ForUpdate = %+v, cần %+v", got, a)
 			}
 			close(held)
-			<-release
+			<-unlock
 			return nil
 		})
 	}()
 	<-held
+	var once sync.Once
+	release := func() { once.Do(func() { close(unlock); <-doneSignal }) }
+	t.Cleanup(release)
 
 	changed := &domain.Account{}
 	*changed = *a
@@ -308,13 +316,34 @@ func TestAccountForUpdate(t *testing.T) {
 	go func() {
 		updated <- u.Do(ctx, func(ctx context.Context) error { return repo.Update(ctx, changed) })
 	}()
+	// Đã có phiên chờ khóa là Update đang bị chặn bởi khóa dòng, không cần hẹn giờ.
+	waitForLockWaiter(t, pool)
 	select {
 	case err := <-updated:
 		t.Fatalf("Update không được hoàn thành khi đang giữ khóa dòng: %v", err)
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
-	close(release)
-	if err := <-done; err != nil {
+
+	// Chèn dòng tham chiếu tới tài khoản trong transaction khác phải không bị chặn
+	// bởi FOR NO KEY UPDATE (kiểm khóa ngoại dùng FOR KEY SHARE).
+	cred := newTOTPCredential(a.ID(), []byte("12345678901234567890"), a.CreatedAt())
+	mfaRepo, _ := mustMFARepo(t)
+	inserted := make(chan error, 1)
+	go func() {
+		inserted <- u.Do(ctx, func(ctx context.Context) error {
+			return mfaRepo.AddIfAbsent(ctx, cred)
+		})
+	}()
+	select {
+	case err := <-inserted:
+		if err != nil {
+			t.Fatalf("chèn totp_credential khi đang giữ ForUpdate: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("chèn dòng tham chiếu bị chặn bởi ForUpdate (FOR NO KEY UPDATE phải không chặn)")
+	}
+	release()
+	if err := <-doneCh; err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -322,7 +351,7 @@ func TestAccountForUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("Update không được mở khóa sau khi transaction giữ khóa kết thúc")
 	}
 }
