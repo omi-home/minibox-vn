@@ -29,8 +29,8 @@ const createAuditLog = `CREATE TABLE identity.audit_log (
 	target_kind text NOT NULL,
 	target_id uuid NOT NULL,
 	target_name text NOT NULL,
-	before_values text[],
-	after_values text[],
+	before_values text[] NOT NULL DEFAULT '{}',
+	after_values text[] NOT NULL DEFAULT '{}',
 	trace_id text,
 	created_at timestamptz NOT NULL,
 	updated_at timestamptz NOT NULL,
@@ -135,7 +135,10 @@ func TestWriteFullColumns(t *testing.T) {
 		Before: []string{"active"},
 		After:  []string{"locked"},
 	}
-	ctx := withTrace(t, context.Background())
+	otherID := uuid.NewV7()
+	ctx := audit.WithActorName(context.Background(), "Người khác")
+	ctx = currentuser.With(ctx, currentuser.User{ID: otherID, Kind: "staff"})
+	ctx = withTrace(t, ctx)
 	if err := u.Do(ctx, func(ctx context.Context) error {
 		return audit.Writer{}.Write(ctx, entry)
 	}); err != nil {
@@ -147,10 +150,10 @@ func TestWriteFullColumns(t *testing.T) {
 		t.Errorf("đối tượng/actions = %+v", r)
 	}
 	if !r.actorID.Valid || r.actorID.Bytes != [16]byte(actorID) {
-		t.Errorf("actor_account_id = %+v, muốn %v", r.actorID, actorID)
+		t.Errorf("actor_account_id = %+v, muốn Entry.Actor %v thắng currentuser %v", r.actorID, actorID, otherID)
 	}
 	if !r.actorName.Valid || r.actorName.String != "Chủ shop" {
-		t.Errorf("actor_name = %+v, muốn Chủ shop", r.actorName)
+		t.Errorf("actor_name = %+v, muốn Entry.Actor.Name Chủ shop thắng WithActorName", r.actorName)
 	}
 	if !reflect.DeepEqual(r.before, entry.Before) || !reflect.DeepEqual(r.after, entry.After) {
 		t.Errorf("before/after = %v/%v, muốn %v/%v", r.before, r.after, entry.Before, entry.After)
@@ -214,6 +217,9 @@ func TestWriteNoActorIsNull(t *testing.T) {
 	}
 	if r.traceID.Valid {
 		t.Errorf("trace_id = %+v, muốn null khi chưa qua httpx.RequestLog", r.traceID)
+	}
+	if !reflect.DeepEqual(r.before, []string{}) || !reflect.DeepEqual(r.after, []string{}) {
+		t.Errorf("before/after = %v/%v, muốn {} khi Entry nil", r.before, r.after)
 	}
 }
 

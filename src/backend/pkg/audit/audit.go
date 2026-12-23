@@ -32,9 +32,9 @@ type Entry struct {
 	Actor *Party
 	// Target là đối tượng bị tác động.
 	Target Party
-	// Before là các giá trị trước khi đổi.
+	// Before là các giá trị trước khi đổi; nil được ghi thành mảng rỗng.
 	Before []string
-	// After là các giá trị sau khi đổi.
+	// After là các giá trị sau khi đổi; nil được ghi thành mảng rỗng.
 	After []string
 }
 
@@ -54,26 +54,29 @@ func actorNameFrom(ctx context.Context) string {
 type Writer struct{}
 
 // Write chèn một dòng audit_log bằng uow.Tx(ctx); created_at = updated_at = now().
+// Before và After nil được ghi thành mảng rỗng để khớp cột text[] NOT NULL.
 func (Writer) Write(ctx context.Context, e Entry) error {
 	actorID := pgtype.UUID{}
 	actorName := pgtype.Text{}
 	if e.Actor != nil {
 		actorID = pgtype.UUID{Bytes: [16]byte(e.Actor.ID), Valid: true}
-		if e.Actor.Name != "" {
-			actorName = pgtype.Text{String: e.Actor.Name, Valid: true}
-		}
+		actorName = pgtype.Text{String: e.Actor.Name, Valid: e.Actor.Name != ""}
 	} else {
 		if u, ok := currentuser.From(ctx); ok {
 			actorID = pgtype.UUID{Bytes: [16]byte(u.ID), Valid: true}
 		}
-		if name := actorNameFrom(ctx); name != "" {
-			actorName = pgtype.Text{String: name, Valid: true}
-		}
+		name := actorNameFrom(ctx)
+		actorName = pgtype.Text{String: name, Valid: name != ""}
 	}
 
-	traceID := pgtype.Text{}
-	if id := httpx.TraceID(ctx); id != "" {
-		traceID = pgtype.Text{String: id, Valid: true}
+	trace := httpx.TraceID(ctx)
+	traceID := pgtype.Text{String: trace, Valid: trace != ""}
+
+	if e.Before == nil {
+		e.Before = []string{}
+	}
+	if e.After == nil {
+		e.After = []string{}
 	}
 
 	const insertAuditLog = `INSERT INTO audit_log
