@@ -85,8 +85,6 @@ func (s *server) activationURL(token string) string {
 
 // assignmentInputs đổi AssignmentInput của hợp đồng BFF thành phân công
 // để gửi tới identity: vắng mặt vẫn là vắng mặt.
-//
-//nolint:revive // tên hàm theo kiểu đổi dữ liệu của gói.
 func assignmentInputs(inputs []gen.AssignmentInput) []identity.AssignmentInput {
 	out := make([]identity.AssignmentInput, 0, len(inputs))
 	for _, in := range inputs {

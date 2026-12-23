@@ -35,6 +35,20 @@ const staffDucJSON = `{"id":"` + staffDucID + `","displayName":"Đức","email":
 // staffListJSON là body GET /staff của identity giả: danh sách hai nhân viên.
 const staffListJSON = `{"items":[` + staffAnhJSON + `,` + staffDucJSON + `]}`
 
+// staffWriteCase mô tả một thao tác ghi nhân viên dùng chung cho các bảng test.
+type staffWriteCase struct {
+	name, method, path, body, route string
+}
+
+// staffWriteCases là năm thao tác ghi nhân viên với route identity tương ứng.
+var staffWriteCases = []staffWriteCase{
+	{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
+	{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON, "PUT /staff/" + staffDucID + "/assignments"},
+	{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", "", "POST /staff/" + staffAnhID + "/lock"},
+	{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", "", "POST /staff/" + staffDucID + "/unlock"},
+	{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
+}
+
 var staffDucLastSignIn = "2026-12-20T08:30:00Z"
 
 // staffAssignmentJSON là hình dạng một phân công nhân viên trên đường truyền.
@@ -490,23 +504,6 @@ func wantAssignBody() identity.ChangeAssignmentsRequest {
 	}
 }
 
-// assignmentLists rút danh sách farms/warehouses của từng phân công thành
-// giá trị để so nội dung hai phân công.
-func assignmentLists(in []identity.AssignmentInput) [][3]any {
-	out := make([][3]any, 0, len(in))
-	for _, a := range in {
-		var f, w []string
-		if a.Farms != nil {
-			f = *a.Farms
-		}
-		if a.Warehouses != nil {
-			w = *a.Warehouses
-		}
-		out = append(out, [3]any{a.RoleCode, f, w})
-	}
-	return out
-}
-
 // TestStaffWriteCreateForwardsData kiểm tạo nhân viên: BFF chuyển nguyên
 // tên Ánh và hai phân công giới hạn tới identity, trả 201 gồm id và
 // activationUrl đúng dạng `<ADMIN_ORIGIN>/activate#token=<token>`, kèm
@@ -543,6 +540,74 @@ func TestStaffWriteCreateForwardsData(t *testing.T) {
 	}
 	if got, want := c.createBody, wantCreateBody(); !reflect.DeepEqual(got, want) {
 		t.Errorf("body tới identity = %+v, muốn %+v", got, want)
+	}
+	if n := e.f.count("POST /staff"); n != 1 {
+		t.Errorf("gọi identity %d lần, muốn 1", n)
+	}
+}
+
+// TestStaffWriteCreateNoAssignmentsKeepsNil kiểm tạo nhân viên Ánh không
+// gửi assignments: identity nhận Assignments vẫn nil, trả 201 gồm id đã tạo
+// và activationUrl đúng dạng.
+func TestStaffWriteCreateNoAssignmentsKeepsNil(t *testing.T) {
+	e := newEnv(t)
+	c := &staffWriteCapture{}
+	setStaffWriteHandlers(e, c)
+	res := e.do(t, "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn"}`, withCookie(e.cookie(t, freshData())))
+	body := readBody(t, res)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d; body %s", res.StatusCode, body)
+	}
+	var out struct {
+		ID            string `json:"id"`
+		ActivationURL string `json:"activationUrl"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("body %q: %v", body, err)
+	}
+	if out.ID != staffNewID {
+		t.Errorf("id = %q, muốn %s", out.ID, staffNewID)
+	}
+	if want := wantActivationURL(staffToken); out.ActivationURL != want {
+		t.Errorf("activationUrl = %q, muốn %q", out.ActivationURL, want)
+	}
+	assertNoTokens(t, res, body)
+	wantNoSetCookie(t, res)
+	if c.createBody.Assignments != nil {
+		t.Errorf("identity nhận Assignments = %+v, muốn nil khi trình duyệt không gửi", c.createBody.Assignments)
+	}
+	if c.createBody.DisplayName != "Ánh" || c.createBody.Email != "anh@minibox.vn" {
+		t.Errorf("identity nhận displayName=%q email=%q, muốn Ánh/anh@minibox.vn", c.createBody.DisplayName, c.createBody.Email)
+	}
+	if n := e.f.count("POST /staff"); n != 1 {
+		t.Errorf("gọi identity %d lần, muốn 1", n)
+	}
+}
+
+// TestStaffWriteCreateAssignmentNoScopeKeepsNil kiểm tạo nhân viên với
+// một phân công chỉ có roleCode: Farms và Warehouses tới identity vẫn nil.
+func TestStaffWriteCreateAssignmentNoScopeKeepsNil(t *testing.T) {
+	e := newEnv(t)
+	c := &staffWriteCapture{}
+	setStaffWriteHandlers(e, c)
+	res := e.do(t, "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn","assignments":[{"roleCode":"warehouse"}]}`, withCookie(e.cookie(t, freshData())))
+	body := readBody(t, res)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d; body %s", res.StatusCode, body)
+	}
+	wantNoSetCookie(t, res)
+	if c.createBody.Assignments == nil || len(*c.createBody.Assignments) != 1 {
+		t.Fatalf("identity nhận Assignments = %+v, muốn một phân công", c.createBody.Assignments)
+	}
+	got := (*c.createBody.Assignments)[0]
+	if got.RoleCode != "warehouse" {
+		t.Errorf("roleCode = %q, muốn warehouse", got.RoleCode)
+	}
+	if got.Farms != nil {
+		t.Errorf("Farms = %v, muốn nil khi trình duyệt không gửi", *got.Farms)
+	}
+	if got.Warehouses != nil {
+		t.Errorf("Warehouses = %v, muốn nil khi trình duyệt không gửi", *got.Warehouses)
 	}
 	if n := e.f.count("POST /staff"); n != 1 {
 		t.Errorf("gọi identity %d lần, muốn 1", n)
@@ -664,15 +729,7 @@ func TestStaffWriteActivationLinkForwardsData(t *testing.T) {
 // 401 step_up_required thì giữ nguyên status và mã, không đụng cookie,
 // identity vẫn được gọi một lần.
 func TestStaffWriteStepUpKeepsCookie(t *testing.T) {
-	cases := []struct {
-		name, method, path, body, route string
-	}{
-		{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
-		{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON, "PUT /staff/" + staffDucID + "/assignments"},
-		{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", "", "POST /staff/" + staffAnhID + "/lock"},
-		{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", "", "POST /staff/" + staffDucID + "/unlock"},
-		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
-	}
+	cases := staffWriteCases
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -693,15 +750,7 @@ func TestStaffWriteStepUpKeepsCookie(t *testing.T) {
 // TestStaffWriteForbiddenKeepsCode kiểm thiếu quyền ở cả năm thao tác ghi:
 // identity trả 403 forbidden thì BFF giữ nguyên mã và không đụng cookie.
 func TestStaffWriteForbiddenKeepsCode(t *testing.T) {
-	cases := []struct {
-		name, method, path, body, route string
-	}{
-		{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
-		{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON, "PUT /staff/" + staffDucID + "/assignments"},
-		{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", "", "POST /staff/" + staffAnhID + "/lock"},
-		{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", "", "POST /staff/" + staffDucID + "/unlock"},
-		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
-	}
+	cases := staffWriteCases
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -801,15 +850,7 @@ func TestStaffWriteInvalidIDIs400(t *testing.T) {
 // TestStaffWriteRequiresSession kiểm thiếu phiên ở cả năm thao tác ghi:
 // 401 session_expired, không gọi identity.
 func TestStaffWriteRequiresSession(t *testing.T) {
-	cases := []struct {
-		name, method, path, body, route string
-	}{
-		{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
-		{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON, "PUT /staff/" + staffDucID + "/assignments"},
-		{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", "", "POST /staff/" + staffAnhID + "/lock"},
-		{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", "", "POST /staff/" + staffDucID + "/unlock"},
-		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
-	}
+	cases := staffWriteCases
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -827,15 +868,7 @@ func TestStaffWriteRequiresSession(t *testing.T) {
 // TestStaffWriteMissingOriginIs403 kiểm cả năm thao tác ghi thiếu Origin bị
 // chặn 403 origin_rejected trước handler và identity, không đụng cookie.
 func TestStaffWriteMissingOriginIs403(t *testing.T) {
-	cases := []struct {
-		name, method, path, body, route string
-	}{
-		{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
-		{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON, "PUT /staff/" + staffDucID + "/assignments"},
-		{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", "", "POST /staff/" + staffAnhID + "/lock"},
-		{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", "", "POST /staff/" + staffDucID + "/unlock"},
-		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
-	}
+	cases := staffWriteCases
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -856,15 +889,7 @@ func TestStaffWriteMissingOriginIs403(t *testing.T) {
 // TestStaffWriteIdentityDownIsUnavailable kiểm identity không liên lạc
 // được ở cả năm thao tác ghi: 503 service_unavailable, giữ nguyên cookie.
 func TestStaffWriteIdentityDownIsUnavailable(t *testing.T) {
-	cases := []struct {
-		name, method, path, body string
-	}{
-		{"tạo", "POST", "/api/staff", createStaffJSON},
-		{"gán", "PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON},
-		{"khóa", "POST", "/api/staff/" + staffAnhID + "/lock", ""},
-		{"mở khóa", "POST", "/api/staff/" + staffDucID + "/unlock", ""},
-		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", ""},
-	}
+	cases := staffWriteCases
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -903,6 +928,39 @@ func TestStaffWriteBadJSONIsUnavailable(t *testing.T) {
 			wantNoSetCookie(t, res)
 			if n := e.f.count(tc.route); n != 1 {
 				t.Errorf("gọi identity %d lần, muốn 1", n)
+			}
+		})
+	}
+}
+
+// TestStaffWriteInvalidBody kiểm body tạo nhân viên Ánh và gán phân công
+// Đức thiếu trường, thừa trường, rỗng hoặc quá dài bị bộ kiểm hợp đồng chặn
+// 400 invalid_request mà không gọi identity và không đụng cookie.
+func TestStaffWriteInvalidBody(t *testing.T) {
+	long := strings.Repeat("x", 1025)
+	cases := []struct {
+		name, method, path, body, route string
+	}{
+		{"tạo thiếu displayName", "POST", "/api/staff", `{"email":"anh@minibox.vn"}`, "POST /staff"},
+		{"tạo thiếu email", "POST", "/api/staff", `{"displayName":"Ánh"}`, "POST /staff"},
+		{"tạo trường lạ", "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn","x":1}`, "POST /staff"},
+		{"tạo email rỗng", "POST", "/api/staff", `{"displayName":"Ánh","email":""}`, "POST /staff"},
+		{"tạo displayName 1025 ký tự", "POST", "/api/staff", fmt.Sprintf(`{"displayName":%q,"email":"anh@minibox.vn"}`, long), "POST /staff"},
+		{"tạo roleCode rỗng", "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn","assignments":[{"roleCode":""}]}`, "POST /staff"},
+		{"gán thiếu version", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"assignments":[]}`, "PUT /staff/" + staffDucID + "/assignments"},
+		{"gán thiếu assignments", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3}`, "PUT /staff/" + staffDucID + "/assignments"},
+		{"gán trường lạ", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3,"assignments":[],"x":1}`, "PUT /staff/" + staffDucID + "/assignments"},
+		{"gán roleCode rỗng", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3,"assignments":[{"roleCode":""}]}`, "PUT /staff/" + staffDucID + "/assignments"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			setStaffWriteHandlers(e, &staffWriteCapture{})
+			res := e.do(t, tc.method, tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusBadRequest, "invalid_request")
+			wantNoSetCookie(t, res)
+			if n := e.f.count(tc.route); n != 0 {
+				t.Errorf("gọi identity %d lần khi body hỏng", n)
 			}
 		})
 	}
@@ -950,13 +1008,7 @@ func TestStaffWriteLogsNoLink(t *testing.T) {
 	c := &staffWriteCapture{}
 	setStaffWriteHandlers(e, c)
 	cookie := withCookie(e.cookie(t, freshData()))
-	for _, tc := range []struct{ method, path, body string }{
-		{"POST", "/api/staff", createStaffJSON},
-		{"PUT", "/api/staff/" + staffDucID + "/assignments", changeAssignmentsJSON},
-		{"POST", "/api/staff/" + staffAnhID + "/lock", ""},
-		{"POST", "/api/staff/" + staffDucID + "/unlock", ""},
-		{"POST", "/api/staff/" + staffAnhID + "/activation-link", ""},
-	} {
+	for _, tc := range staffWriteCases {
 		res := e.do(t, tc.method, tc.path, tc.body, cookie)
 		_, _ = io.Copy(io.Discard, res.Body)
 		_ = res.Body.Close()
