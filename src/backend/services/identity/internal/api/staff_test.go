@@ -47,8 +47,9 @@ func (e *env) replaceOwnerAssignments(t *testing.T, assignments ...domain.Assign
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
+	ownerID := e.ownerID(t)
 	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
-		return store.NewAssignmentRepo().Replace(ctx, e.ownerID(t), assignments, now)
+		return store.NewAssignmentRepo().Replace(ctx, ownerID, assignments, now)
 	}); err != nil {
 		t.Fatalf("thay phân công chủ shop: %v", err)
 	}
@@ -107,7 +108,7 @@ func wantNoSecretLeak(t *testing.T, body string) {
 	}
 }
 
-// wantScopedStaff checks một mục nhân viên Ánh đầy đủ nội dung: trường cơ
+// wantScopedStaff kiểm một mục nhân viên Ánh đầy đủ nội dung: trường cơ
 // bản, version đúng 7, chưa từng đăng nhập sau MFA nên không có
 // lastSignInAt, và hai phân công kèm roleName với phạm vi giới hạn.
 func wantScopedStaff(t *testing.T, item map[string]any, scopedID uuid.UUID) {
@@ -281,8 +282,9 @@ func TestStaffReadWithoutMFAIs403(t *testing.T) {
 	wantProblem(t, e.do(t, http.MethodGet, "/staff/"+e.ownerID(t).String(), "", access, nil), http.StatusForbidden, "mfa_required")
 }
 
-// TestStaffReadInvalidIDIs400 kiểm id không phải UUID bị bộ kiểm hợp đồng
-// chặn bằng 400 invalid_request trước khi tới handler.
+// TestStaffReadInvalidIDIs400 kiểm id không phải UUID bị chặn ở bước đọc
+// tham số đường dẫn của mã sinh, và ErrorHandlerFunc đổi lỗi đó thành
+// problem response 400 invalid_request trước khi tới handler.
 func TestStaffReadInvalidIDIs400(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
