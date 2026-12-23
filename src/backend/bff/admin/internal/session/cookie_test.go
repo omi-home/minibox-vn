@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"compress/flate"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -80,11 +81,23 @@ func TestReadRejects(t *testing.T) {
 
 	otherCk := write(t, newCodec(t, 2))
 
-	// Cùng khóa, dữ liệu hợp lệ nhưng niêm phong với AAD khác tên cookie.
-	plain, err := json.Marshal(testData())
+	// Cùng khóa, dữ liệu hợp lệ đã nén nhưng niêm phong với AAD khác tên cookie.
+	rawJSON, err := json.Marshal(testData())
 	if err != nil {
 		t.Fatal(err)
 	}
+	var compressed bytes.Buffer
+	fw, err := flate.NewWriter(&compressed, flate.BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(rawJSON); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plain := compressed.Bytes()
 	nonce := make([]byte, c.aead.NonceSize())
 	seal := func(aad []byte) *http.Cookie {
 		n := bytes.Clone(nonce)
@@ -93,9 +106,16 @@ func TestReadRejects(t *testing.T) {
 			Value: base64.RawURLEncoding.EncodeToString(c.aead.Seal(n, n, plain, aad)),
 		}
 	}
+	correctAAD := seal([]byte(cookieName))
 	wrongAAD := seal([]byte("other"))
 	// Không AAD: Open bỏ AAD sẽ chấp nhận giá trị này, nên test bắt được lỗi đó.
 	noAAD := seal(nil)
+
+	// Ca đối chứng: đúng AAD thì Read phải chấp nhận.
+	if got, ok := readWith(c, correctAAD); !ok || got.AccessToken != testData().AccessToken ||
+		got.RefreshToken != testData().RefreshToken {
+		t.Fatalf("đúng AAD: want accept, got ok=%v %+v", ok, got)
+	}
 
 	cases := map[string]struct {
 		c  *Codec
@@ -199,14 +219,25 @@ func jwtWithPerms(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Chữ ký ES256 là 64 byte ngẫu nhiên không nén được.
+	signature := make([]byte, 64)
+	if _, err := rand.Read(signature); err != nil {
+		t.Fatal(err)
+	}
 	return fmt.Sprintf("%s.%s.%s", enc.EncodeToString(header), enc.EncodeToString(payload),
-		enc.EncodeToString(bytes.Repeat([]byte("x"), 64)))
+		enc.EncodeToString(signature))
 }
 
 func TestWriteReadCompressed(t *testing.T) {
 	c := newCodec(t, 1)
 	want := testData()
 	want.AccessToken = jwtWithPerms(t)
+	// Refresh token thật là 32 byte ngẫu nhiên (NewSecret), base64 URL không đệm.
+	refresh := make([]byte, 32)
+	if _, err := rand.Read(refresh); err != nil {
+		t.Fatal(err)
+	}
+	want.RefreshToken = base64.RawURLEncoding.EncodeToString(refresh)
 
 	w := httptest.NewRecorder()
 	if err := c.Write(w, want); err != nil {
