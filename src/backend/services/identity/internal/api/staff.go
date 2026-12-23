@@ -7,8 +7,11 @@ import (
 
 	"github.com/oapi-codegen/runtime/types"
 
+	"minibox/pkg/authz"
 	"minibox/services/identity/internal/api/gen"
+	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/app/query"
+	"minibox/services/identity/internal/domain"
 )
 
 // staffResponse đổi một StaffView thành gen.Staff.
@@ -56,4 +59,64 @@ func (s *server) GetStaff(ctx context.Context, req gen.GetStaffRequestObject) (g
 		return nil, err
 	}
 	return gen.GetStaff200JSONResponse(staffResponse(v)), nil
+}
+
+// assignments đổi AssignmentInput của hợp đồng thành phân công của miền.
+func assignments(inputs []gen.AssignmentInput) []domain.Assignment {
+	out := make([]domain.Assignment, 0, len(inputs))
+	for _, in := range inputs {
+		a := domain.Assignment{RoleCode: in.RoleCode}
+		if in.Farms != nil {
+			a.Farms = *in.Farms
+		}
+		if in.Warehouses != nil {
+			a.Warehouses = *in.Warehouses
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// CreateStaff tạo nhân viên mới ở trạng thái pending và trả token kích hoạt
+// dạng gốc một lần, không log. Route khai quyền identity.staff.manage và
+// step-up trong routes; gửi phân công khác rỗng thì hàm này còn đòi thêm
+// quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+func (s *server) CreateStaff(ctx context.Context, req gen.CreateStaffRequestObject) (gen.CreateStaffResponseObject, error) {
+	var inputs []gen.AssignmentInput
+	if req.Body.Assignments != nil {
+		inputs = *req.Body.Assignments
+	}
+	if len(inputs) > 0 {
+		if err := authz.Ensure(ctx, domain.PermAssignmentManage, authz.Global); err != nil {
+			return nil, err
+		}
+	}
+	out, err := s.deps.CreateStaff.Handle(ctx, command.CreateStaffInput{
+		DisplayName: req.Body.DisplayName,
+		Email:       req.Body.Email,
+		Assignments: assignments(inputs),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateStaff201JSONResponse{
+		Id:              types.UUID(out.ID),
+		ActivationToken: out.ActivationToken,
+	}, nil
+
+}
+
+// ChangeAssignments thay toàn bộ phân công của một nhân viên; route khai
+// quyền identity.assignment.manage và step-up trong routes. Version cũ trả
+// Conflict từ use case.
+func (s *server) ChangeAssignments(ctx context.Context, req gen.ChangeAssignmentsRequestObject) (gen.ChangeAssignmentsResponseObject, error) {
+	err := s.deps.ChangeAssignments.Handle(ctx, command.ChangeAssignmentsInput{
+		AccountID:   uuid.UUID(req.Id),
+		Version:     req.Body.Version,
+		Assignments: assignments(req.Body.Assignments),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ChangeAssignments204Response{}, nil
 }

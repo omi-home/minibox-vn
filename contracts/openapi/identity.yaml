@@ -314,6 +314,50 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createStaff
+      summary: Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStaffRequest"
+      responses:
+        "201":
+          description: Đã tạo nhân viên; trả id và token kích hoạt dạng gốc.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedStaff"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), tên hiển thị không hợp lệ (`display_name_invalid`), email không hợp lệ (`email_invalid`) hoặc phân công không hợp lệ (`assignment_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc giao vai trò vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Email đã được sử dụng (`email_taken`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
   /staff/{id}:
     get:
       operationId: getStaff
@@ -354,6 +398,60 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /staff/{id}/assignments:
+    put:
+      operationId: changeAssignments
+      summary: Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeAssignmentsRequest"
+      responses:
+        "204":
+          description: Đã thay phân công; phiên của nhân viên bị đổi không bị thu hồi.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`) hoặc phân công không hợp lệ (`assignment_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi vai trò vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
 components:
   responses:
     InvalidRequest:
@@ -573,6 +671,65 @@ components:
           description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
           items:
             type: string
+    AssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [roleCode]
+      properties:
+        roleCode:
+          type: string
+          minLength: 1
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; vắng mặt hoặc rỗng cùng `warehouses` nghĩa là toàn hệ thống.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; vắng mặt hoặc rỗng cùng `farms` nghĩa là toàn hệ thống.
+          items:
+            type: string
+    CreateStaffRequest:
+      type: object
+      additionalProperties: false
+      required: [displayName, email]
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+        assignments:
+          type: array
+          description: Các phân công vai trò kèm phạm vi giao cho nhân viên mới; vắng mặt hoặc rỗng nghĩa là chưa giao phân công nào.
+          items:
+            $ref: "#/components/schemas/AssignmentInput"
+    CreatedStaff:
+      type: object
+      required: [id, activationToken]
+      properties:
+        id:
+          type: string
+          format: uuid
+        activationToken:
+          type: string
+          description: Token kích hoạt dạng gốc; chỉ trả một lần và không được ghi nhật ký.
+    ChangeAssignmentsRequest:
+      type: object
+      additionalProperties: false
+      required: [version, assignments]
+      properties:
+        version:
+          type: integer
+          description: Version tài khoản đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+        assignments:
+          type: array
+          description: Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công.
+          items:
+            $ref: "#/components/schemas/AssignmentInput"
     ChangePasswordRequest:
       type: object
       additionalProperties: false

@@ -64,6 +64,10 @@ type Deps struct {
 	ChangePassword *command.ChangePassword
 	// Staff là use case đọc nhân viên.
 	Staff *query.Staff
+	// CreateStaff là use case tạo nhân viên mới.
+	CreateStaff *command.CreateStaff
+	// ChangeAssignments là use case đổi phân công vai trò của nhân viên.
+	ChangeAssignments *command.ChangeAssignments
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }
