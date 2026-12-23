@@ -35,9 +35,9 @@ func (r *AttemptRepo) Check(ctx context.Context, now time.Time, subjects ...app.
 
 // Reserve đếm trước một lần thử cho đối tượng trong một bước nguyên tử:
 // còn khóa thì trả TooManyAttempts kèm thời gian chờ và không đếm; không thì
-// đếm một lần thử và đặt khóa theo ngưỡng như Fail. Câu upsert chỉ cập nhật
-// khi không khóa hàm ý việc giữ dòng serialize mọi Reserve song song, kể cả
-// khi dòng chưa tồn tại.
+// đếm một lần thử và đặt khóa theo ngưỡng như Fail, rồi dọn tối đa 100 dòng
+// hết hạn. Câu upsert chỉ cập nhật khi không khóa hàm ý việc giữ dòng
+// serialize mọi Reserve song song, kể cả khi dòng chưa tồn tại.
 func (r *AttemptRepo) Reserve(ctx context.Context, now time.Time, subject app.AttemptSubject) error {
 	q := queries(ctx)
 	count, err := q.ReserveAttemptFailure(ctx, db.ReserveAttemptFailureParams{
@@ -49,7 +49,10 @@ func (r *AttemptRepo) Reserve(ctx context.Context, now time.Time, subject app.At
 	if err != nil {
 		return mapErr(err)
 	}
-	return r.setLockIfNeeded(ctx, now, subject, int(count))
+	if err := r.setLockIfNeeded(ctx, now, subject, int(count)); err != nil {
+		return err
+	}
+	return r.cleanupExpired(ctx, now)
 }
 
 // Fail ghi thêm một lần thử sai cho các đối tượng trong cùng transaction:
@@ -68,7 +71,13 @@ func (r *AttemptRepo) Fail(ctx context.Context, now time.Time, subjects ...app.A
 			return err
 		}
 	}
-	return q.DeleteExpiredAttempts(ctx, db.DeleteExpiredAttemptsParams{
+	return r.cleanupExpired(ctx, now)
+}
+
+// cleanupExpired xóa tối đa 100 dòng quá cửa sổ và đã hết khóa, dùng chung
+// cho Fail và Reserve để bảng không phình khi thử email ngẫu nhiên.
+func (r *AttemptRepo) cleanupExpired(ctx context.Context, now time.Time) error {
+	return queries(ctx).DeleteExpiredAttempts(ctx, db.DeleteExpiredAttemptsParams{
 		LastFailedAt: ts(now.Add(-domain.AttemptWindow)), LockedUntil: ts(now), Limit: 100,
 	})
 }
@@ -86,21 +95,14 @@ func (r *AttemptRepo) setLockIfNeeded(ctx context.Context, now time.Time, subjec
 	return nil
 }
 
-// lockedError đọc dòng đang khóa để trả TooManyAttempts kèm thời gian chờ còn lại.
+// lockedError trả TooManyAttempts kèm thời gian chờ còn lại của đối tượng
+// đang khóa, tái dùng lockWait của Check.
 func (r *AttemptRepo) lockedError(ctx context.Context, now time.Time, subject app.AttemptSubject) error {
-	row, err := queries(ctx).GetAttemptForUpdate(ctx, subject.Key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.TooManyAttempts(0)
-	}
+	wait, err := r.lockWait(ctx, now, subject)
 	if err != nil {
-		return mapErr(err)
+		return err
 	}
-	if row.LockedUntil.Valid {
-		if wait := row.LockedUntil.Time.UTC().Sub(now); wait > 0 {
-			return domain.TooManyAttempts(wait)
-		}
-	}
-	return domain.TooManyAttempts(0)
+	return domain.TooManyAttempts(wait)
 }
 
 // Reset xóa bộ đếm của đối tượng.

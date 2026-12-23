@@ -321,13 +321,23 @@ func TestAttemptCleanupExpiredRows(t *testing.T) {
 		return lim.Fail(ctx, now, app.PasswordSubject(fmt.Sprintf("kha-c%d@minibox.vn", 1)))
 	})
 	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, oldSubj); n != 0 {
-		t.Errorf("dòng quá 1 giờ và hết khóa phải bị xóa, còn %d", n)
+		t.Errorf("Fail: dòng quá 1 giờ và hết khóa phải bị xóa, còn %d", n)
 	}
 	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, youngSubj); n != 1 {
-		t.Errorf("dòng còn trong 1 giờ phải giữ, còn %d", n)
+		t.Errorf("Fail: dòng còn trong 1 giờ phải giữ, còn %d", n)
 	}
 	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, lockedSubj); n != 1 {
-		t.Errorf("dòng còn khóa phải giữ dù quá 1 giờ, còn %d", n)
+		t.Errorf("Fail: dòng còn khóa phải giữ dù quá 1 giờ, còn %d", n)
+	}
+
+	// Reserve cũng dọn dòng hết hạn, để bảng không phình khi chỉ có Reserve (không có Fail).
+	oldSubj2 := fmt.Sprintf("old-reserve-%s", randString(t))
+	insertRow(t, pool, oldSubj2, 3, old, nil)
+	attemptDo(t, u, func(ctx context.Context) error {
+		return lim.Reserve(ctx, now, app.PasswordSubject(fmt.Sprintf("reserve-clean-%s@minibox.vn", randString(t))))
+	})
+	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, oldSubj2); n != 0 {
+		t.Errorf("Reserve: dòng quá 1 giờ và hết khóa phải bị xóa, còn %d", n)
 	}
 }
 
