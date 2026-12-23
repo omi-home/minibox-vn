@@ -8,7 +8,7 @@ VALUES ($1, $2, $3, NULL, $4, $4);
 
 -- name: GetSessionByTokenForUpdate :one
 SELECT s.id, s.account_id, s.authenticated_at, s.last_refreshed_at, s.expires_at, s.revoked_at,
-       s.created_at, s.updated_at, (t.used_at IS NOT NULL)::boolean AS used
+       s.created_at, s.updated_at, s.authentication_methods, (t.used_at IS NOT NULL)::boolean AS used
 FROM refresh_token t
 JOIN refresh_session s ON s.id = t.session_id
 WHERE t.token_hash = $1
@@ -16,7 +16,8 @@ FOR UPDATE OF s, t;
 
 -- name: UpdateSession :exec
 UPDATE refresh_session
-SET last_refreshed_at = $2, expires_at = $3, revoked_at = $4, updated_at = $5
+SET authenticated_at = $2, last_refreshed_at = $3, expires_at = $4, revoked_at = $5,
+    authentication_methods = $6, updated_at = $7
 WHERE id = $1;
 
 -- name: MarkRefreshTokenUsed :exec

@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -69,5 +70,67 @@ func TestFailedRefreshKeepsState(t *testing.T) {
 	_ = s.Refresh(t0.Add(time.Hour))
 	if !s.LastRefreshedAt().Equal(t0) {
 		t.Fatalf("LastRefreshedAt đổi: %v", s.LastRefreshedAt())
+	}
+}
+
+func TestNewSessionHasPasswordMethodOnly(t *testing.T) {
+	if got := newSession().Methods(); !slices.Equal(got, []string{"pwd"}) {
+		t.Fatalf("Methods() = %v, cần [pwd]", got)
+	}
+}
+
+func TestConfirmMFAAddsMethodAndAuthTime(t *testing.T) {
+	s := newSession()
+	now := t0.Add(5 * time.Minute)
+	if err := s.ConfirmMFA(now); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Methods(); !slices.Equal(got, []string{"pwd", "mfa"}) {
+		t.Fatalf("Methods() = %v, cần [pwd mfa]", got)
+	}
+	if !s.AuthenticatedAt().Equal(now) {
+		t.Fatalf("AuthenticatedAt = %v, cần %v", s.AuthenticatedAt(), now)
+	}
+	if !s.ExpiresAt().Equal(t0.Add(8 * time.Hour)) {
+		t.Fatalf("ExpiresAt đổi: %v", s.ExpiresAt())
+	}
+	if !s.LastRefreshedAt().Equal(t0) {
+		t.Fatalf("LastRefreshedAt đổi: %v", s.LastRefreshedAt())
+	}
+}
+
+func TestConfirmMFATwiceDoesNotDuplicateMethod(t *testing.T) {
+	s := newSession()
+	if err := s.ConfirmMFA(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	atSecondCall := t0.Add(2 * time.Minute)
+	if err := s.ConfirmMFA(atSecondCall); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Methods(); !slices.Equal(got, []string{"pwd", "mfa"}) {
+		t.Fatalf("gọi hai lần ra %v, cần [pwd mfa]", got)
+	}
+	if !s.AuthenticatedAt().Equal(atSecondCall) {
+		t.Fatalf("AuthenticatedAt khi gọi lần hai = %v, cần %v", s.AuthenticatedAt(), atSecondCall)
+	}
+}
+
+func TestConfirmMFAOnExpiredOrRevokedSessionFails(t *testing.T) {
+	expired := newSession()
+	if err := expired.ConfirmMFA(t0.Add(8 * time.Hour)); mustAppErr(t, err).Code != "session_expired" {
+		t.Fatalf("phiên hết hạn: err = %v", err)
+	}
+	if got := expired.Methods(); !slices.Equal(got, []string{"pwd"}) {
+		t.Fatalf("phiên hết hạn sau ConfirmMFA hỏng: %v", got)
+	}
+
+	revoked := newSession()
+	revoked.Revoke(t0.Add(time.Minute))
+	if err := revoked.ConfirmMFA(t0.Add(2 * time.Minute)); mustAppErr(t, err).Code != "session_expired" {
+		t.Fatalf("phiên đã thu hồi: err = %v", err)
+	}
+	if got := revoked.Methods(); !slices.Equal(got, []string{"pwd"}) {
+		t.Fatalf("phiên đã thu hồi sau ConfirmMFA hỏng: %v", got)
 	}
 }

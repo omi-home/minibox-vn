@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"uuid"
@@ -22,6 +23,7 @@ type Session struct {
 	lastRefreshedAt time.Time
 	expiresAt       time.Time
 	revokedAt       *time.Time
+	methods         []string
 	createdAt       time.Time
 	updatedAt       time.Time
 }
@@ -30,17 +32,32 @@ type Session struct {
 func NewSession(id, accountID uuid.UUID, now time.Time) Session {
 	return Session{
 		id: id, accountID: accountID, authenticatedAt: now, lastRefreshedAt: now,
-		expiresAt: now.Add(SessionMaxAge), createdAt: now, updatedAt: now,
+		expiresAt: now.Add(SessionMaxAge), methods: []string{"pwd"}, createdAt: now, updatedAt: now,
 	}
 }
 
-// RestoreSession dựng lại phiên từ DB.
+// RestoreSession dựng lại phiên từ DB, không kiểm tra quy tắc.
 func RestoreSession(id, accountID uuid.UUID, authenticatedAt, lastRefreshedAt, expiresAt time.Time,
-	revokedAt *time.Time, createdAt, updatedAt time.Time) Session {
+	revokedAt *time.Time, createdAt, updatedAt time.Time, methods []string) Session {
 	return Session{
 		id: id, accountID: accountID, authenticatedAt: authenticatedAt, lastRefreshedAt: lastRefreshedAt,
-		expiresAt: expiresAt, revokedAt: revokedAt, createdAt: createdAt, updatedAt: updatedAt,
+		expiresAt: expiresAt, revokedAt: revokedAt, methods: methods, createdAt: createdAt, updatedAt: updatedAt,
 	}
+}
+
+// ConfirmMFA ghi nhận xác thực MFA lúc now: thêm "mfa" vào tập phương thức (không lặp
+// khi gọi lại) và đặt AuthenticatedAt = now. Phiên đã thu hồi hoặc hết hạn trở lên trả
+// ErrSessionExpired và không đổi trạng thái; không đổi ExpiresAt và LastRefreshedAt.
+func (s *Session) ConfirmMFA(now time.Time) error {
+	if s.revokedAt != nil || !now.Before(s.expiresAt) {
+		return ErrSessionExpired
+	}
+	if !slices.Contains(s.methods, "mfa") {
+		s.methods = append(s.methods, "mfa")
+	}
+	s.authenticatedAt = now
+	s.updatedAt = now
+	return nil
 }
 
 // Refresh làm mới phiên lúc now. Phiên đã thu hồi, quá hạn tuyệt đối hoặc nghỉ từ đủ
@@ -80,6 +97,10 @@ func (s Session) ExpiresAt() time.Time { return s.expiresAt }
 
 // RevokedAt trả thời điểm thu hồi, nil khi còn hiệu lực.
 func (s Session) RevokedAt() *time.Time { return s.revokedAt }
+
+// Methods trả tập phương thức xác thực của phiên: "pwd" với mật khẩu, "mfa" với
+// mã hai lớp. Trả bản sao để không sửa được trạng thái từ bên ngoài.
+func (s Session) Methods() []string { return slices.Clone(s.methods) }
 
 // CreatedAt trả thời điểm tạo.
 func (s Session) CreatedAt() time.Time { return s.createdAt }

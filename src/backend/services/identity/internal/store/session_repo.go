@@ -43,7 +43,8 @@ func (r *SessionRepo) ForUpdate(ctx context.Context, tokenHash []byte) (domain.S
 		return domain.Session{}, false, mapErr(err)
 	}
 	return domain.RestoreSession(row.ID, row.AccountID, utc(row.AuthenticatedAt), utc(row.LastRefreshedAt),
-		utc(row.ExpiresAt), timePtr(row.RevokedAt), utc(row.CreatedAt), utc(row.UpdatedAt)), row.Used, nil
+		utc(row.ExpiresAt), timePtr(row.RevokedAt), utc(row.CreatedAt), utc(row.UpdatedAt),
+		row.AuthenticationMethods), row.Used, nil
 }
 
 // Rotate lưu phiên, đánh dấu oldHash đã dùng và thêm newHash.
@@ -59,10 +60,11 @@ func (r *SessionRepo) Rotate(ctx context.Context, s domain.Session, oldHash, new
 	return r.addToken(ctx, s, newHash)
 }
 
-// Save lưu phiên, ví dụ sau khi thu hồi.
+// Save lưu phiên, ví dụ sau khi thu hồi hoặc xác nhận MFA.
 func (r *SessionRepo) Save(ctx context.Context, s domain.Session) error {
 	return queries(ctx).UpdateSession(ctx, db.UpdateSessionParams{
-		ID: s.ID(), LastRefreshedAt: ts(s.LastRefreshedAt()), ExpiresAt: ts(s.ExpiresAt()),
-		RevokedAt: tsPtr(s.RevokedAt()), UpdatedAt: ts(s.UpdatedAt()),
+		ID: s.ID(), AuthenticatedAt: ts(s.AuthenticatedAt()),
+		LastRefreshedAt: ts(s.LastRefreshedAt()), ExpiresAt: ts(s.ExpiresAt()),
+		RevokedAt: tsPtr(s.RevokedAt()), AuthenticationMethods: s.Methods(), UpdatedAt: ts(s.UpdatedAt()),
 	})
 }

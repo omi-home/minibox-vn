@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +14,69 @@ import (
 
 	"uuid"
 )
+
+func TestSessionMethodsRoundTrip(t *testing.T) {
+	pool, u := setup(t)
+	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "m@x.vn")
+	now := a.CreatedAt()
+	s := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	_, h1 := domain.NewSecret()
+	_, h2 := domain.NewSecret()
+
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		if err := sessions.Add(ctx, s, h1); err != nil {
+			return err
+		}
+		got, _, err := sessions.ForUpdate(ctx, h1)
+		if err != nil {
+			return err
+		}
+		if methods := got.Methods(); !slices.Equal(methods, []string{"pwd"}) {
+			t.Fatalf("phiên mới Methods() = %v, cần [pwd]", methods)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	at := now.Add(time.Minute)
+	err = u.Do(ctx, func(ctx context.Context) error {
+		got, _, err := sessions.ForUpdate(ctx, h1)
+		if err != nil {
+			return err
+		}
+		if err := got.ConfirmMFA(at); err != nil {
+			return err
+		}
+		return sessions.Rotate(ctx, got, h1, h2)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = u.Do(ctx, func(ctx context.Context) error {
+		got, _, err := sessions.ForUpdate(ctx, h2)
+		if err != nil {
+			return err
+		}
+		if !got.AuthenticatedAt().Equal(at) {
+			t.Errorf("AuthenticatedAt = %v, cần %v", got.AuthenticatedAt(), at)
+		}
+		if methods := got.Methods(); !slices.Equal(methods, []string{"pwd", "mfa"}) {
+			t.Errorf("Methods() = %v, cần [pwd mfa]", methods)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestSessionRoundTripAndRotate(t *testing.T) {
 	pool, u := setup(t)
@@ -38,8 +102,10 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got != s || used {
-			t.Errorf("ForUpdate = %+v, used=%v; cần %+v, false", got, used, s)
+		if used || got.ID() != s.ID() || got.AccountID() != s.AccountID() ||
+			!got.AuthenticatedAt().Equal(s.AuthenticatedAt()) || !got.LastRefreshedAt().Equal(s.LastRefreshedAt()) ||
+			!got.ExpiresAt().Equal(s.ExpiresAt()) || !slices.Equal(got.Methods(), s.Methods()) {
+			t.Errorf("ForUpdate = %+v, used=%v; cần %v, false", got, used, s.ID())
 		}
 		if err := got.Refresh(now.Add(time.Minute)); err != nil {
 			return err
@@ -58,7 +124,10 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 		if err != nil || used {
 			t.Errorf("token mới: used=%v err=%v", used, err)
 		}
-		if old != cur || !cur.LastRefreshedAt().Equal(now.Add(time.Minute)) {
+		if old.ID() != cur.ID() || old.AccountID() != cur.AccountID() ||
+			!old.AuthenticatedAt().Equal(cur.AuthenticatedAt()) || !old.ExpiresAt().Equal(cur.ExpiresAt()) ||
+			!slices.Equal(old.Methods(), cur.Methods()) ||
+			!cur.LastRefreshedAt().Equal(now.Add(time.Minute)) {
 			t.Errorf("phiên cũ %+v khác mới %+v", old, cur)
 		}
 		cur.Revoke(now.Add(2 * time.Minute))
