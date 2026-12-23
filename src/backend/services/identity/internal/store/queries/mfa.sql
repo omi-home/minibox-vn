@@ -6,6 +6,9 @@ ON CONFLICT (account_id) DO NOTHING;
 -- name: GetTOTPCredentialForUpdate :one
 SELECT * FROM totp_credential WHERE account_id = $1 FOR UPDATE;
 
+-- name: MFAEnabled :one
+SELECT EXISTS (SELECT 1 FROM totp_credential WHERE account_id = $1 AND confirmed_at IS NOT NULL);
+
 -- name: UpdateTOTPCredential :exec
 UPDATE totp_credential
 SET secret_ciphertext = $2, confirmed_at = $3, last_used_step = $4, updated_at = $5

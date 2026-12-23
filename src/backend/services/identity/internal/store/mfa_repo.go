@@ -98,6 +98,16 @@ func (r *MFARepo) UseRecoveryCode(ctx context.Context, accountID uuid.UUID, hash
 	return n == 1, nil
 }
 
+// Enabled báo cáo tài khoản đã có credential đã xác nhận. Câu EXISTS không khóa
+// dòng và không đọc secret, nên không chờ ForUpdate và không lỗi khi secret hỏng.
+func (r *MFARepo) Enabled(ctx context.Context, accountID uuid.UUID) (bool, error) {
+	enabled, err := queries(ctx).MFAEnabled(ctx, accountID)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	return enabled, nil
+}
+
 // Delete xóa credential rồi mọi mã khôi phục của tài khoản.
 // Quy tắc chung: luôn khóa dòng totp_credential trước khi chạm recovery_code; Delete
 // xóa credential trước để chờ transaction đang giữ khóa, khi đó mã vừa commit hiện ra

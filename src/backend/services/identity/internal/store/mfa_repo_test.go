@@ -361,6 +361,139 @@ func TestMFARepoRecoveryCodeConcurrentUse(t *testing.T) {
 	}
 }
 
+// TestMFARepoEnabled kiểm tra Enabled: chưa có dòng và chưa xác nhận trả false;
+// đã xác nhận trả true; không bị chặn khi transaction khác giữ ForUpdate;
+// vẫn trả lời đúng khi secret không giải mã được (không khóa, không giải mã).
+func TestMFARepoEnabled(t *testing.T) {
+	pool, u := setup(t)
+	accounts := store.NewAccountRepo(pool)
+	repo, _ := mustMFARepo(t)
+	ctx := context.Background()
+
+	a := newAccount(t, "mfa-enabled@x.vn")
+	now := a.CreatedAt()
+	secret := []byte("12345678901234567890")
+	cred := newTOTPCredential(a.ID(), secret, now)
+
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		return repo.AddIfAbsent(ctx, cred)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mustEnabled := func(want bool, msg string) {
+		t.Helper()
+		err := u.Do(ctx, func(ctx context.Context) error {
+			got, err := repo.Enabled(ctx, a.ID())
+			if err != nil {
+				return err
+			}
+			if got != want {
+				t.Errorf("%s: Enabled = %v, cần %v", msg, got, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", msg, err)
+		}
+	}
+	mustEnabled(false, "chưa xác nhận")
+
+	// Tài khoản lạ chưa có dòng nào trả false, không lỗi.
+	err = u.Do(ctx, func(ctx context.Context) error {
+		got, err := repo.Enabled(ctx, uuid.NewV7())
+		if err != nil {
+			return err
+		}
+		if got {
+			t.Error("tài khoản lạ phải Enabled false")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Transaction khác giữ ForUpdate: Enabled vẫn trả lời ngay, không chờ khóa.
+	held, release := make(chan struct{}), make(chan struct{})
+	holderErr := make(chan error, 1)
+	go func() {
+		holderErr <- u.Do(ctx, func(ctx context.Context) error {
+			if _, err := repo.ForUpdate(ctx, a.ID()); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	done := make(chan error, 1)
+	go func() {
+		done <- u.Do(ctx, func(ctx context.Context) error {
+			got, err := repo.Enabled(ctx, a.ID())
+			if err != nil {
+				return err
+			}
+			if got {
+				t.Error("chưa xác nhận khi giữ ForUpdate phải false")
+			}
+			return nil
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Enabled khi có ForUpdate: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Enabled bị chặn bởi ForUpdate của transaction khác")
+	}
+	close(release)
+	if err := <-holderErr; err != nil {
+		t.Fatal(err)
+	}
+
+	// Xác nhận rồi lưu: Enabled true.
+	err = u.Do(ctx, func(ctx context.Context) error {
+		got, err := repo.ForUpdate(ctx, a.ID())
+		if err != nil {
+			return err
+		}
+		code := domain.TOTPCode(secret, got.CreatedAt().Unix()/30)
+		if err := got.Confirm(code, now); err != nil {
+			return err
+		}
+		return repo.Save(ctx, got)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustEnabled(true, "đã xác nhận")
+
+	// Secret hỏng (không giải mã được) vẫn trả lời đúng: Enabled không giải mã.
+	if _, err := pool.Exec(ctx, `UPDATE totp_credential SET secret_ciphertext = '\xdead' WHERE account_id = $1`, a.ID()); err != nil {
+		t.Fatal(err)
+	}
+	mustEnabled(true, "secret hỏng vẫn true")
+
+	// ForUpdate lúc này phải lỗi giải mã, để test chắc chắn secret thật sự hỏng.
+	err = u.Do(ctx, func(ctx context.Context) error {
+		_, err := repo.ForUpdate(ctx, a.ID())
+		if err == nil {
+			t.Error("ForUpdate với secret hỏng phải lỗi")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestMFARepoDelete bắt lỗi Delete chỉ xóa một trong hai bảng.
 func TestMFARepoDelete(t *testing.T) {
 	pool, u := setup(t)

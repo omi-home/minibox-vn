@@ -100,6 +100,17 @@ func (q *Queries) InsertTOTPCredentialIfAbsent(ctx context.Context, arg InsertTO
 	return err
 }
 
+const mFAEnabled = `-- name: MFAEnabled :one
+SELECT EXISTS (SELECT 1 FROM totp_credential WHERE account_id = $1 AND confirmed_at IS NOT NULL)
+`
+
+func (q *Queries) MFAEnabled(ctx context.Context, accountID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, mFAEnabled, accountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const markRecoveryCodeUsed = `-- name: MarkRecoveryCodeUsed :execrows
 UPDATE recovery_code SET used_at = $2, updated_at = $2
 WHERE account_id = $1 AND code_hash = $3 AND used_at IS NULL

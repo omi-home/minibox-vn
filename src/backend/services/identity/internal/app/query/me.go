@@ -13,6 +13,13 @@ import (
 
 var errUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
 
+// MFAStatusReader đọc trạng thái MFA đã xác nhận của tài khoản. Method chạy trong transaction của ctx,
+// không khóa dòng và không giải mã secret.
+type MFAStatusReader interface {
+	// Enabled báo cáo tài khoản đã xác nhận đăng ký MFA.
+	Enabled(ctx context.Context, accountID uuid.UUID) (bool, error)
+}
+
 // MeOutput là hồ sơ của tài khoản đang đăng nhập.
 type MeOutput struct {
 	// ID là khóa chính của tài khoản.
@@ -33,12 +40,12 @@ type MeOutput struct {
 type Me struct {
 	tx          app.Transactor
 	accounts    app.AccountRepository
-	mfa         app.MFARepository
+	mfa         MFAStatusReader
 	assignments app.AssignmentRepository
 }
 
 // NewMe tạo Me.
-func NewMe(tx app.Transactor, accounts app.AccountRepository, mfa app.MFARepository, assignments app.AssignmentRepository) *Me {
+func NewMe(tx app.Transactor, accounts app.AccountRepository, mfa MFAStatusReader, assignments app.AssignmentRepository) *Me {
 	return &Me{tx: tx, accounts: accounts, mfa: mfa, assignments: assignments}
 }
 
@@ -55,15 +62,9 @@ func (m *Me) Handle(ctx context.Context, accountID uuid.UUID) (MeOutput, error) 
 		if !acc.CanSignIn() {
 			return errUnauthorized
 		}
-		cred, err := m.mfa.ForUpdate(ctx, accountID)
-		mfaEnabled := false
-		if err == nil {
-			mfaEnabled = cred.Confirmed()
-		} else {
-			var ae *apperr.Error
-			if !errors.As(err, &ae) || ae.Kind != apperr.NotFound {
-				return err
-			}
+		mfaEnabled, err := m.mfa.Enabled(ctx, accountID)
+		if err != nil {
+			return err
 		}
 		grants, err := m.assignments.Grants(ctx, accountID)
 		if err != nil {
@@ -71,22 +72,14 @@ func (m *Me) Handle(ctx context.Context, accountID uuid.UUID) (MeOutput, error) 
 		}
 		roles := make([]AssignmentView, 0, len(grants))
 		for _, g := range grants {
-			farms := g.Farms
-			if farms == nil {
-				farms = []string{}
-			}
-			warehouses := g.Warehouses
-			if warehouses == nil {
-				warehouses = []string{}
-			}
 			roles = append(roles, AssignmentView{
 				RoleCode: g.RoleCode, RoleName: g.RoleName,
-				Farms: farms, Warehouses: warehouses,
+				Farms: g.Farms, Warehouses: g.Warehouses,
 			})
 		}
 		out = MeOutput{
 			ID: acc.ID(), Email: acc.Email(), DisplayName: acc.DisplayName(), Kind: string(acc.Kind()),
-			MFAEnabled: mfaEnabled, Roles: roles,
+			MFAEnabled: mfaEnabled, Roles: normalizeAssignments(roles),
 		}
 		return nil
 	})

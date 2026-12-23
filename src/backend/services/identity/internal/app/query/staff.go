@@ -64,19 +64,25 @@ func NewStaff(tx app.Transactor, reader StaffReader) *Staff {
 	return &Staff{tx: tx, reader: reader}
 }
 
+// normalizeAssignments đổi Farms/Warehouses nil thành rỗng để DTO luôn có slice không nil.
+func normalizeAssignments(assignments []AssignmentView) []AssignmentView {
+	if assignments == nil {
+		return []AssignmentView{}
+	}
+	for i := range assignments {
+		if assignments[i].Farms == nil {
+			assignments[i].Farms = []string{}
+		}
+		if assignments[i].Warehouses == nil {
+			assignments[i].Warehouses = []string{}
+		}
+	}
+	return assignments
+}
+
 // normalizeStaffView đổi danh sách nil thành rỗng để DTO luôn có slice không nil.
 func normalizeStaffView(v StaffView) StaffView {
-	if v.Assignments == nil {
-		v.Assignments = []AssignmentView{}
-	}
-	for i := range v.Assignments {
-		if v.Assignments[i].Farms == nil {
-			v.Assignments[i].Farms = []string{}
-		}
-		if v.Assignments[i].Warehouses == nil {
-			v.Assignments[i].Warehouses = []string{}
-		}
-	}
+	v.Assignments = normalizeAssignments(v.Assignments)
 	return v
 }
 
