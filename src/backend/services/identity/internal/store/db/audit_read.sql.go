@@ -17,7 +17,7 @@ SELECT count(*)
 FROM audit_log al
 WHERE ($1::uuid IS NULL OR al.actor_account_id = $1)
   AND ($2::uuid IS NULL OR al.actor_account_id = $2 OR al.target_id = $2)
-  AND ($3::text IS NULL OR $3 = '' OR al.action = $3)
+  AND ($3::text IS NULL OR al.action = $3)
   AND ($4::timestamptz IS NULL OR al.created_at >= $4)
   AND ($5::timestamptz IS NULL OR al.created_at < $5)
 `
@@ -55,7 +55,7 @@ FROM audit_log al
 LEFT JOIN account acc ON acc.id = al.actor_account_id
 WHERE ($1::uuid IS NULL OR al.actor_account_id = $1)
   AND ($2::uuid IS NULL OR al.actor_account_id = $2 OR al.target_id = $2)
-  AND ($3::text IS NULL OR $3 = '' OR al.action = $3)
+  AND ($3::text IS NULL OR al.action = $3)
   AND ($4::timestamptz IS NULL OR al.created_at >= $4)
   AND ($5::timestamptz IS NULL OR al.created_at < $5)
 ORDER BY al.created_at DESC, al.id DESC
