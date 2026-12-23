@@ -264,8 +264,8 @@ func TestAuditListFiltersByEachParam(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
 	set := e.seedAuditEntries(t)
-	scopedID, ownerID := set.scopedID, set.ownerID
-	loginFailed, locked, unlocked, created := set.loginFailed, set.locked, set.unlocked, set.created
+	scopedID := set.scopedID
+	loginFailed, locked, unlocked := set.loginFailed, set.locked, set.unlocked
 	mfaAccess, _ := e.loginMFA(t)
 
 	urlq := func(vals url.Values) string {
@@ -317,8 +317,6 @@ func TestAuditListFiltersByEachParam(t *testing.T) {
 	wantAuditIDs(t, e.getAudit(t, mfaAccess, urlq(url.Values{
 		"from": {from}, "to": {toCreated},
 	})), []uuid.UUID{unlocked.id, locked.id}, 2)
-	_ = ownerID
-	_ = created
 }
 
 // TestAuditListPagination kiểm trang vượt cuối vẫn 200 với items rỗng nhưng
@@ -340,14 +338,17 @@ func TestAuditListPagination(t *testing.T) {
 }
 
 // TestAuditInvalidParamsAre400 kiểm page=0, page âm, actorId không phải UUID,
-// subjectId không phải UUID, from/to sai định dạng đều bị chặn 400
-// invalid_request, và không ghi thêm nhật ký nào.
+// subjectId không phải UUID, action chứa byte NUL, from/to sai định dạng đều
+// bị chặn 400 invalid_request, và không ghi thêm nhật ký nào.
 func TestAuditInvalidParamsAre400(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
 	e.seedScopedStaff(t)
 	mfaAccess, _ := e.loginMFA(t)
-	before := e.auditCount(t, "staff_locked")
+	var beforeAll int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log`).Scan(&beforeAll); err != nil {
+		t.Fatalf("đếm audit_log trước: %v", err)
+	}
 
 	cases := []string{
 		"/audit?page=0",
@@ -358,12 +359,17 @@ func TestAuditInvalidParamsAre400(t *testing.T) {
 		"/audit?from=khong-phai-thoi-gian",
 		"/audit?to=2026-13-40T99:99:99Z",
 		"/audit?from=2026-12-22",
+		"/audit?action=%00",
 	}
 	for _, path := range cases {
 		wantProblem(t, e.getAudit(t, mfaAccess, path), http.StatusBadRequest, "invalid_request")
 	}
-	if got := e.auditCount(t, "staff_locked"); got != before {
-		t.Errorf("staff_locked = %d, muốn %d khi tham số sai", got, before)
+	var afterAll int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log`).Scan(&afterAll); err != nil {
+		t.Fatalf("đếm audit_log sau: %v", err)
+	}
+	if afterAll != beforeAll {
+		t.Errorf("audit_log = %d, muốn giữ nguyên %d khi tham số sai", afterAll, beforeAll)
 	}
 }
 
@@ -436,8 +442,6 @@ func TestAuditReaderErrorIs500(t *testing.T) {
 	}
 }
 
-// auditMFACode không còn dùng; giữ để tránh sửa nhiều chỗ trong lúc gỡ helper.
-
 // TestAuditListNoSecretLeak kiểm response không chứa hash, token hay secret
 // và log không chứa mật khẩu hay token sau khi đọc nhật ký.
 func TestAuditListNoSecretLeak(t *testing.T) {
@@ -451,11 +455,5 @@ func TestAuditListNoSecretLeak(t *testing.T) {
 		t.Fatalf("GET /audit: %d %s", r.status, r.body)
 	}
 	wantNoSecretLeak(t, string(r.body))
-	for name, secretVal := range map[string]string{
-		"mật khẩu": ownerPassword, "link kích hoạt": e.activationTok, "access token": mfaAccess,
-	} {
-		if secretVal != "" && strings.Contains(e.logs.String(), secretVal) {
-			t.Errorf("log chứa %s sau khi đọc nhật ký", name)
-		}
-	}
+	e.wantNoLogLeak(t, mfaAccess)
 }

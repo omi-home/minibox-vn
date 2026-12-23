@@ -741,6 +741,7 @@ paths:
           description: Chỉ lấy dòng có mã thao tác này, ví dụ `staff_locked`.
           schema:
             type: string
+            pattern: "^[a-z0-9_-]+$"
         - name: from
           in: query
           required: false
