@@ -54,15 +54,6 @@ func passwordBody(current, new string) string {
 	return string(b)
 }
 
-// assertCurrentCookieStillUsable kiểm cookie trong res vẫn là phiên hiện tại (AT/RT gốc):
-// đổi mật khẩu thành công không xoay token, phiên hiện tại còn dùng được.
-func assertCurrentCookieStillUsable(t *testing.T, e *testEnv, res *http.Response) {
-	t.Helper()
-	if n := len(res.Header.Values("Set-Cookie")); n != 0 {
-		t.Fatalf("Set-Cookie xuất hiện %d lần, muốn 0 (cookie hiện tại còn dùng được): %q", n, res.Header.Values("Set-Cookie"))
-	}
-}
-
 // TestPasswordSuccessKeepsCurrentSession kiểm thành công → 204 không body, cookie giữ nguyên
 // và phiên hiện tại còn dùng được (GET /api/session vẫn signed_in).
 func TestPasswordSuccessKeepsCurrentSession(t *testing.T) {
@@ -78,7 +69,7 @@ func TestPasswordSuccessKeepsCurrentSession(t *testing.T) {
 	if body != "" {
 		t.Errorf("body = %q, muốn trống", body)
 	}
-	assertCurrentCookieStillUsable(t, e, res)
+	wantNoSetCookie(t, res)
 	if c.refresh != refreshTok || c.current != currentPassword || c.new != newPassword {
 		t.Errorf("identity nhận refreshToken=%q currentPassword=%q newPassword=%q", c.refresh, c.current, c.new)
 	}
@@ -201,7 +192,8 @@ func TestPasswordMFARequiredKeepsCookie(t *testing.T) {
 	wantNoSetCookie(t, res)
 }
 
-// TestPasswordIdentityDownIsUnavailable kiểm identity không liên lạc được → 503 và giữ cookie, không lộ mật khẩu.
+// TestPasswordIdentityDownIsUnavailable kiểm identity không liên lạc được → 503 service_unavailable,
+// giữ cookie, không lộ mật khẩu.
 func TestPasswordIdentityDownIsUnavailable(t *testing.T) {
 	e := newEnv(t)
 	setPasswordHandler(e, &passwordCapture{})
@@ -210,6 +202,13 @@ func TestPasswordIdentityDownIsUnavailable(t *testing.T) {
 	body := readBody(t, res)
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d; body %s", res.StatusCode, body)
+	}
+	var p map[string]any
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatalf("body %q: %v", body, err)
+	}
+	if p["code"] != "service_unavailable" || p["type"] != "urn:minibox:error:service_unavailable" {
+		t.Errorf("problem = %v, muốn service_unavailable", p)
 	}
 	for _, secret := range []string{currentPassword, newPassword} {
 		if strings.Contains(body, secret) {
@@ -297,15 +296,20 @@ func TestPasswordLogsNoSecrets(t *testing.T) {
 	}
 }
 
-// TestPasswordInvalidBody kiểm body thiếu trường hoặc thừa trường bị bộ kiểm hợp đồng chặn 400 invalid_request
-// mà không gọi identity và không lặp lại mật khẩu được gửi.
+// TestPasswordInvalidBody kiểm body thiếu trường, thừa trường, rỗng hoặc quá dài bị bộ kiểm hợp đồng
+// chặn 400 invalid_request mà không gọi identity và không lặp lại mật khẩu được gửi.
 func TestPasswordInvalidBody(t *testing.T) {
+	long := strings.Repeat("x", 1025)
 	cases := []struct {
 		name, body string
 	}{
 		{"thiếu newPassword", fmt.Sprintf(`{"currentPassword":%q}`, currentPassword)},
 		{"thiếu currentPassword", fmt.Sprintf(`{"newPassword":%q}`, newPassword)},
 		{"trường lạ", fmt.Sprintf(`{"currentPassword":%q,"newPassword":%q,"x":1}`, currentPassword, newPassword)},
+		{"currentPassword rỗng", fmt.Sprintf(`{"currentPassword":"","newPassword":%q}`, newPassword)},
+		{"newPassword rỗng", fmt.Sprintf(`{"currentPassword":%q,"newPassword":""}`, currentPassword)},
+		{"currentPassword 1025 ký tự", fmt.Sprintf(`{"currentPassword":%q,"newPassword":%q}`, long, newPassword)},
+		{"newPassword 1025 ký tự", fmt.Sprintf(`{"currentPassword":%q,"newPassword":%q}`, currentPassword, long)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
