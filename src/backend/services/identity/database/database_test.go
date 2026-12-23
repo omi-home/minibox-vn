@@ -84,7 +84,7 @@ func TestSessionMethodsUpgrade(t *testing.T) {
 	}
 	early := fstest.MapFS{}
 	for _, e := range entries {
-		if e.Name() > "0002" {
+		if e.Name() >= "0003" {
 			continue
 		}
 		data, err := fs.ReadFile(scripts, path.Join("migrations", e.Name()))
@@ -101,6 +101,17 @@ func TestSessionMethodsUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+
+	// Lượt đầu phải đã áp 0002: bảng của MFA đã tồn tại trước khi thêm phiên cũ.
+	var hasTOTPCredential bool
+	err = conn.QueryRow(ctx,
+		`SELECT to_regclass('identity.totp_credential') IS NOT NULL`).Scan(&hasTOTPCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasTOTPCredential {
+		t.Fatal("lượt migrate đầu chưa có bảng totp_credential")
+	}
 
 	var accountID, sessionID string
 	err = conn.QueryRow(ctx, `INSERT INTO identity.account
