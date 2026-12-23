@@ -53,6 +53,22 @@ type ActivationToken struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Mã khôi phục MFA dùng một lần; chỉ lưu băm của mã.
+type RecoveryCode struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Tài khoản sở hữu mã.
+	AccountID uuid.UUID
+	// Băm của mã, duy nhất trong một tài khoản.
+	CodeHash string
+	// Thời điểm mã được dùng; null khi chưa dùng.
+	UsedAt pgtype.Timestamptz
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
 // Phiên đăng nhập; mỗi phiên có một chuỗi refresh token xoay vòng.
 type RefreshSession struct {
 	// Khóa chính UUIDv7 do Go sinh.
@@ -83,6 +99,24 @@ type RefreshToken struct {
 	TokenHash string
 	// Thời điểm token được đổi lấy token mới; null khi chưa dùng.
 	UsedAt pgtype.Timestamptz
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Thông tin TOTP của tài khoản, mỗi tài khoản tối đa một; secret được mã hóa.
+type TotpCredential struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Tài khoản sở hữu, duy nhất.
+	AccountID uuid.UUID
+	// Secret TOTP đã mã hóa.
+	SecretCiphertext []byte
+	// Thời điểm xác nhận đăng ký; null khi chưa xác nhận.
+	ConfirmedAt pgtype.Timestamptz
+	// Bước thời gian của mã dùng gần nhất, để mỗi mã chỉ dùng một lần; null khi chưa dùng.
+	LastUsedStep pgtype.Int8
 	// Thời điểm tạo.
 	CreatedAt pgtype.Timestamptz
 	// Thời điểm sửa gần nhất.

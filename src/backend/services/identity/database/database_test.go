@@ -57,3 +57,41 @@ func TestCheckConstraints(t *testing.T) {
 		}
 	}
 }
+
+func TestOneTOTPCredentialPerAccount(t *testing.T) {
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+
+	var accountID string
+	err = conn.QueryRow(ctx, `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', 'a@x.vn', 'a@x.vn', 'x', 'active', now(), now())
+		RETURNING id::text`).Scan(&accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const insert = `INSERT INTO identity.totp_credential
+		(id, account_id, secret_ciphertext, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, '\x00', now(), now())`
+	if _, err := conn.Exec(ctx, insert, accountID); err != nil {
+		t.Fatalf("thông tin TOTP đầu tiên: %v", err)
+	}
+	_, err = conn.Exec(ctx, insert, accountID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Errorf("thông tin TOTP thứ hai: cần SQLSTATE 23505, nhận %v", err)
+	}
+}

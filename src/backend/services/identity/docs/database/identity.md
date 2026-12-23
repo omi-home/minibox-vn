@@ -11,6 +11,8 @@ erDiagram
     account ||--o{ activation_token : "kích hoạt"
     account ||--o{ refresh_session : "đăng nhập"
     refresh_session ||--o{ refresh_token : "xoay vòng"
+    account ||--o| totp_credential : "xác thực TOTP"
+    account ||--o{ recovery_code : "khôi phục"
 ```
 
 ## `account`
@@ -67,4 +69,29 @@ Refresh token dùng một lần trong một phiên; chỉ lưu SHA-256.
 | `session_id` | uuid | khóa ngoại tới `refresh_session` |
 | `token_hash` | text | duy nhất |
 | `used_at` | timestamptz null | null khi chưa đổi |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `totp_credential`
+
+Thông tin TOTP của tài khoản, mỗi tài khoản tối đa một.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account`, duy nhất |
+| `secret_ciphertext` | bytea | secret đã mã hóa |
+| `confirmed_at` | timestamptz null | null khi chưa xác nhận |
+| `last_used_step` | bigint null | bước của mã dùng gần nhất |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `recovery_code`
+
+Mã khôi phục dùng một lần; chỉ lưu băm.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `code_hash` | text | duy nhất theo `account_id` |
+| `used_at` | timestamptz null | null khi chưa dùng |
 | `created_at`, `updated_at` | timestamptz | |
