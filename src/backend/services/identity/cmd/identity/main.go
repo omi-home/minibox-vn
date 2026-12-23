@@ -175,6 +175,7 @@ func runServer(ctx context.Context) error {
 		ResetStaff:        command.NewResetStaff(tx, accounts, sessions, mfa, assignments, audit.Writer{}, clock),
 		Roles:             query.NewRoles(tx, store.NewRoleReader()),
 		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
+		Audit:             query.NewAudit(tx, store.NewAuditReader()),
 		Ping:              pool.Ping,
 	})
 	return httpx.Serve(ctx, listenAddr, h)

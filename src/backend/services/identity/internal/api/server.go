@@ -76,6 +76,8 @@ type Deps struct {
 	Roles *query.Roles
 	// ChangeRole là use case sửa tập quyền của một vai trò.
 	ChangeRole *command.ChangeRole
+	// Audit là use case đọc nhật ký đã lọc và phân trang.
+	Audit *query.Audit
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }

@@ -707,6 +707,81 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
+  /audit:
+    get:
+      operationId: listAudit
+      summary: Danh sách nhật ký đã lọc và phân trang; cần quyền identity.audit.read ở phạm vi toàn hệ thống.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Số trang bắt đầu từ 1; mỗi trang có `pageSize` cố định là 20. Trang vượt cuối trả danh sách rỗng nhưng `total` vẫn đúng.
+          schema:
+            type: integer
+            minimum: 1
+        - name: actorId
+          in: query
+          required: false
+          description: Chỉ lấy dòng do tài khoản này thực hiện.
+          schema:
+            type: string
+            format: uuid
+        - name: subjectId
+          in: query
+          required: false
+          description: Chỉ lấy dòng có tài khoản này là người thực hiện hoặc đối tượng bị tác động.
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          required: false
+          description: Chỉ lấy dòng có mã thao tác này, ví dụ `staff_locked`.
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          description: Mốc thời gian bắt đầu, tính cả mốc; định dạng RFC 3339.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Mốc thời gian kết thúc, không tính mốc; định dạng RFC 3339.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Một trang nhật ký kèm tổng số dòng khớp bộ lọc.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: Tham số truy vấn sai (`invalid_request`), ví dụ `page` nhỏ hơn 1, `actorId` không phải UUID hoặc `from`/`to` sai định dạng.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
 components:
   responses:
     InvalidRequest:
@@ -1057,6 +1132,51 @@ components:
         permissions:
           type: array
           description: Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục.
+          items:
+            type: string
+    AuditList:
+      type: object
+      required: [items, total, pageSize]
+      properties:
+        items:
+          type: array
+          description: Các dòng nhật ký của trang hiện tại theo thứ tự mới nhất trước.
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        total:
+          type: integer
+          description: Tổng số dòng khớp bộ lọc ở mọi trang.
+        pageSize:
+          type: integer
+          description: Số dòng tối đa mỗi trang.
+    AuditEntry:
+      type: object
+      required: [id, at, action, targetName, before, after]
+      properties:
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+          description: Thời điểm ghi nhật ký.
+        actorName:
+          type: string
+          description: Tên người thực hiện; vắng mặt khi không có người thực hiện.
+        action:
+          type: string
+          description: Mã thao tác, ví dụ `staff_locked`.
+        targetName:
+          type: string
+          description: Tên đối tượng bị tác động tại thời điểm ghi.
+        before:
+          type: array
+          description: Các giá trị trước khi đổi.
+          items:
+            type: string
+        after:
+          type: array
+          description: Các giá trị sau khi đổi.
           items:
             type: string
     ChangePasswordRequest:
