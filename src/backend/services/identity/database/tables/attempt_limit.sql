@@ -11,6 +11,8 @@ CREATE TABLE attempt_limit (
     CONSTRAINT ck_attempt_limit_failure_count CHECK (failure_count >= 0)
 );
 
+CREATE INDEX ix_attempt_limit_last_failed_at ON attempt_limit (last_failed_at);
+
 COMMENT ON TABLE attempt_limit IS 'Bộ đếm lần thử sai theo đối tượng, để khóa tạm khi sai quá nhiều lần.';
 COMMENT ON COLUMN attempt_limit.id IS 'Khóa chính UUIDv7 do Go sinh.';
 COMMENT ON COLUMN attempt_limit.subject IS 'Đối tượng đếm, duy nhất; không bao giờ chứa email hay IP dạng gốc.';

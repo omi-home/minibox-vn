@@ -13,6 +13,7 @@ erDiagram
     refresh_session ||--o{ refresh_token : "xoay vòng"
     account ||--o| totp_credential : "xác thực TOTP"
     account ||--o{ recovery_code : "khôi phục"
+    attempt_limit
 ```
 
 ## `account`
@@ -106,6 +107,6 @@ Bộ đếm lần thử sai theo đối tượng, để khóa tạm khi sai quá
 | `id` | uuid | khóa chính |
 | `subject` | text | đối tượng đếm, duy nhất; không chứa email hay IP dạng gốc |
 | `failure_count` | integer | số lần thử sai liên tiếp, không âm (CHECK) |
-| `last_failed_at` | timestamptz | lần thử sai gần nhất |
+| `last_failed_at` | timestamptz | lần thử sai gần nhất; có index để dọn các dòng đã hết hạn |
 | `locked_until` | timestamptz null | hết khóa tạm; null khi không khóa |
 | `created_at`, `updated_at` | timestamptz | |
