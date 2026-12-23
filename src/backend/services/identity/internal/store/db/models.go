@@ -71,6 +71,34 @@ type AttemptLimit struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Nhật ký thay đổi, chỉ ghi thêm; không sửa hay xóa dòng đã ghi.
+type AuditLog struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Tài khoản thực hiện thao tác, khóa ngoại tới account; null khi không có người thực hiện.
+	ActorAccountID *uuid.UUID
+	// Tên hiển thị của người thực hiện tại thời điểm ghi; null khi không có người thực hiện.
+	ActorName pgtype.Text
+	// Mã thao tác, ví dụ staff_locked.
+	Action string
+	// Loại của đối tượng bị tác động, ví dụ account hoặc role.
+	TargetKind string
+	// Định danh của đối tượng bị tác động.
+	TargetID uuid.UUID
+	// Tên hiển thị của đối tượng bị tác động tại thời điểm ghi.
+	TargetName string
+	// Các giá trị trước khi đổi, dạng text; mặc định mảng rỗng.
+	BeforeValues []string
+	// Các giá trị sau khi đổi, dạng text; mặc định mảng rỗng.
+	AfterValues []string
+	// Trace của request gây ra thay đổi; null khi không có.
+	TraceID pgtype.Text
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
 // Mã khôi phục MFA dùng một lần; chỉ lưu băm của mã.
 type RecoveryCode struct {
 	// Khóa chính UUIDv7 do Go sinh.

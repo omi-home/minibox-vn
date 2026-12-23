@@ -13,6 +13,7 @@ erDiagram
     refresh_session ||--o{ refresh_token : "xoay vòng"
     account ||--o| totp_credential : "xác thực TOTP"
     account ||--o{ recovery_code : "khôi phục"
+    account ||--o{ audit_log : "thực hiện"
     attempt_limit
 ```
 
@@ -109,4 +110,22 @@ Bộ đếm lần thử sai theo đối tượng, để khóa tạm khi sai quá
 | `failure_count` | integer | số lần thử sai liên tiếp, không âm (CHECK) |
 | `last_failed_at` | timestamptz | lần thử sai gần nhất; có index để dọn các dòng đã hết hạn |
 | `locked_until` | timestamptz null | hết khóa tạm; null khi không khóa |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `audit_log`
+
+Nhật ký thay đổi, chỉ ghi thêm; role app không được sửa hay xóa dòng đã ghi.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `actor_account_id` | uuid null | người thực hiện, khóa ngoại tới `account`; null khi không có người thực hiện |
+| `actor_name` | text null | tên hiển thị của người thực hiện tại thời điểm ghi |
+| `action` | text | mã thao tác, ví dụ `staff_locked` |
+| `target_kind` | text | loại của đối tượng bị tác động, ví dụ `account` hoặc `role` |
+| `target_id` | uuid | định danh của đối tượng bị tác động |
+| `target_name` | text | tên hiển thị của đối tượng bị tác động tại thời điểm ghi |
+| `before_values` | text[] | giá trị trước khi đổi; mặc định `{}` |
+| `after_values` | text[] | giá trị sau khi đổi; mặc định `{}` |
+| `trace_id` | text null | trace của request gây ra thay đổi |
 | `created_at`, `updated_at` | timestamptz | |

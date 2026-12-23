@@ -203,3 +203,66 @@ func TestAttemptLimitConstraints(t *testing.T) {
 		t.Errorf("subject trùng: cần SQLSTATE 23505, nhận %v", err)
 	}
 }
+
+func TestAuditLogAppendOnly(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	var accountID string
+	err := conn.QueryRow(ctx, `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', 'audit@x.vn', 'audit@x.vn', 'x', 'active', now(), now())
+		RETURNING id::text`).Scan(&accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var auditID string
+	err = conn.QueryRow(ctx, `INSERT INTO identity.audit_log
+		(id, actor_account_id, actor_name, action, target_kind, target_id, target_name,
+		 trace_id, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, 'Kẻ thực hiện', 'staff_locked', 'account', $2, 'Đối tượng', 'trace-1', now(), now())
+		RETURNING id::text`, accountID, accountID).Scan(&auditID)
+	if err != nil {
+		t.Fatalf("ghi nhật ký: %v", err)
+	}
+
+	var actorID, actorName, action, targetKind, targetName, traceID string
+	var targetID string
+	var before, after []string
+	err = conn.QueryRow(ctx, `SELECT actor_account_id::text, actor_name, action, target_kind,
+		target_id::text, target_name, before_values, after_values, trace_id
+		FROM identity.audit_log WHERE id = $1`, auditID).
+		Scan(&actorID, &actorName, &action, &targetKind, &targetID, &targetName, &before, &after, &traceID)
+	if err != nil {
+		t.Fatalf("đọc nhật ký: %v", err)
+	}
+	if actorID != accountID || actorName != "Kẻ thực hiện" || action != "staff_locked" ||
+		targetKind != "account" || targetID != accountID || targetName != "Đối tượng" || traceID != "trace-1" {
+		t.Errorf("dòng nhật ký lệch: actor=%s/%s action=%s target=%s/%s/%s trace=%s",
+			actorID, actorName, action, targetKind, targetID, targetName, traceID)
+	}
+	if len(before) != 0 || len(after) != 0 {
+		t.Errorf("before/after = %v/%v, muốn rỗng theo mặc định '{}'", before, after)
+	}
+
+	var pgErr *pgconn.PgError
+	_, err = conn.Exec(ctx, `UPDATE identity.audit_log SET action = 'forged' WHERE id = $1`, auditID)
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Errorf("sửa nhật ký: cần SQLSTATE 42501, nhận %v", err)
+	}
+
+	_, err = conn.Exec(ctx, `DELETE FROM identity.audit_log WHERE id = $1`, auditID)
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Errorf("xóa nhật ký: cần SQLSTATE 42501, nhận %v", err)
+	}
+
+	var still string
+	err = conn.QueryRow(ctx, `SELECT action FROM identity.audit_log WHERE id = $1`, auditID).Scan(&still)
+	if err != nil {
+		t.Fatalf("dòng nhật ký biến mất sau UPDATE/DELETE bị chặn: %v", err)
+	}
+	if still != "staff_locked" {
+		t.Errorf("action sau khi bị chặn UPDATE = %s, muốn staff_locked", still)
+	}
+}
