@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	"uuid"
@@ -125,5 +126,25 @@ func TestSecretCipherDigest(t *testing.T) {
 	sum := sha256.Sum256(value)
 	if bytes.Equal(got, sum[:]) {
 		t.Fatal("Digest không được bằng SHA-256 của value (dò được khi lộ bảng)")
+	}
+}
+
+// TestSecretCipherDigestKnownAnswer bắt lỗi đổi khóa con, info HKDF hoặc thứ tự
+// ghi accountID nối value: khóa gốc 00 01 … 1f, accountID và value cố định phải
+// cho đúng hex tính ngoài Digest (HKDF-SHA-256 không salt, info chứa recovery code).
+func TestSecretCipherDigestKnownAnswer(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	c := mustSecretCipher(t, key)
+	accountID := uuid.MustParse("01890a5d-ac96-774b-bcce-b302099a8057")
+	got := c.Digest([]byte("7KQ2-M9XD"), accountID)
+	want, err := hex.DecodeString("d2b47d9e2ba64068e4188f86f41db1a49ad7f0a41bf44728e8253a1c1ad9cbec")
+	if err != nil {
+		t.Fatalf("hex mong đợi không hợp lệ: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("Digest = %x, want %x", got, want)
 	}
 }

@@ -19,11 +19,12 @@ var ErrSecretCipherKeySize = errors.New("store: khóa mã hóa secret phải đ�
 // ErrSecretCipherSealed báo bản mã hóa secret hỏng hoặc bị sửa.
 var ErrSecretCipherSealed = errors.New("store: bản mã hóa secret hỏng hoặc bị sửa")
 
-// digestInfo là context info khi dẫn khóa con cho Digest từ khóa gốc, tách riêng
-// khỏi khóa AES để lộ một nơi không lộ nơi còn lại.
+// digestInfo là context info khi dẫn khóa con cho Digest từ khóa gốc; lộ khóa con
+// không làm lộ khóa AES (khóa AES là khóa gốc, người có khóa gốc vẫn dẫn được khóa con).
 const digestInfo = "minibox recovery code"
 
-// SecretCipher mã hóa secret TOTP bằng AES-256-GCM với AAD là id tài khoản.
+// SecretCipher mã hóa secret TOTP bằng AES-256-GCM với AAD là id tài khoản, và băm
+// có khóa mã khôi phục bằng HMAC-SHA-256 với khóa con HKDF riêng.
 type SecretCipher struct {
 	gcm       cipher.AEAD
 	digestKey []byte
