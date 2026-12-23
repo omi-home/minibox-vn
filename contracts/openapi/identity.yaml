@@ -120,6 +120,8 @@ paths:
                 $ref: "#/components/schemas/EnrollMFAResponse"
         "400":
           $ref: "#/components/responses/InvalidRequest"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
         "401":
           description: Thiếu hoặc sai access token (`unauthorized`).
           content:
@@ -161,6 +163,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
         "409":
           description: Chưa đăng ký (`mfa_not_enabled`) hoặc đã bật (`mfa_already_enabled`).
           content:
@@ -202,6 +206,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
         "409":
           description: Chưa bật MFA (`mfa_not_enabled`).
           content:
