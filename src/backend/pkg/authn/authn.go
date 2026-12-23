@@ -34,6 +34,8 @@ type Claims struct {
 	AuthTime *jwt.NumericDate `json:"auth_time"`
 	// AMR là các cách đã dùng để xác thực.
 	AMR []string `json:"amr"`
+	// Permissions là các mã quyền theo phạm vi: "*", "farm:<mã>" hoặc "wh:<mã>".
+	Permissions map[string][]string `json:"perms,omitempty"`
 }
 
 // Verifier kiểm access token theo issuer, audience và khóa từ KeySource.
@@ -97,7 +99,13 @@ func (v *Verifier) Verify(ctx context.Context, token string) (currentuser.User, 
 	if err != nil || c.Kind == "" || c.AuthTime == nil {
 		return currentuser.User{}, errUnauthorized
 	}
-	return currentuser.User{ID: id, Kind: c.Kind, AuthenticatedAt: c.AuthTime.Time, AuthenticationMethods: c.AMR}, nil
+	return currentuser.User{
+		ID:                    id,
+		Kind:                  c.Kind,
+		AuthenticatedAt:       c.AuthTime.Time,
+		AuthenticationMethods: c.AMR,
+		Permissions:           c.Permissions,
+	}, nil
 }
 
 // Middleware đòi header "Authorization: Bearer <token>" hợp lệ và gắn người dùng

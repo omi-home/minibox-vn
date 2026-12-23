@@ -18,6 +18,8 @@ type User struct {
 	AuthenticatedAt time.Time
 	// AuthenticationMethods là các cách đã dùng để xác thực (claim amr).
 	AuthenticationMethods []string
+	// Permissions là các mã quyền theo phạm vi (claim perms): "*", "farm:<mã>" hoặc "wh:<mã>".
+	Permissions map[string][]string
 }
 
 type ctxKey struct{}

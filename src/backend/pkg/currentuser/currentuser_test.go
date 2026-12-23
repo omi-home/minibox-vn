@@ -2,6 +2,7 @@ package currentuser_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -16,10 +17,12 @@ func TestWithFrom(t *testing.T) {
 		Kind:                  "staff",
 		AuthenticatedAt:       time.Unix(1_800_000_000, 0),
 		AuthenticationMethods: []string{"pwd"},
+		Permissions:           map[string][]string{"*": {"identity.staff.read"}},
 	}
 	got, ok := currentuser.From(currentuser.With(context.Background(), u))
 	if !ok || got.ID != u.ID || got.Kind != u.Kind || !got.AuthenticatedAt.Equal(u.AuthenticatedAt) ||
-		len(got.AuthenticationMethods) != 1 || got.AuthenticationMethods[0] != "pwd" {
+		len(got.AuthenticationMethods) != 1 || got.AuthenticationMethods[0] != "pwd" ||
+		!reflect.DeepEqual(got.Permissions, u.Permissions) {
 		t.Fatalf("From = %+v, %v", got, ok)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,37 @@ func TestVerifyValidToken(t *testing.T) {
 	if u.ID.String() != c["sub"] || u.Kind != "staff" || u.AuthenticatedAt.Unix() != now.Add(-2*time.Minute).Unix() ||
 		len(u.AuthenticationMethods) != 1 || u.AuthenticationMethods[0] != "pwd" {
 		t.Fatalf("user = %+v", u)
+	}
+}
+
+func TestVerifyPermissions(t *testing.T) {
+	key := newKey(t)
+	kid := KeyID(&key.PublicKey)
+	v := NewVerifierWithKeys(testIssuer, "minibox", staticKeys{kid: &key.PublicKey})
+	c := claimsAt(time.Now())
+	c["perms"] = map[string][]string{"*": {"identity.staff.read"}, "wh:kho-hn": {"x.y.z"}}
+
+	u, err := v.Verify(context.Background(), sign(t, key, kid, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"*": {"identity.staff.read"}, "wh:kho-hn": {"x.y.z"}}
+	if !reflect.DeepEqual(u.Permissions, want) {
+		t.Fatalf("Permissions = %v, muốn %v", u.Permissions, want)
+	}
+}
+
+func TestVerifyWithoutPermissions(t *testing.T) {
+	key := newKey(t)
+	kid := KeyID(&key.PublicKey)
+	v := NewVerifierWithKeys(testIssuer, "minibox", staticKeys{kid: &key.PublicKey})
+
+	u, err := v.Verify(context.Background(), sign(t, key, kid, claimsAt(time.Now())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(u.Permissions) != 0 {
+		t.Fatalf("Permissions = %v, muốn rỗng", u.Permissions)
 	}
 }
 
