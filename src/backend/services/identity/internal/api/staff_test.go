@@ -459,22 +459,7 @@ func (e *env) insertCustomRole(t *testing.T, code, name string, position int, pe
 // trước qua SQL trực tiếp, rồi giao vai trò đó cho chủ shop trong transaction.
 func (e *env) grantCustomRole(t *testing.T, code, name string, position int, perms []string) {
 	t.Helper()
-	ctx := context.Background()
-	now := time.Now().UTC()
-	roleID := uuid.NewV7()
-	if _, err := e.pool.Exec(ctx, `
-		INSERT INTO role (id, code, name, description, limitation, position, version, created_at, updated_at)
-		VALUES ($1, $2, $3, 'Vai trò dùng trong test phân công.', 'Chỉ dùng trong test.', $4, 1, $5, $5)`,
-		roleID, code, name, position, now); err != nil {
-		t.Fatalf("tạo vai trò %s: %v", code, err)
-	}
-	for _, p := range perms {
-		if _, err := e.pool.Exec(ctx, `
-			INSERT INTO role_permission (id, role_id, permission_code, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $4)`, uuid.NewV7(), roleID, p, now); err != nil {
-			t.Fatalf("cấp quyền %s cho %s: %v", p, code, err)
-		}
-	}
+	e.insertCustomRole(t, code, name, position, perms)
 	e.replaceOwnerAssignments(t, domain.Assignment{RoleCode: code})
 }
 
