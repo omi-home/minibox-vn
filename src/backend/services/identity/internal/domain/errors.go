@@ -12,4 +12,10 @@ var (
 	ErrSessionExpired = apperr.New(apperr.Unauthorized, "session_expired", "Phiên đăng nhập đã hết hạn.")
 	// ErrOwnerExists báo đã có chủ shop nên không tạo thêm được.
 	ErrOwnerExists = apperr.New(apperr.Conflict, "owner_exists", "Tài khoản chủ shop đã tồn tại.")
+	// ErrMFACodeInvalid báo mã TOTP sai, lệch quá một bước hoặc đã dùng rồi.
+	ErrMFACodeInvalid = apperr.New(apperr.Validation, "mfa_code_invalid", "Mã xác thực không đúng.")
+	// ErrMFAAlreadyEnabled báo tài khoản đã xác nhận đăng ký MFA.
+	ErrMFAAlreadyEnabled = apperr.New(apperr.Conflict, "mfa_already_enabled", "Xác thực hai lớp đã được bật.")
+	// ErrMFANotEnabled báo tài khoản chưa xác nhận đăng ký MFA nên chưa xác minh được.
+	ErrMFANotEnabled = apperr.New(apperr.Conflict, "mfa_not_enabled", "Xác thực hai lớp chưa được bật.")
 )
