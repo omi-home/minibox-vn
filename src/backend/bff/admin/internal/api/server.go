@@ -180,7 +180,7 @@ func (s *server) Login(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	resp, err := s.deps.Identity.Login(r.Context(), identity.LoginJSONRequestBody{Identifier: body.Identifier, Password: body.Password})
+	resp, err := s.deps.Identity.Login(r.Context(), nil, identity.LoginJSONRequestBody{Identifier: body.Identifier, Password: body.Password})
 	if err != nil {
 		unavailable(w, r, err)
 		return
