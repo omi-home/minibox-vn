@@ -378,7 +378,7 @@ func TestMFALogsNoSecrets(t *testing.T) {
 		_ = readBody(t, res)
 	}
 	out := logs.String()
-	for _, secret := range []string{mfaCode, mfaWrongCode, enrollSecret, enrollURI, mfaAccessToken, mfaRefreshToken, accessTok, refreshTok} {
+	for _, secret := range append([]string{mfaCode, mfaWrongCode, enrollSecret, enrollURI, mfaAccessToken, mfaRefreshToken, accessTok, refreshTok}, recoveryCodes...) {
 		if strings.Contains(out, secret) {
 			t.Errorf("log chứa dữ liệu nhạy cảm %q: %s", secret, out)
 		}
