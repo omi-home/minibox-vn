@@ -62,6 +62,37 @@ func (q *Queries) GetAttemptForUpdate(ctx context.Context, subject string) (Atte
 	return i, err
 }
 
+const reserveAttemptFailure = `-- name: ReserveAttemptFailure :one
+INSERT INTO attempt_limit AS al (id, subject, failure_count, last_failed_at, locked_until, created_at, updated_at)
+VALUES ($1, $2, 1, $3, NULL, $3, $3)
+ON CONFLICT (subject) DO UPDATE SET
+    failure_count = CASE WHEN al.last_failed_at < $4 THEN 1 ELSE al.failure_count + 1 END,
+    last_failed_at = $3,
+    locked_until = NULL,
+    updated_at = $3
+WHERE al.locked_until IS NULL OR al.locked_until <= $3
+RETURNING failure_count
+`
+
+type ReserveAttemptFailureParams struct {
+	ID             uuid.UUID
+	Subject        string
+	LastFailedAt   pgtype.Timestamptz
+	LastFailedAt_2 pgtype.Timestamptz
+}
+
+func (q *Queries) ReserveAttemptFailure(ctx context.Context, arg ReserveAttemptFailureParams) (int32, error) {
+	row := q.db.QueryRow(ctx, reserveAttemptFailure,
+		arg.ID,
+		arg.Subject,
+		arg.LastFailedAt,
+		arg.LastFailedAt_2,
+	)
+	var failure_count int32
+	err := row.Scan(&failure_count)
+	return failure_count, err
+}
+
 const setAttemptLockedUntil = `-- name: SetAttemptLockedUntil :exec
 UPDATE attempt_limit SET locked_until = $2, updated_at = $3 WHERE subject = $1
 `

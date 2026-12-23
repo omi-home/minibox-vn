@@ -41,10 +41,16 @@ func MFASubject(accountID uuid.UUID) AttemptSubject {
 
 // AttemptLimiter đếm lần thử sai và khóa tạm. Mọi method chạy trong
 // transaction của ctx; Check trả TooManyAttempts kèm RetryAfter khi đối tượng
-// còn bị khóa.
+// còn bị khóa. Reserve đếm trước một lần thử một cách nguyên tử, đồng thời
+// chặn tại ngưỡng, để lần thử song song cho cùng một đối tượng vẫn bị giới
+// hạn.
 type AttemptLimiter interface {
 	// Check kiểm tra các đối tượng: còn bị khóa thì trả TooManyAttempts.
 	Check(ctx context.Context, now time.Time, subjects ...AttemptSubject) error
+	// Reserve đếm trước một lần thử cho đối tượng trong một bước nguyên tử:
+	// còn khóa thì trả TooManyAttempts và không đếm, không thì đếm một lần
+	// thử và đặt khóa theo ngưỡng, cùng quy tắc như Fail.
+	Reserve(ctx context.Context, now time.Time, subject AttemptSubject) error
 	// Fail ghi thêm một lần thử sai cho các đối tượng, đặt khóa theo ngưỡng.
 	Fail(ctx context.Context, now time.Time, subjects ...AttemptSubject) error
 	// Reset xóa bộ đếm của đối tượng.

@@ -227,6 +227,80 @@ func TestAttemptReset(t *testing.T) {
 	})
 }
 
+func TestAttemptReserve(t *testing.T) {
+	pool, u := attemptSetup(t)
+	lim := store.NewAttemptRepo()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	// Chưa có dòng: Reserve đếm một lần thử, chưa khóa.
+	subj := app.PasswordSubject("reserve@minibox.vn")
+	attemptDo(t, u, func(ctx context.Context) error { return lim.Reserve(ctx, now, subj) })
+	if n := đếmFailure(t, pool, subj.Key); n != 1 {
+		t.Fatalf("Reserve lần đầu đếm %d, muốn 1", n)
+	}
+
+	// Đang khóa thì không đếm thêm và trả too_many_attempts.
+	failNTimes(t, u, lim, now, 4, subj)
+	if n := đếmFailure(t, pool, subj.Key); n != 5 {
+		t.Fatalf("sau 5 lần thử đếm %d, muốn 5", n)
+	}
+	attemptDo(t, u, func(ctx context.Context) error {
+		wantTooMany(t, lim.Reserve(ctx, now, subj), time.Minute)
+		return nil
+	})
+	if n := đếmFailure(t, pool, subj.Key); n != 5 {
+		t.Fatalf("Reserve khi đang khóa đếm %d, muốn 5", n)
+	}
+
+	// Hết khóa thì đếm tiếp.
+	attemptDo(t, u, func(ctx context.Context) error { return lim.Reserve(ctx, now.Add(2*time.Minute), subj) })
+	if n := đếmFailure(t, pool, subj.Key); n != 6 {
+		t.Fatalf("sau hết khóa đếm %d, muốn 6", n)
+	}
+}
+
+// Reserve song song khi dòng chưa tồn tại: đúng ngưỡng lần thử được qua, phần còn lại bị chặn.
+func TestAttemptReserveParallel(t *testing.T) {
+	pool, u := attemptSetup(t)
+	lim := store.NewAttemptRepo()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	subj := app.PasswordSubject("reserve-song-song@minibox.vn")
+
+	const goroutines = 20
+	var wg sync.WaitGroup
+	errs := make([]error, goroutines)
+	start := make(chan struct{})
+	for i := range goroutines {
+		wg.Go(func() {
+			<-start
+			errs[i] = u.Do(ctx, func(ctx context.Context) error { return lim.Reserve(ctx, now, subj) })
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	var ok, blocked int
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		default:
+			var ae *apperr.Error
+			if !errors.As(err, &ae) || ae.Code != "too_many_attempts" {
+				t.Fatalf("Reserve song song: err = %v", err)
+			}
+			blocked++
+		}
+	}
+	if ok != domain.AccountThreshold || blocked != goroutines-domain.AccountThreshold {
+		t.Fatalf("qua %d, chặn %d; muốn %d/%d", ok, blocked, domain.AccountThreshold, goroutines-domain.AccountThreshold)
+	}
+	if n := đếmFailure(t, pool, subj.Key); n != domain.AccountThreshold {
+		t.Fatalf("bộ đếm song song = %d, muốn %d", n, domain.AccountThreshold)
+	}
+}
+
 func TestAttemptCleanupExpiredRows(t *testing.T) {
 	pool, u := attemptSetup(t)
 	lim := store.NewAttemptRepo()
