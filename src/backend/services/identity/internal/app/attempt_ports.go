@@ -1,0 +1,51 @@
+// Package app chứa use case của identity và các port mà adapter phải cài.
+package app
+
+import (
+	"context"
+	"encoding/hex"
+	"time"
+
+	"uuid"
+
+	"minibox/services/identity/internal/domain"
+)
+
+// AttemptSubject là đối tượng đếm lần thử sai: Key là khóa đã băm lưu vào
+// attempt_limit, Threshold là số lần sai liên tiếp thì khóa tạm.
+type AttemptSubject struct {
+	// Key là khóa đối tượng đã băm; bảng không chứa email hay IP dạng gốc.
+	Key string
+	// Threshold là ngưỡng khóa tạm trong cửa sổ một giờ.
+	Threshold int
+}
+
+// PasswordSubject tạo đối tượng đếm theo định danh đăng nhập đã chuẩn hóa,
+// băm SHA-256 của giá trị làm Key.
+func PasswordSubject(identifier string) AttemptSubject {
+	return AttemptSubject{Key: hex.EncodeToString(domain.HashSecret(identifier)), Threshold: domain.AccountThreshold}
+}
+
+// AddressSubject tạo đối tượng đếm theo địa chỉ IP, băm SHA-256 của giá trị
+// làm Key.
+func AddressSubject(ip string) AttemptSubject {
+	return AttemptSubject{Key: hex.EncodeToString(domain.HashSecret(ip)), Threshold: domain.AddressThreshold}
+}
+
+// MFASubject tạo đối tượng đếm theo tài khoản cho mã MFA, Key là id tài khoản
+// dạng chuỗi.
+func MFASubject(accountID uuid.UUID) AttemptSubject {
+	return AttemptSubject{Key: accountID.String(), Threshold: domain.AccountThreshold}
+}
+
+// AttemptLimiter đếm lần thử sai và khóa tạm. Mọi method chạy trong
+// transaction của ctx; Check trả TooManyAttempts kèm RetryAfter khi đối tượng
+// còn bị khóa.
+type AttemptLimiter interface {
+	// Check kiểm tra các đối tượng: còn bị khóa thì trả TooManyAttempts.
+	Check(ctx context.Context, now time.Time, subjects ...AttemptSubject) error
+	// Fail ghi thêm một lần thử sai cho các đối tượng, đặt khóa theo ngưỡng.
+	Fail(ctx context.Context, now time.Time, subjects ...AttemptSubject) error
+	// Reset xóa bộ đếm của đối tượng.
+	Reset(ctx context.Context, subject AttemptSubject) error
+}
