@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -65,11 +66,10 @@ func TestSessionMethodsRoundTrip(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !got.AuthenticatedAt().Equal(at) {
-			t.Errorf("AuthenticatedAt = %v, cần %v", got.AuthenticatedAt(), at)
-		}
-		if methods := got.Methods(); !slices.Equal(methods, []string{"pwd", "mfa"}) {
-			t.Errorf("Methods() = %v, cần [pwd mfa]", methods)
+		want := domain.RestoreSession(s.ID(), s.AccountID(), at, s.LastRefreshedAt(),
+			s.ExpiresAt(), nil, s.CreatedAt(), at, []string{"pwd", "mfa"})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("phiên đọc lại %+v, cần %+v", got, want)
 		}
 		return nil
 	})
@@ -102,10 +102,8 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if used || got.ID() != s.ID() || got.AccountID() != s.AccountID() ||
-			!got.AuthenticatedAt().Equal(s.AuthenticatedAt()) || !got.LastRefreshedAt().Equal(s.LastRefreshedAt()) ||
-			!got.ExpiresAt().Equal(s.ExpiresAt()) || !slices.Equal(got.Methods(), s.Methods()) {
-			t.Errorf("ForUpdate = %+v, used=%v; cần %v, false", got, used, s.ID())
+		if used || !reflect.DeepEqual(got, s) {
+			t.Errorf("ForUpdate = %+v, used=%v; cần %+v, false", got, used, s)
 		}
 		if err := got.Refresh(now.Add(time.Minute)); err != nil {
 			return err
@@ -124,10 +122,12 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 		if err != nil || used {
 			t.Errorf("token mới: used=%v err=%v", used, err)
 		}
-		if old.ID() != cur.ID() || old.AccountID() != cur.AccountID() ||
-			!old.AuthenticatedAt().Equal(cur.AuthenticatedAt()) || !old.ExpiresAt().Equal(cur.ExpiresAt()) ||
-			!slices.Equal(old.Methods(), cur.Methods()) ||
-			!cur.LastRefreshedAt().Equal(now.Add(time.Minute)) {
+		want := domain.RestoreSession(s.ID(), s.AccountID(), s.AuthenticatedAt(), now.Add(time.Minute),
+			s.ExpiresAt(), nil, s.CreatedAt(), now.Add(time.Minute), s.Methods())
+		if !reflect.DeepEqual(cur, want) {
+			t.Errorf("phiên mới %+v, cần %+v", cur, want)
+		}
+		if !reflect.DeepEqual(old, cur) {
 			t.Errorf("phiên cũ %+v khác mới %+v", old, cur)
 		}
 		cur.Revoke(now.Add(2 * time.Minute))
