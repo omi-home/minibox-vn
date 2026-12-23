@@ -266,3 +266,67 @@ func TestAuditLogAppendOnly(t *testing.T) {
 		t.Errorf("action sau khi bị chặn UPDATE = %s, muốn staff_locked", still)
 	}
 }
+
+func TestRoleAssignmentConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	var accountID, roleID, assignmentID string
+	err := conn.QueryRow(ctx, `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', 'role@x.vn', 'role@x.vn', 'x', 'active', now(), now())
+		RETURNING id::text`).Scan(&accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = conn.QueryRow(ctx, `INSERT INTO identity.role
+		(id, code, name, description, limitation, position, version, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'warehouse-staff', 'Nhân viên kho', 'mô tả', 'giới hạn', 90, 1, now(), now())
+		RETURNING id::text`).Scan(&roleID)
+	if err != nil {
+		t.Fatalf("tạo vai trò: %v", err)
+	}
+
+	err = conn.QueryRow(ctx, `INSERT INTO identity.role_assignment
+		(id, account_id, role_id, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, now(), now())
+		RETURNING id::text`, accountID, roleID).Scan(&assignmentID)
+	if err != nil {
+		t.Fatalf("giao vai trò đầu tiên: %v", err)
+	}
+
+	var pgErr *pgconn.PgError
+	_, err = conn.Exec(ctx, `INSERT INTO identity.role_assignment
+		(id, account_id, role_id, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, now(), now())`, accountID, roleID)
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Errorf("giao trùng vai trò: cần SQLSTATE 23505, nhận %v", err)
+	}
+
+	const insertScope = `INSERT INTO identity.role_assignment_scope
+		(id, role_assignment_id, kind, code, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, now(), now())`
+	if _, err := conn.Exec(ctx, insertScope, assignmentID, "farm", "farm-01"); err != nil {
+		t.Fatalf("phạm vi hợp lệ: %v", err)
+	}
+
+	_, err = conn.Exec(ctx, insertScope, assignmentID, "store", "kho-01")
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Errorf("kind lạ: cần SQLSTATE 23514, nhận %v", err)
+	}
+
+	if _, err := conn.Exec(ctx, `DELETE FROM identity.role_assignment WHERE id = $1`, assignmentID); err != nil {
+		t.Fatalf("xóa phân công: %v", err)
+	}
+	var scopes int64
+	err = conn.QueryRow(ctx,
+		`SELECT count(*) FROM identity.role_assignment_scope WHERE role_assignment_id = $1`, assignmentID).
+		Scan(&scopes)
+	if err != nil {
+		t.Fatalf("đếm phạm vi sau khi xóa phân công: %v", err)
+	}
+	if scopes != 0 {
+		t.Errorf("phạm vi còn %d dòng sau khi xóa phân công, muốn 0", scopes)
+	}
+}

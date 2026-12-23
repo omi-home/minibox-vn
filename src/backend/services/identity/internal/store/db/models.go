@@ -153,6 +153,72 @@ type RefreshToken struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Vai trò nhân viên với tập quyền của nó.
+type Role struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Mã vai trò, duy nhất.
+	Code string
+	// Tên hiển thị của vai trò.
+	Name string
+	// Mô tả công việc của vai trò.
+	Description string
+	// Giới hạn của vai trò.
+	Limitation string
+	// Vị trí sắp xếp khi liệt kê.
+	Position int32
+	// Số phiên bản để khóa lạc quan, bắt đầu từ 1.
+	Version int32
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Phân công vai trò cho tài khoản, mỗi tài khoản tối đa một lần mỗi vai trò.
+type RoleAssignment struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Tài khoản được giao vai trò.
+	AccountID uuid.UUID
+	// Vai trò được giao.
+	RoleID uuid.UUID
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Phạm vi farm hoặc kho của một phân công; không có dòng nghĩa là toàn hệ thống.
+type RoleAssignmentScope struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Phân công sở hữu phạm vi.
+	RoleAssignmentID uuid.UUID
+	// Loại phạm vi: farm hoặc warehouse.
+	Kind string
+	// Mã trang trại hoặc kho.
+	Code string
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Quyền của một vai trò.
+type RolePermission struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Vai trò sở hữu quyền.
+	RoleID uuid.UUID
+	// Mã quyền, duy nhất trong một vai trò.
+	PermissionCode string
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
 // Thông tin TOTP của tài khoản, mỗi tài khoản tối đa một; secret được mã hóa.
 type TotpCredential struct {
 	// Khóa chính UUIDv7 do Go sinh.

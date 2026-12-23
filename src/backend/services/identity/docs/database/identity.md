@@ -15,6 +15,10 @@ erDiagram
     account ||--o{ recovery_code : "khôi phục"
     account ||--o{ audit_log : "thực hiện"
     attempt_limit
+    role ||--o{ role_permission : "có quyền"
+    account ||--o{ role_assignment : "được giao"
+    role ||--o{ role_assignment : "được giao"
+    role_assignment ||--o{ role_assignment_scope : "giới hạn phạm vi"
 ```
 
 ## `account`
@@ -128,4 +132,53 @@ Nhật ký thay đổi, chỉ ghi thêm; role app không được sửa hay xóa
 | `before_values` | text[] | giá trị trước khi đổi; mặc định `{}` |
 | `after_values` | text[] | giá trị sau khi đổi; mặc định `{}` |
 | `trace_id` | text null | trace của request gây ra thay đổi |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `role`
+
+Vai trò nhân viên với tập quyền của nó.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `code` | text | mã vai trò, duy nhất |
+| `name` | text | tên hiển thị của vai trò |
+| `description` | text | mô tả công việc của vai trò |
+| `limitation` | text | giới hạn của vai trò |
+| `position` | integer | vị trí sắp xếp khi liệt kê |
+| `version` | integer | khóa lạc quan, mặc định 1 |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `role_permission`
+
+Quyền của một vai trò.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `role_id` | uuid | khóa ngoại tới `role` |
+| `permission_code` | text | mã quyền, duy nhất theo `role_id` |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `role_assignment`
+
+Phân công vai trò cho tài khoản.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `role_id` | uuid | khóa ngoại tới `role` |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `role_assignment_scope`
+
+Phạm vi farm hoặc kho của một phân công; không có dòng nghĩa là toàn hệ thống.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `role_assignment_id` | uuid | khóa ngoại tới `role_assignment`, xóa theo phân công |
+| `kind` | text | `farm` hoặc `warehouse` (CHECK) |
+| `code` | text | mã trang trại hoặc kho, duy nhất theo phân công và loại |
 | `created_at`, `updated_at` | timestamptz | |
