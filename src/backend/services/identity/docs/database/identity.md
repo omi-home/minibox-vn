@@ -171,6 +171,15 @@ Phân công vai trò cho tài khoản.
 | `role_id` | uuid | khóa ngoại tới `role` |
 | `created_at`, `updated_at` | timestamptz | |
 
+Dữ liệu mẫu ở `0007_seed-role.sql` tạo 9 vai trò nhân viên theo thứ tự
+`owner`, `sales`, `production`, `warehouse`, `qc`, `purchasing`, `finance`,
+`content`, `technical`. `owner` có đủ 6 quyền của identity (`identity.staff.read`,
+`identity.staff.manage`, `identity.assignment.manage`, `identity.role.read`,
+`identity.role.manage`, `identity.audit.read`); `technical` có
+`identity.staff.read` và `identity.audit.read`; các vai trò còn lại chưa có quyền.
+Mọi tài khoản `staff` hiện có được giao `owner` toàn hệ thống (không có dòng
+scope); tài khoản `customer` không được giao vai trò nào.
+
 ## `role_assignment_scope`
 
 Phạm vi farm hoặc kho của một phân công; không có dòng nghĩa là toàn hệ thống.

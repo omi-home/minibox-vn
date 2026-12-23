@@ -330,3 +330,168 @@ func TestRoleAssignmentConstraints(t *testing.T) {
 		t.Errorf("phạm vi còn %d dòng sau khi xóa phân công, muốn 0", scopes)
 	}
 }
+
+func TestSeedStaffRoles(t *testing.T) {
+	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Chỉ áp tới 0006 trước để chèn tài khoản giống nâng cấp từ bản chưa có dữ liệu mẫu.
+	entries, err := fs.ReadDir(scripts, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := fstest.MapFS{}
+	for _, e := range entries {
+		if e.Name() >= "0007" {
+			continue
+		}
+		data, err := fs.ReadFile(scripts, path.Join("migrations", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		early[path.Join("migrations", e.Name())] = &fstest.MapFile{Data: data}
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", early); err != nil {
+		t.Fatalf("migrate tới 0006: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+
+	const insertAccount = `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, $2, 'x', 'active', now(), now())
+		RETURNING id::text`
+	var staffID, customerID string
+	if err := conn.QueryRow(ctx, insertAccount, "staff", "seed-staff@x.vn").Scan(&staffID); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, insertAccount, "customer", "seed-customer@x.vn").Scan(&customerID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatalf("migrate 0007: %v", err)
+	}
+
+	type wantRole struct {
+		code, name, description, limitation string
+		position                             int32
+	}
+	wantRoles := []wantRole{
+		{"owner", "Chủ shop", "Cấu hình, phân quyền, duyệt, báo cáo", "Thao tác nhạy cảm phải xác thực lại.", 1},
+		{"sales", "Bán hàng và CSKH", "Tạo và xác nhận đơn, giải quyết yêu cầu", "Không tự xác nhận tiền vào nếu không được cấp quyền.", 2},
+		{"production", "Điều phối sản xuất", "Duyệt năng lực, farm, máy, mẻ in, tiến độ", "Trong phạm vi farm được giao.", 3},
+		{"warehouse", "Nhân viên kho", "Nhập, xuất, giữ hàng, điều chuyển, kiểm kê, đóng gói", "Trong phạm vi kho được giao.", 4},
+		{"qc", "QC và bảo hành", "Checklist, phân loại lỗi, xử lý bảo hành", "Không tự chuyển hàng lỗi thành hàng bán được.", 5},
+		{"purchasing", "Mua hàng", "Nhà cung cấp, đơn mua, nhận hàng, trả hàng", "Duyệt theo hạn mức.", 6},
+		{"finance", "Tài chính", "Thu chi, cọc, hoàn tiền, công nợ, COD, hóa đơn", "Không sửa, xóa giao dịch đã ghi nhận.", 7},
+		{"content", "Nội dung", "Sản phẩm, blog, media, bình luận", "Xuất bản theo quyền và quy trình duyệt.", 8},
+		{"technical", "Kỹ thuật", "Tích hợp, đồng bộ, lỗi, tác vụ nền", "Mặc định không thu chi, không đọc toàn bộ dữ liệu cá nhân.", 9},
+	}
+	rows, err := conn.Query(ctx, `SELECT code, name, description, limitation, position
+		FROM identity.role ORDER BY position`)
+	if err != nil {
+		t.Fatalf("đọc vai trò mẫu: %v", err)
+	}
+	defer rows.Close()
+	var gotRoles []wantRole
+	for rows.Next() {
+		var r wantRole
+		if err := rows.Scan(&r.code, &r.name, &r.description, &r.limitation, &r.position); err != nil {
+			t.Fatal(err)
+		}
+		gotRoles = append(gotRoles, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotRoles) != len(wantRoles) {
+		t.Fatalf("số vai trò = %d, muốn %d: %+v", len(gotRoles), len(wantRoles), gotRoles)
+	}
+	for i, want := range wantRoles {
+		if gotRoles[i] != want {
+			t.Errorf("vai trò giữ vị trí %d: nhận %+v, muốn %+v", i+1, gotRoles[i], want)
+		}
+	}
+
+	permRows, err := conn.Query(ctx, `SELECT r.code, p.permission_code
+		FROM identity.role r LEFT JOIN identity.role_permission p ON p.role_id = r.id
+		ORDER BY r.position, p.permission_code`)
+	if err != nil {
+		t.Fatalf("đọc quyền mẫu: %v", err)
+	}
+	defer permRows.Close()
+	gotPerms := map[string][]string{}
+	for permRows.Next() {
+		var code, perm *string
+		if err := permRows.Scan(&code, &perm); err != nil {
+			t.Fatal(err)
+		}
+		if perm != nil {
+			gotPerms[*code] = append(gotPerms[*code], *perm)
+		}
+	}
+	if err := permRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantPerms := map[string][]string{
+		"owner": {
+			"identity.assignment.manage", "identity.audit.read", "identity.role.manage",
+			"identity.role.read", "identity.staff.manage", "identity.staff.read",
+		},
+		"technical": {"identity.audit.read", "identity.staff.read"},
+	}
+	for _, want := range wantRoles {
+		wantList := wantPerms[want.code]
+		if !slices.Equal(gotPerms[want.code], wantList) {
+			t.Errorf("quyền của %s: nhận %v, muốn %v", want.code, gotPerms[want.code], wantList)
+		}
+	}
+
+	var staffRoles []string
+	staffRows, err := conn.Query(ctx, `SELECT r.code FROM identity.role_assignment ra
+		JOIN identity.role r ON r.id = ra.role_id WHERE ra.account_id = $1 ORDER BY r.position`, staffID)
+	if err != nil {
+		t.Fatalf("đọc phân công của staff: %v", err)
+	}
+	defer staffRows.Close()
+	for staffRows.Next() {
+		var code string
+		if err := staffRows.Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		staffRoles = append(staffRoles, code)
+	}
+	if err := staffRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(staffRoles, []string{"owner"}) {
+		t.Errorf("vai trò của staff: nhận %v, muốn [owner]", staffRoles)
+	}
+
+	var staffScopes, customerAssignments int64
+	err = conn.QueryRow(ctx, `SELECT count(*) FROM identity.role_assignment_scope s
+		JOIN identity.role_assignment ra ON ra.id = s.role_assignment_id
+		WHERE ra.account_id = $1`, staffID).Scan(&staffScopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staffScopes != 0 {
+		t.Errorf("phạm vi của owner: %d dòng, muốn 0 (toàn hệ thống)", staffScopes)
+	}
+	err = conn.QueryRow(ctx,
+		`SELECT count(*) FROM identity.role_assignment WHERE account_id = $1`, customerID).
+		Scan(&customerAssignments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if customerAssignments != 0 {
+		t.Errorf("phân công của customer: %d, muốn 0", customerAssignments)
+	}
+}
