@@ -308,32 +308,54 @@ func TestMFAIdentityDownIsUnavailable(t *testing.T) {
 	}
 }
 
-// TestMFACookieTooLargeIs500 kiểm cặp token identity trả về quá dài làm ghi cookie lỗi thành 500 không lộ token.
+// TestMFACookieTooLargeIs500 kiểm cặp token identity trả về quá dài làm ghi cookie lỗi thành 500 không lộ token hay mã khôi phục.
 func TestMFACookieTooLargeIs500(t *testing.T) {
-	e := newEnv(t)
-	longToken := randomToken(t, 20000)
-	e.f.set("POST /auth/mfa/verify", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"accessToken":%q,"accessTokenExpiresAt":%q,"refreshToken":%q,"sessionExpiresAt":%q}`,
-			longToken, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339),
-			mfaRefreshToken, time.Now().Add(8*time.Hour).UTC().Format(time.RFC3339))
-	})
-	res := e.do(t, "POST", "/api/auth/mfa/verify", `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, freshData())))
-	if res.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("status = %d, muốn 500", res.StatusCode)
+	cases := []struct {
+		name, path, route string
+	}{
+		{"confirm", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm"},
+		{"verify", "/api/auth/mfa/verify", "POST /auth/mfa/verify"},
 	}
-	var p map[string]any
-	body := readBody(t, res)
-	if err := json.Unmarshal([]byte(body), &p); err != nil {
-		t.Fatalf("body %q: %v", body, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			longToken := randomToken(t, 20000)
+			codes, _ := json.Marshal(recoveryCodes)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tc.route == "POST /auth/mfa/confirm" {
+					fmt.Fprintf(w, `{"recoveryCodes":%s,"tokens":{"accessToken":%q,"accessTokenExpiresAt":%q,"refreshToken":%q,"sessionExpiresAt":%q}}`,
+						codes, longToken, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339),
+						mfaRefreshToken, time.Now().Add(8*time.Hour).UTC().Format(time.RFC3339))
+					return
+				}
+				fmt.Fprintf(w, `{"accessToken":%q,"accessTokenExpiresAt":%q,"refreshToken":%q,"sessionExpiresAt":%q}`,
+					longToken, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339),
+					mfaRefreshToken, time.Now().Add(8*time.Hour).UTC().Format(time.RFC3339))
+			})
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, freshData())))
+			if res.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("status = %d, muốn 500", res.StatusCode)
+			}
+			var p map[string]any
+			body := readBody(t, res)
+			if err := json.Unmarshal([]byte(body), &p); err != nil {
+				t.Fatalf("body %q: %v", body, err)
+			}
+			if p["code"] != "internal_error" || p["type"] != "urn:minibox:error:internal_error" {
+				t.Errorf("problem = %v, muốn internal_error", p)
+			}
+			if strings.Contains(body, longToken) {
+				t.Error("body chứa token quá dài")
+			}
+			for _, rc := range recoveryCodes {
+				if strings.Contains(body, rc) {
+					t.Errorf("body chứa mã khôi phục %q khi ghi cookie lỗi", rc)
+				}
+			}
+			wantNoSetCookie(t, res)
+		})
 	}
-	if p["code"] != "internal_error" || p["type"] != "urn:minibox:error:internal_error" {
-		t.Errorf("problem = %v, muốn internal_error", p)
-	}
-	if strings.Contains(body, longToken) {
-		t.Error("body chứa token quá dài")
-	}
-	wantNoSetCookie(t, res)
 }
 
 // TestMFALogsNoSecrets kiểm log BFF không chứa mã, secret TOTP hay token dù thành công hay thất bại.
