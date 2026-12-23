@@ -18,4 +18,7 @@ var (
 	ErrMFAAlreadyEnabled = apperr.New(apperr.Conflict, "mfa_already_enabled", "Xác thực hai lớp đã được bật.")
 	// ErrMFANotEnabled báo tài khoản chưa xác nhận đăng ký MFA nên chưa xác minh được.
 	ErrMFANotEnabled = apperr.New(apperr.Conflict, "mfa_not_enabled", "Xác thực hai lớp chưa được bật.")
+	// ErrTooManyAttempts báo đã thử sai quá nhiều lần; xem RetryAfter của
+	// TooManyAttempts để biết thời gian chờ trước khi thử lại.
+	ErrTooManyAttempts = apperr.New(apperr.TooManyRequests, "too_many_attempts", "Thử quá nhiều lần, vui lòng thử lại sau.")
 )
