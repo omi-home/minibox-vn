@@ -137,7 +137,7 @@ func runServer(ctx context.Context) error {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
 	assignments := store.NewAssignmentRepo()
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments)
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo())
 	if err != nil {
 		return err
 	}

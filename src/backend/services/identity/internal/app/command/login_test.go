@@ -129,6 +129,61 @@ func (r *fakeAssignments) Grants(context.Context, uuid.UUID) ([]domain.Grant, er
 	return []domain.Grant{{Assignment: domain.Assignment{RoleCode: domain.OwnerRole}, Permissions: domain.Permissions()}}, nil
 }
 
+// fakeLimiter đếm lần thử sai trong bộ nhớ theo đúng quy tắc của AttemptRepo thật:
+// cùng một cửa sổ và thời gian khóa theo LockDuration; Check trả too_many_attempts
+// kèm RetryAfter khi đối tượng còn bị khóa.
+type fakeLimiter struct {
+	failErr  error
+	resetErr error
+	fails    map[string]int
+	last     map[string]time.Time
+	resets   []string
+}
+
+func newFakeLimiter() *fakeLimiter {
+	return &fakeLimiter{fails: map[string]int{}, last: map[string]time.Time{}}
+}
+
+func (l *fakeLimiter) Check(_ context.Context, now time.Time, subjects ...app.AttemptSubject) error {
+	for _, s := range subjects {
+		if d := domain.LockDuration(l.fails[s.Key], s.Threshold); d > 0 {
+			if wait := l.last[s.Key].Add(d).Sub(now); wait > 0 {
+				return domain.TooManyAttempts(wait)
+			}
+		}
+	}
+	return nil
+}
+
+func (l *fakeLimiter) Fail(_ context.Context, now time.Time, subjects ...app.AttemptSubject) error {
+	if l.failErr != nil {
+		return l.failErr
+	}
+	seen := map[string]bool{}
+	for _, s := range subjects {
+		if seen[s.Key] {
+			continue
+		}
+		seen[s.Key] = true
+		if now.Sub(l.last[s.Key]) > domain.AttemptWindow {
+			l.fails[s.Key] = 0
+		}
+		l.fails[s.Key]++
+		l.last[s.Key] = now
+	}
+	return nil
+}
+
+func (l *fakeLimiter) Reset(_ context.Context, subject app.AttemptSubject) error {
+	if l.resetErr != nil {
+		return l.resetErr
+	}
+	l.resets = append(l.resets, subject.Key)
+	delete(l.fails, subject.Key)
+	delete(l.last, subject.Key)
+	return nil
+}
+
 type loginFixture struct {
 	login       *command.Login
 	hasher      *fakeHasher
@@ -136,6 +191,7 @@ type loginFixture struct {
 	sessions    *fakeSessions
 	issuer      *fakeIssuer
 	assignments *fakeAssignments
+	limiter     *fakeLimiter
 }
 
 func newLoginFixture(t *testing.T, accounts ...*domain.Account) loginFixture {
@@ -146,11 +202,12 @@ func newLoginFixture(t *testing.T, accounts ...*domain.Account) loginFixture {
 		sessions:    &fakeSessions{},
 		issuer:      &fakeIssuer{},
 		assignments: &fakeAssignments{},
+		limiter:     newFakeLimiter(),
 	}
 	for _, a := range accounts {
 		f.accounts.byNorm[a.EmailNormalized()] = a
 	}
-	login, err := command.NewLogin(context.Background(), directTx{}, f.accounts, f.sessions, f.hasher, f.issuer, fixedClock{loginNow}, f.assignments)
+	login, err := command.NewLogin(context.Background(), directTx{}, f.accounts, f.sessions, f.hasher, f.issuer, fixedClock{loginNow}, f.assignments, f.limiter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +280,7 @@ func TestLoginIssueFailureRollsBackSession(t *testing.T) {
 	}
 	boom := errors.New("khóa ký hỏng")
 	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), &fakeHasher{},
-		&fakeIssuer{err: boom}, e.clock, store.NewAssignmentRepo())
+		&fakeIssuer{err: boom}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +327,22 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 				t.Fatalf("Verify với hash %q, muốn hash có tham số hiện hành", f.hasher.verifyHashes[0])
 			}
 			if len(f.sessions.added) != 0 || len(f.accounts.updates) != 0 {
-				t.Fatal("đăng nhập hỏng không được ghi gì")
+				t.Fatal("đăng nhập hỏng không được mở phiên hay băm lại")
+			}
+			// Lần thử sai phải được đếm vào bộ đếm đăng nhập kể cả khi request trả lỗi.
+			if n := f.limiter.fails[app.PasswordSubject(normalizeForTest(tc.identifier)).Key]; n != 1 {
+				t.Fatalf("đếm lần thử sai = %d, muốn 1", n)
 			}
 		})
 	}
+}
+
+// normalizeForTest lặp lại chuẩn hóa định danh của Login cho test.
+func normalizeForTest(raw string) string {
+	if email, err := domain.NormalizeEmail(raw); err == nil {
+		return email
+	}
+	return raw
 }
 
 func TestLoginRehashesOldParameters(t *testing.T) {
@@ -403,5 +472,160 @@ func TestLoginRehashNeverOverwritesAChangedHash(t *testing.T) {
 	}
 	if len(f.accounts.updates) != 0 {
 		t.Fatalf("updates = %v, không được ghi đè hash đã đổi", f.accounts.updates)
+	}
+}
+
+// wantTooManyLogin kiểm err là too_many_attempts kèm Retry-After hợp lệ.
+func wantTooManyLogin(t *testing.T, err error) {
+	t.Helper()
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "too_many_attempts" || ae.Kind != apperr.TooManyRequests {
+		t.Fatalf("err = %v, muốn too_many_attempts", err)
+	}
+	if ae.RetryAfter <= 0 || ae.RetryAfter > time.Minute {
+		t.Fatalf("RetryAfter = %v, muốn trong (0, 1m]", ae.RetryAfter)
+	}
+}
+
+func TestLoginThrottlesAfterFiveFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		known bool
+	}{
+		{"email có thật", true},
+		{"email lạ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLoginFixture(t)
+			id := "la@minibox.vn"
+			if tc.known {
+				a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+				f.accounts.byNorm[a.EmailNormalized()] = a
+				id = "chu@minibox.vn"
+			}
+			in := command.LoginInput{Identifier: id, Password: "sai-mat-khau-2026", Address: "203.0.113.9"}
+			for i := 0; i < 5; i++ {
+				_, err := f.login.Handle(context.Background(), in)
+				var ae *apperr.Error
+				if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+					t.Fatalf("lần %d: err = %v, muốn invalid_credentials", i+1, err)
+				}
+			}
+			verifyBefore := len(f.hasher.verifyHashes)
+			_, err := f.login.Handle(context.Background(), in)
+			wantTooManyLogin(t, err)
+			if len(f.hasher.verifyHashes) != verifyBefore {
+				t.Fatal("lần 6 bị khóa phải trả too_many_attempts mà không gọi Verify")
+			}
+		})
+	}
+}
+
+func TestLoginSuccessResetsAccountCounterNotAddress(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+	bad := command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026", Address: "203.0.113.9"}
+	good := command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword, Address: "203.0.113.9"}
+
+	for i := 0; i < 4; i++ {
+		if _, err := f.login.Handle(context.Background(), bad); err == nil {
+			t.Fatalf("lần %d sai phải lỗi", i+1)
+		}
+	}
+	if _, err := f.login.Handle(context.Background(), good); err != nil {
+		t.Fatalf("đăng nhập đúng: %v", err)
+	}
+	pwKey := app.PasswordSubject("chu@minibox.vn").Key
+	addrKey := app.AddressSubject("203.0.113.9").Key
+	if !slices.Equal(f.limiter.resets, []string{pwKey}) {
+		t.Fatalf("resets = %v, muốn chỉ %q", f.limiter.resets, pwKey)
+	}
+	if f.limiter.fails[pwKey] != 0 {
+		t.Fatalf("bộ đếm tài khoản sau đăng nhập đúng = %d, muốn 0", f.limiter.fails[pwKey])
+	}
+	if f.limiter.fails[addrKey] != 4 {
+		t.Fatalf("bộ đếm IP phải giữ nguyên = %d, muốn 4", f.limiter.fails[addrKey])
+	}
+	// Sau khi reset, tài khoản đếm lại từ đầu: 5 lần sai mới bị khóa.
+	for i := 0; i < 5; i++ {
+		_, err := f.login.Handle(context.Background(), bad)
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+			t.Fatalf("lần sai %d sau reset: err = %v, muốn invalid_credentials", i+1, err)
+		}
+	}
+	_, err := f.login.Handle(context.Background(), bad)
+	wantTooManyLogin(t, err)
+}
+
+func TestLoginSharedCounterForNormalizedIdentifier(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+	casings := []string{"CHU@minibox.vn ", "chu@minibox.vn", " Chu@Minibox.Vn"}
+	for i := 0; i < 3; i++ {
+		_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: casings[i], Password: "sai-mat-khau-2026"})
+		if err == nil {
+			t.Fatal("sai mật khẩu phải lỗi")
+		}
+	}
+	for i := 0; i < 2; i++ {
+		_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: casings[i], Password: "sai-mat-khau-2026"})
+		if err == nil {
+			t.Fatal("sai mật khẩu phải lỗi")
+		}
+	}
+	if n := f.limiter.fails[app.PasswordSubject("chu@minibox.vn").Key]; n != 5 {
+		t.Fatalf("các dạng chuẩn hóa phải dùng chung bộ đếm = %d, muốn 5", n)
+	}
+	for key := range f.limiter.fails {
+		if strings.HasPrefix(key, "address:") {
+			t.Fatal("Address rỗng thì không được tạo bộ đếm theo IP")
+		}
+	}
+	verifyBefore := len(f.hasher.verifyHashes)
+	_, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "CHU@MINIBOX.VN ", Password: goodPassword})
+	wantTooManyLogin(t, err)
+	if len(f.hasher.verifyHashes) != verifyBefore {
+		t.Fatal("email đã bị khóa tạm không được gọi Verify kể cả khi mật khẩu đúng")
+	}
+}
+
+// Bộ đếm phải được commit thật trên DB thật dù request đăng nhập trả lỗi.
+func TestLoginCommitsAttemptCounter(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx := context.Background()
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	accounts := store.NewAccountRepo(e.pool)
+	if err := e.u.Do(ctx, func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), &fakeHasher{},
+		&fakeIssuer{}, e.clock, store.NewAssignmentRepo(), store.NewAttemptRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		var n int
+		if err := e.pool.QueryRow(ctx, `SELECT COALESCE((SELECT failure_count FROM attempt_limit WHERE subject = $1), 0)`,
+			app.PasswordSubject("chu@minibox.vn").Key).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := 0; i < 2; i++ {
+		_, err := login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: "sai-mat-khau-2026"})
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || ae.Code != "invalid_credentials" {
+			t.Fatalf("err = %v, muốn invalid_credentials", err)
+		}
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("bộ đếm sau 2 lần sai = %d, muốn 2 (phải được commit dù request lỗi)", n)
+	}
+	if _, err := login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword}); err != nil {
+		t.Fatalf("đăng nhập đúng: %v", err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("bộ đếm sau đăng nhập đúng = %d, muốn 0", n)
 	}
 }

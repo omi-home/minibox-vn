@@ -101,7 +101,7 @@ func setup(t *testing.T) *env {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), realClock{}
 	assignments := store.NewAssignmentRepo()
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments)
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo())
 	if err != nil {
 		t.Fatal(err)
 	}

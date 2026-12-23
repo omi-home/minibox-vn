@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"uuid"
 
@@ -17,12 +18,15 @@ import (
 	"minibox/services/identity/internal/domain"
 )
 
-// LoginInput là thông tin đăng nhập: email hoặc tên đăng nhập, và mật khẩu.
+// LoginInput là thông tin đăng nhập: email hoặc tên đăng nhập, mật khẩu và
+// địa chỉ IP của người thử đăng nhập.
 type LoginInput struct {
 	// Identifier là email (không phân biệt hoa thường, bỏ khoảng trắng hai đầu) hoặc tên đăng nhập.
 	Identifier string
 	// Password là mật khẩu dạng gốc.
 	Password string
+	// Address là địa chỉ IP của người thử đăng nhập; rỗng thì bỏ qua giới hạn theo IP.
+	Address string
 }
 
 // Login đăng nhập bằng mật khẩu và mở phiên mới.
@@ -34,13 +38,14 @@ type Login struct {
 	issuer      app.TokenIssuer
 	clock       app.Clock
 	assignments app.AssignmentRepository
+	limiter     app.AttemptLimiter
 	dummyHash   string
 }
 
 // NewLogin tạo Login. Nó băm một mật khẩu ngẫu nhiên làm hash giả cùng tham số hiện hành,
 // để đăng nhập với tài khoản không tồn tại vẫn tốn một lần Verify như tài khoản thật.
 func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountRepository, sessions app.SessionRepository,
-	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock, assignments app.AssignmentRepository) (*Login, error) {
+	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock, assignments app.AssignmentRepository, limiter app.AttemptLimiter) (*Login, error) {
 	b := make([]byte, 32)
 	rand.Read(b) // từ Go 1.24 rand.Read không trả lỗi: lỗi hệ thống làm chương trình dừng hẳn.
 	dummy, err := hasher.Hash(ctx, base64.RawURLEncoding.EncodeToString(b))
@@ -48,13 +53,25 @@ func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountReposi
 		return nil, fmt.Errorf("login: tạo hash giả: %w", err)
 	}
 	return &Login{tx: tx, accounts: accounts, sessions: sessions, hasher: hasher, issuer: issuer, clock: clock,
-		assignments: assignments, dummyHash: dummy}, nil
+		assignments: assignments, limiter: limiter, dummyHash: dummy}, nil
 }
 
 // Handle kiểm tra mật khẩu và trả cặp token của phiên mới. Email lạ, sai mật khẩu hoặc tài khoản
 // không đăng nhập được đều trả domain.ErrInvalidCredentials sau đúng một lần Verify.
 // Hash dùng tham số cũ được băm lại bằng tham số hiện hành.
+//
+// Đếm lần thử sai theo định danh đã chuẩn hóa và theo IP (nếu có): Check chạy
+// trước Verify nên định danh đã bị khóa tạm trả too_many_attempts mà không
+// tốn lần Verify nào, giống nhau với email có thật và email lạ; mỗi lần thử
+// sai được Fail trong transaction riêng để vẫn được commit dù request trả lỗi;
+// đăng nhập đúng Reset chỉ bộ đếm theo tài khoản.
 func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
+	now := l.clock.Now()
+	subjects := l.subjects(in.Identifier, in.Address)
+	if err := l.check(ctx, now, subjects); err != nil {
+		return app.Tokens{}, err
+	}
+
 	var acc *domain.Account
 	err := l.tx.Do(ctx, func(ctx context.Context) error {
 		a, err := l.accounts.ByIdentifier(ctx, normalizeIdentifier(in.Identifier))
@@ -78,6 +95,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
 	}
 	if acc == nil || !ok || !acc.CanSignIn() {
+		l.fail(ctx, now, subjects)
 		return app.Tokens{}, domain.ErrInvalidCredentials
 	}
 
@@ -95,6 +113,7 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 			break
 		}
 		if attempt > 0 {
+			l.fail(ctx, now, subjects)
 			return app.Tokens{}, domain.ErrInvalidCredentials
 		}
 		hash = fresh.PasswordHash()
@@ -102,15 +121,61 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 			return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
 		}
 		if !ok {
+			l.fail(ctx, now, subjects)
 			return app.Tokens{}, domain.ErrInvalidCredentials
 		}
 	}
 
+	l.reset(ctx, app.PasswordSubject(normalizeIdentifier(in.Identifier)))
 	if needsRehash {
 		l.rehash(ctx, acc.ID(), hash, in.Password)
 	}
 
 	return tokens, nil
+}
+
+// subjects trả các đối tượng đếm lần thử sai: luôn có đối tượng mật khẩu theo
+// định danh đã chuẩn hóa để email có thật và email lạ dùng chung một quy tắc;
+// đối tượng IP chỉ thêm khi có Address.
+func (l *Login) subjects(identifier, address string) []app.AttemptSubject {
+	subs := []app.AttemptSubject{app.PasswordSubject(normalizeIdentifier(identifier))}
+	if address != "" {
+		subs = append(subs, app.AddressSubject(address))
+	}
+	return subs
+}
+
+// check kiểm tra các đối tượng chưa bị khóa tạm trong transaction riêng: đối
+// tượng đang bị khóa trả too_many_attempts để Handle dừng trước Verify.
+func (l *Login) check(ctx context.Context, now time.Time, subjects []app.AttemptSubject) error {
+	var err error
+	if txErr := l.tx.Do(ctx, func(ctx context.Context) error {
+		err = l.limiter.Check(ctx, now, subjects...)
+		return nil
+	}); txErr != nil {
+		return txErr
+	}
+	return err
+}
+
+// fail ghi thêm một lần thử sai trong transaction riêng để bộ đếm vẫn được
+// commit khi Handle trả lỗi; lỗi khi ghi log cảnh báo không kèm định danh.
+func (l *Login) fail(ctx context.Context, now time.Time, subjects []app.AttemptSubject) {
+	if err := l.tx.Do(ctx, func(ctx context.Context) error {
+		return l.limiter.Fail(ctx, now, subjects...)
+	}); err != nil {
+		slog.WarnContext(ctx, "login: ghi lần thử sai thất bại")
+	}
+}
+
+// reset xóa bộ đếm của đối tượng trong transaction riêng; lỗi khi ghi log
+// cảnh báo không kèm định danh vì Reset chạy trong lúc đăng nhập đã thành công.
+func (l *Login) reset(ctx context.Context, subject app.AttemptSubject) {
+	if err := l.tx.Do(ctx, func(ctx context.Context) error {
+		return l.limiter.Reset(ctx, subject)
+	}); err != nil {
+		slog.WarnContext(ctx, "login: đặt lại bộ đếm lần thử sai thất bại")
+	}
 }
 
 // openSession đọc lại tài khoản trong một transaction và chỉ thêm phiên, cấp token khi tài khoản vẫn đăng nhập được
