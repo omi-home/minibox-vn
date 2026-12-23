@@ -426,3 +426,33 @@ func TestMFASessionExpiredClearsCookie(t *testing.T) {
 		})
 	}
 }
+
+// TestMFAIdentityErrorsBecomeUnavailable kiểm 5xx và lỗi không phải problem đều thành 503 giữ cookie.
+func TestMFAIdentityErrorsBecomeUnavailable(t *testing.T) {
+	cases := []struct {
+		name, path, route string
+		handler           func(http.ResponseWriter, *http.Request)
+	}{
+		{"confirm 5xx", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm", failing},
+		{"verify 5xx", "/api/auth/mfa/verify", "POST /auth/mfa/verify", failing},
+		{"confirm 4xx không problem", "/api/auth/mfa/confirm", "POST /auth/mfa/confirm", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("không phải problem"))
+		}},
+		{"verify 4xx không problem", "/api/auth/mfa/verify", "POST /auth/mfa/verify", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("không phải problem"))
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set(tc.route, tc.handler)
+			res := e.do(t, "POST", tc.path, `{"code":"`+mfaCode+`"}`, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+			wantNoSetCookie(t, res)
+		})
+	}
+}
