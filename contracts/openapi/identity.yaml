@@ -85,6 +85,121 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /auth/mfa/enroll:
+    post:
+      operationId: enrollMfa
+      summary: Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollMFARequest"
+      responses:
+        "200":
+          description: Secret và URI để đăng ký ứng dụng xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollMFAResponse"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc sai access token (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Đã bật MFA (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/mfa/confirm:
+    post:
+      operationId: confirmMfa
+      summary: Xác nhận đăng ký MFA bằng mã TOTP đầu tiên.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmMFARequest"
+      responses:
+        "200":
+          description: Mã khôi phục và cặp token có MFA.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfirmMFAResponse"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Phiên đã hết hạn (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Chưa đăng ký (`mfa_not_enabled`) hoặc đã bật (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /auth/mfa/verify:
+    post:
+      operationId: verifyMfa
+      summary: Xác minh MFA khi đăng nhập hoặc xác thực lại.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyMFARequest"
+      responses:
+        "200":
+          description: Cặp token có MFA.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenPair"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Phiên đã hết hạn (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Chưa bật MFA (`mfa_not_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /auth/logout:
     post:
       operationId: logout
@@ -166,6 +281,56 @@ components:
           type: string
           minLength: 1
           maxLength: 1024
+    EnrollMFARequest:
+      type: object
+      additionalProperties: false
+      required: []
+      properties: {}
+    EnrollMFAResponse:
+      type: object
+      required: [secret, otpauthUri]
+      properties:
+        secret:
+          type: string
+        otpauthUri:
+          type: string
+    ConfirmMFARequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken, code]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+    ConfirmMFAResponse:
+      type: object
+      required: [recoveryCodes, tokens]
+      properties:
+        recoveryCodes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+        tokens:
+          $ref: "#/components/schemas/TokenPair"
+    VerifyMFARequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken, code]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
     RefreshRequest:
       type: object
       additionalProperties: false

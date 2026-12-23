@@ -26,11 +26,14 @@ type access struct {
 // routes khai điều kiện của từng operation, theo operation id mà mã sinh truyền
 // cho strict middleware (viết hoa chữ đầu). Operation không có ở đây bị chặn.
 var routes = map[string]access{
-	"Activate": {public: true},
-	"Login":    {public: true},
-	"Refresh":  {public: true},
-	"Logout":   {public: true},
-	"GetMe":    {preMFA: true},
+	"Activate":   {public: true},
+	"Login":      {public: true},
+	"Refresh":    {public: true},
+	"Logout":     {public: true},
+	"EnrollMfa":  {preMFA: true},
+	"ConfirmMfa": {public: true},
+	"VerifyMfa":  {public: true},
+	"GetMe":      {preMFA: true},
 }
 
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")

@@ -46,6 +46,27 @@ type ActivateRequest struct {
 	Token    string `json:"token"`
 }
 
+// ConfirmMFARequest defines model for ConfirmMFARequest.
+type ConfirmMFARequest struct {
+	Code         string `json:"code"`
+	RefreshToken string `json:"refreshToken"`
+}
+
+// ConfirmMFAResponse defines model for ConfirmMFAResponse.
+type ConfirmMFAResponse struct {
+	RecoveryCodes []string  `json:"recoveryCodes"`
+	Tokens        TokenPair `json:"tokens"`
+}
+
+// EnrollMFARequest defines model for EnrollMFARequest.
+type EnrollMFARequest = map[string]any
+
+// EnrollMFAResponse defines model for EnrollMFAResponse.
+type EnrollMFAResponse struct {
+	OtpauthUri string `json:"otpauthUri"`
+	Secret     string `json:"secret"`
+}
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	Identifier string `json:"identifier"`
@@ -85,6 +106,12 @@ type TokenPair struct {
 	SessionExpiresAt     time.Time `json:"sessionExpiresAt"`
 }
 
+// VerifyMFARequest defines model for VerifyMFARequest.
+type VerifyMFARequest struct {
+	Code         string `json:"code"`
+	RefreshToken string `json:"refreshToken"`
+}
+
 // InvalidRequest Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
 type InvalidRequest = Problem
 
@@ -100,6 +127,15 @@ type LoginJSONRequestBody = LoginRequest
 // LogoutJSONRequestBody defines body for Logout for application/json ContentType.
 type LogoutJSONRequestBody = RefreshRequest
 
+// ConfirmMfaJSONRequestBody defines body for ConfirmMfa for application/json ContentType.
+type ConfirmMfaJSONRequestBody = ConfirmMFARequest
+
+// EnrollMfaJSONRequestBody defines body for EnrollMfa for application/json ContentType.
+type EnrollMfaJSONRequestBody = EnrollMFARequest
+
+// VerifyMfaJSONRequestBody defines body for VerifyMfa for application/json ContentType.
+type VerifyMfaJSONRequestBody = VerifyMFARequest
+
 // RefreshJSONRequestBody defines body for Refresh for application/json ContentType.
 type RefreshJSONRequestBody = RefreshRequest
 
@@ -114,6 +150,15 @@ type ServerInterface interface {
 	// Logout Đăng xuất; trả 204 kể cả khi refresh token đã hết hiệu lực.
 	// (POST /auth/logout)
 	Logout(w http.ResponseWriter, r *http.Request)
+	// ConfirmMfa Xác nhận đăng ký MFA bằng mã TOTP đầu tiên.
+	// (POST /auth/mfa/confirm)
+	ConfirmMfa(w http.ResponseWriter, r *http.Request)
+	// EnrollMfa Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
+	// (POST /auth/mfa/enroll)
+	EnrollMfa(w http.ResponseWriter, r *http.Request)
+	// VerifyMfa Xác minh MFA khi đăng nhập hoặc xác thực lại.
+	// (POST /auth/mfa/verify)
+	VerifyMfa(w http.ResponseWriter, r *http.Request)
 	// Refresh Đổi refresh token lấy cặp token mới.
 	// (POST /auth/refresh)
 	Refresh(w http.ResponseWriter, r *http.Request)
@@ -164,6 +209,48 @@ func (siw *ServerInterfaceWrapper) Logout(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.Logout(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmMfa operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmMfa(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmMfa(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EnrollMfa operation middleware
+func (siw *ServerInterfaceWrapper) EnrollMfa(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EnrollMfa(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// VerifyMfa operation middleware
+func (siw *ServerInterfaceWrapper) VerifyMfa(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.VerifyMfa(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -324,6 +411,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/activate", wrapper.Activate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/login", wrapper.Login)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/refresh", wrapper.Refresh)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/mfa/enroll", wrapper.EnrollMfa)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/mfa/confirm", wrapper.ConfirmMfa)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/mfa/verify", wrapper.VerifyMfa)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/logout", wrapper.Logout)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me", wrapper.GetMe)
 
@@ -510,6 +600,228 @@ func (response Logout413ApplicationProblemPlusJSONResponse) VisitLogoutResponse(
 	return err
 }
 
+type ConfirmMfaRequestObject struct {
+	Body *ConfirmMfaJSONRequestBody
+}
+
+type ConfirmMfaResponseObject interface {
+	VisitConfirmMfaResponse(w http.ResponseWriter) error
+}
+
+type ConfirmMfa200JSONResponse ConfirmMFAResponse
+
+func (response ConfirmMfa200JSONResponse) VisitConfirmMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmMfa400ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmMfa400ApplicationProblemPlusJSONResponse) VisitConfirmMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmMfa401ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmMfa401ApplicationProblemPlusJSONResponse) VisitConfirmMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmMfa409ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmMfa409ApplicationProblemPlusJSONResponse) VisitConfirmMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmMfa429ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmMfa429ApplicationProblemPlusJSONResponse) VisitConfirmMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnrollMfaRequestObject struct {
+	Body *EnrollMfaJSONRequestBody
+}
+
+type EnrollMfaResponseObject interface {
+	VisitEnrollMfaResponse(w http.ResponseWriter) error
+}
+
+type EnrollMfa200JSONResponse EnrollMFAResponse
+
+func (response EnrollMfa200JSONResponse) VisitEnrollMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnrollMfa400ApplicationProblemPlusJSONResponse struct {
+	InvalidRequestApplicationProblemPlusJSONResponse
+}
+
+func (response EnrollMfa400ApplicationProblemPlusJSONResponse) VisitEnrollMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InvalidRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnrollMfa401ApplicationProblemPlusJSONResponse Problem
+
+func (response EnrollMfa401ApplicationProblemPlusJSONResponse) VisitEnrollMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnrollMfa409ApplicationProblemPlusJSONResponse Problem
+
+func (response EnrollMfa409ApplicationProblemPlusJSONResponse) VisitEnrollMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyMfaRequestObject struct {
+	Body *VerifyMfaJSONRequestBody
+}
+
+type VerifyMfaResponseObject interface {
+	VisitVerifyMfaResponse(w http.ResponseWriter) error
+}
+
+type VerifyMfa200JSONResponse TokenPair
+
+func (response VerifyMfa200JSONResponse) VisitVerifyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyMfa400ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyMfa400ApplicationProblemPlusJSONResponse) VisitVerifyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyMfa401ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyMfa401ApplicationProblemPlusJSONResponse) VisitVerifyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyMfa409ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyMfa409ApplicationProblemPlusJSONResponse) VisitVerifyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyMfa429ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyMfa429ApplicationProblemPlusJSONResponse) VisitVerifyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RefreshRequestObject struct {
 	Body *RefreshJSONRequestBody
 }
@@ -624,6 +936,15 @@ type StrictServerInterface interface {
 	// Logout Đăng xuất; trả 204 kể cả khi refresh token đã hết hiệu lực.
 	// (POST /auth/logout)
 	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
+	// ConfirmMfa Xác nhận đăng ký MFA bằng mã TOTP đầu tiên.
+	// (POST /auth/mfa/confirm)
+	ConfirmMfa(ctx context.Context, request ConfirmMfaRequestObject) (ConfirmMfaResponseObject, error)
+	// EnrollMfa Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
+	// (POST /auth/mfa/enroll)
+	EnrollMfa(ctx context.Context, request EnrollMfaRequestObject) (EnrollMfaResponseObject, error)
+	// VerifyMfa Xác minh MFA khi đăng nhập hoặc xác thực lại.
+	// (POST /auth/mfa/verify)
+	VerifyMfa(ctx context.Context, request VerifyMfaRequestObject) (VerifyMfaResponseObject, error)
 	// Refresh Đổi refresh token lấy cặp token mới.
 	// (POST /auth/refresh)
 	Refresh(ctx context.Context, request RefreshRequestObject) (RefreshResponseObject, error)
@@ -767,6 +1088,99 @@ func (sh *strictHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ConfirmMfa operation middleware
+func (sh *strictHandler) ConfirmMfa(w http.ResponseWriter, r *http.Request) {
+	var request ConfirmMfaRequestObject
+
+	var body ConfirmMfaJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConfirmMfa(ctx, request.(ConfirmMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmMfa")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmMfaResponseObject); ok {
+		if err := validResponse.VisitConfirmMfaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EnrollMfa operation middleware
+func (sh *strictHandler) EnrollMfa(w http.ResponseWriter, r *http.Request) {
+	var request EnrollMfaRequestObject
+
+	var body EnrollMfaJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EnrollMfa(ctx, request.(EnrollMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EnrollMfa")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EnrollMfaResponseObject); ok {
+		if err := validResponse.VisitEnrollMfaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyMfa operation middleware
+func (sh *strictHandler) VerifyMfa(w http.ResponseWriter, r *http.Request) {
+	var request VerifyMfaRequestObject
+
+	var body VerifyMfaJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.VerifyMfa(ctx, request.(VerifyMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyMfa")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(VerifyMfaResponseObject); ok {
+		if err := validResponse.VisitVerifyMfaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Refresh operation middleware
 func (sh *strictHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var request RefreshRequestObject
@@ -827,28 +1241,36 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"7FlNb9u8Hf8qBLdDiunxS5JieNyTGzRbhqTL0nQv6AKLkWiLtUSqFJXFC3wYeuhhlxbDsEMxIIERZC0Q",
+	"rMUGFJMx9KCg30PfZCAp27IkJ02WOG23myyK5O//9vu/+ABazPMZxVQEsHEAOQ58RgOsfqzRPeQSews/",
+	"C3Eg5BuLUYGpekS+7xILCcJo1eds18Xej54GjMq1wHKwh+TTDzluwwb8QXVyTVWvBtVNvQv2+30D2jiw",
+	"OPHlcbABfxO/DYGVRCch6DrxP2kHOMlw4AM3Gb4ACybRwFpcIzPvVGDfgCnObcbWEe/geeK9z+weeBbG",
+	"RxLhawoWzBRaSzDWciUcBbJvpHcp/TYtQfaQwBkFI9sm8kzkbnLmYy6INEUbuQE2oJ95dQB9FAS/Y9yW",
+	"zx7aX8e0IxzYqNcWlw0oej6GDRgITmhHKkewLqa5T+/WFw3oETreWtjXN6AUhHBsw8aT9BBjcvXOeAfb",
+	"fYotIW9aYbRNuLex2ryaXBazcQ7o0kU4Jcw2x4GzfR1iTp1laEAXSarDRtllShqOLbaHeW+F2foFEdhT",
+	"DwURPLS/phfrtfFtiHPUGxswuMhHFeZNRHiJUFkg4/PK5HpAOXPdSxjwvBNmKYYJH4XCecxJqTICbHEs",
+	"SpZyYqXfGdnzymRaZx1Cr+aQxMZUkDbBPOdYi3eXL/TLc6P0Mk6ZQXFBAG6UaNsmge+i3kPk4VJ1Yw8R",
+	"t3SFKOhtxj0kYAOGIbFhiZxdQtWHmIaehGuFgWCeAhsI1G7DncKmgoBwhMOYwpseXibqiJIbBzlCXk+G",
+	"fyFAOJiBrdUV8P3y3R/fA6bcbwIr/gewk+iIdoAZctrwCCW7bL+BOWe88duwVluyZMyrJ2xW4CyGKijB",
+	"xmKWGgOBRJiNe0IF7mAu1wQRbvmB+sVFMaBWR8eMrzqHuLY0wV0tHG6MacuQTvis4NLIsnAQjGEUdJdZ",
+	"f7DvE46DpphyZRsJ/J0gysMuzCclBBUEhF3+6JwGslLMwGzkE1Lh6jLN/RJz0u5981lYp4qQE9F7JHOg",
+	"Rr+LEce8GQpn8mt1ZJyf/WobpnWYPEmvTgzlCOHrGo/QNitSy09VJXr2Khn+iXZAc3MNWMnwBAE7Gf7R",
+	"csBeMjwGmqxFDyyI+JCArsOSaEDBXnwIfIfEbyk4e3X2nHYAdZLo1L9TGYdvA472QgPuYR7oS+uVWqUm",
+	"Ncx8TJFPYAMuVeqVmsoFwlFCV2X+q6K0qJRvfKbtLg2rKt81GzbGZSfU+saBkOXrOeXy5crkfFXbnzas",
+	"4CFWLzKNxmJtuajns5fxQKo5+iCAl0SnAnSdJHoTqlp/uVa7pX4kQKSsAwHSxB+sKaTF3qUCTOnHJnDj",
+	"Q1A4xADmKLGrviFwGC++dRntmKPrppcs5nmMmlpD9blqaJ3QLujGp5ajoB2J0sYtdU7CaMsltNtKNZA2",
+	"cMv1pVkIxu5SzXd5igFCz0O8p5ym4C9gN4ne0w5w8wh1P6ajxpXl4eyQUdXjDcXLVGX6WcFSu7a7s+1C",
+	"waRnLzMUBYQTH1IHWNKo2RA831q5EYLaVp+nXz5CsgxUnihIjnYzcWxxrGgXucF1OmP2stQNVYWrMkGO",
+	"1LK+yEJxrjPK9ZvxxlxpeFXy3hxlOcXhn94lw4ElqeCk91/5zrXZZD9MomNxDwieRAOwWFsG3WT4XFL8",
+	"AHQdAtLiA6guWYvhJNFHARySDF+Eks/eW1mjeW1UtfQ8YLblRgODNroh6xVnL3MmlJKRSElQbsQDlR4I",
+	"8J1keGypcLCS6IOfKly2aBurzVtO9Z81ejSAFw/SqsBro5bM7/m8Nl/Ky8Ze6rSy2wULZto4tLDqHCbw",
+	"vp8nvBXn0zs0IuJu/O9Ub5SJFqZo15W4RuWNkmFX8aT+CrkcI7s3+VJLsDhXCX4hB71UMsEfJBNEJxQI",
+	"Jxmepl4gKzEP0V4LCYE9XwTmnXugG//NAw5GNubA3MKC975rtgXmZiVHUL+OjyydMmhWSRurzVEGkf62",
+	"/fPtTVUcn4RASHPnuQirCdxsKkondDfGRIUZ4pyJqDiBLCsO1PBQsc/jrTXV0z3PKj0ZvqEd2dgdy5Qh",
+	"DSOclPi/lvpn2yFJ9DEcBZT0UD1kSJl2wQypdBrGye9vixHOXo6jXLr57EjPNPuw8WS6zX+y09/JxtH9",
+	"JPq7GIXIdCAZadrXs2MdSyMfSMfI+XDaU9OU2eGUTltuLJwK05wvqVFY+X/m/h/K3PlAnUrc32Y69gh1",
+	"lMSyNZhuIVNezSQHCeGIZAkkbSZms0fadH1BLd0tMIeXDF+TryizXjpYr2W6Nfxzvjl1k+i4B6wSTUoH",
+	"1P/3dXCJ1/0Eiw09BL4h02+UFl0PO3Ic8FcC7PhftKMbagpEGjRfQ4F0mTJkezJ7oucK3u/3/zMA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

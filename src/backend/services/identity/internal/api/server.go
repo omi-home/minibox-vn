@@ -55,6 +55,12 @@ type Deps struct {
 	Logout *command.Logout
 	// Me là use case đọc hồ sơ người dùng hiện tại.
 	Me *query.Me
+	// EnrollMFA là use case bắt đầu đăng ký MFA.
+	EnrollMFA *command.EnrollMFA
+	// ConfirmMFA là use case xác nhận đăng ký MFA.
+	ConfirmMFA *command.ConfirmMFA
+	// VerifyMFA là use case xác minh MFA khi đăng nhập hoặc xác thực lại.
+	VerifyMFA *command.VerifyMFA
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }

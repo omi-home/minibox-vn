@@ -147,19 +147,26 @@ func runServer(ctx context.Context) error {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
 	assignments := store.NewAssignmentRepo()
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, store.NewAttemptRepo(), audit.Writer{})
+	limiter := store.NewAttemptRepo()
+	mfa := store.NewMFARepo(cipher)
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, limiter, audit.Writer{})
 	if err != nil {
 		return err
 	}
 	h := api.NewHandler(api.Deps{
-		Verifier: authn.NewVerifierWithKeys(issuer, store.Audience, signer),
-		Keys:     signer,
-		Activate: command.NewActivate(tx, accounts, hasher, clock),
-		Login:    login,
-		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
-		Logout:   command.NewLogout(tx, sessions, clock),
-		Me:       query.NewMe(tx, accounts, store.NewMFARepo(cipher), assignments),
-		Ping:     pool.Ping,
+		Verifier:  authn.NewVerifierWithKeys(issuer, store.Audience, signer),
+		Keys:      signer,
+		Activate:  command.NewActivate(tx, accounts, hasher, clock),
+		Login:     login,
+		Refresh:   command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
+		Logout:    command.NewLogout(tx, sessions, clock),
+		Me:        query.NewMe(tx, accounts, mfa, assignments),
+		EnrollMFA: command.NewEnrollMFA(tx, accounts, mfa, clock),
+		ConfirmMFA: command.NewConfirmMFA(tx, accounts, sessions, mfa, assignments, limiter,
+			audit.Writer{}, signer, clock),
+		VerifyMFA: command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter,
+			audit.Writer{}, signer, clock),
+		Ping: pool.Ping,
 	})
 	return httpx.Serve(ctx, listenAddr, h)
 }

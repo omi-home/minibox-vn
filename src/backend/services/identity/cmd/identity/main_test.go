@@ -116,6 +116,42 @@ func TestCreateOwnerAfterActivationFails(t *testing.T) {
 	}
 }
 
+// TestServerWithoutMFAKey kiểm service không khởi động khi thiếu MFA_ENCRYPTION_KEY.
+func TestServerWithoutMFAKey(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+		t.Setenv(k, "")
+	}
+	code, _, errOut := exec(t)
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, errOut)
+	}
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+		if !strings.Contains(errOut, k) {
+			t.Errorf("stderr thiếu %s: %q", k, errOut)
+		}
+	}
+}
+
+// TestServerWithWrongMFAKeyLength kiểm service không khởi động khi khóa mã hóa
+// MFA không phải base64 đúng 32 byte.
+func TestServerWithWrongMFAKeyLength(t *testing.T) {
+	for k, v := range map[string]string{
+		"DATABASE_URL":       "postgres://x",
+		"JWT_ISSUER":         "https://identity.test",
+		"JWT_SIGNING_KEY":    "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n",
+		"MFA_ENCRYPTION_KEY": "AAAA", // 3 byte sau khi giải base64
+	} {
+		t.Setenv(k, v)
+	}
+	code, _, errOut := exec(t)
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, errOut)
+	}
+	if !strings.Contains(errOut, "MFA_ENCRYPTION_KEY") {
+		t.Errorf("stderr = %q, muốn nhắc MFA_ENCRYPTION_KEY", errOut)
+	}
+}
+
 func TestMissingConfigNamesVariables(t *testing.T) {
 	for _, k := range []string{"DATABASE_URL", "ADMIN_ORIGIN", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
 		t.Setenv(k, "")
