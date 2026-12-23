@@ -21,7 +21,7 @@ func (r *SessionRepo) Add(ctx context.Context, s domain.Session, tokenHash []byt
 	if err := q.InsertSession(ctx, db.InsertSessionParams{
 		ID: s.ID(), AccountID: s.AccountID(), AuthenticatedAt: ts(s.AuthenticatedAt()),
 		LastRefreshedAt: ts(s.LastRefreshedAt()), ExpiresAt: ts(s.ExpiresAt()), RevokedAt: tsPtr(s.RevokedAt()),
-		CreatedAt: ts(s.CreatedAt()), UpdatedAt: ts(s.UpdatedAt()),
+		CreatedAt: ts(s.CreatedAt()), UpdatedAt: ts(s.UpdatedAt()), AuthenticationMethods: s.Methods(),
 	}); err != nil {
 		return mapErr(err)
 	}

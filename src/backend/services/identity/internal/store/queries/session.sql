@@ -1,6 +1,6 @@
 -- name: InsertSession :exec
-INSERT INTO refresh_session (id, account_id, authenticated_at, last_refreshed_at, expires_at, revoked_at, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+INSERT INTO refresh_session (id, account_id, authenticated_at, last_refreshed_at, expires_at, revoked_at, created_at, updated_at, authentication_methods)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: InsertRefreshToken :exec
 INSERT INTO refresh_token (id, session_id, token_hash, used_at, created_at, updated_at)

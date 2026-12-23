@@ -75,19 +75,20 @@ func (q *Queries) InsertRefreshToken(ctx context.Context, arg InsertRefreshToken
 }
 
 const insertSession = `-- name: InsertSession :exec
-INSERT INTO refresh_session (id, account_id, authenticated_at, last_refreshed_at, expires_at, revoked_at, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO refresh_session (id, account_id, authenticated_at, last_refreshed_at, expires_at, revoked_at, created_at, updated_at, authentication_methods)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertSessionParams struct {
-	ID              uuid.UUID
-	AccountID       uuid.UUID
-	AuthenticatedAt pgtype.Timestamptz
-	LastRefreshedAt pgtype.Timestamptz
-	ExpiresAt       pgtype.Timestamptz
-	RevokedAt       pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                    uuid.UUID
+	AccountID             uuid.UUID
+	AuthenticatedAt       pgtype.Timestamptz
+	LastRefreshedAt       pgtype.Timestamptz
+	ExpiresAt             pgtype.Timestamptz
+	RevokedAt             pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	AuthenticationMethods []string
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -100,6 +101,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.RevokedAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.AuthenticationMethods,
 	)
 	return err
 }
