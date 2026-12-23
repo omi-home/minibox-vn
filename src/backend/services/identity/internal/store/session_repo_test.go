@@ -277,6 +277,129 @@ func TestSessionForUpdateWaiterSeesRotatedToken(t *testing.T) {
 	}
 }
 
+func TestSessionRevokeAll(t *testing.T) {
+	pool, u := setup(t)
+	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "a-revoke@x.vn")
+	b := newAccount(t, "b-revoke@x.vn")
+	now := a.CreatedAt()
+	s1 := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	s2 := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	sb := domain.NewSession(uuid.NewV7(), b.ID(), now)
+	_, h1 := domain.NewSecret()
+	_, h2 := domain.NewSecret()
+	_, hb := domain.NewSecret()
+
+	err := u.Do(ctx, func(ctx context.Context) error {
+		if err := accounts.Add(ctx, a); err != nil {
+			return err
+		}
+		if err := accounts.Add(ctx, b); err != nil {
+			return err
+		}
+		if err := sessions.Add(ctx, s1, h1); err != nil {
+			return err
+		}
+		if err := sessions.Add(ctx, s2, h2); err != nil {
+			return err
+		}
+		return sessions.Add(ctx, sb, hb)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	revokedAt := now.Add(time.Minute)
+	err = u.Do(ctx, func(ctx context.Context) error {
+		return sessions.RevokeAll(ctx, a.ID(), nil, revokedAt)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		for _, h := range [][]byte{h1, h2} {
+			got, _, err := sessions.ForUpdate(ctx, h)
+			if err != nil {
+				return err
+			}
+			if got.RevokedAt() == nil || !got.RevokedAt().Equal(revokedAt) {
+				t.Errorf("phiên của A: RevokedAt = %v, cần %v", got.RevokedAt(), revokedAt)
+			}
+		}
+		got, _, err := sessions.ForUpdate(ctx, hb)
+		if err != nil {
+			return err
+		}
+		if got.RevokedAt() != nil {
+			t.Errorf("phiên của B bị thu hồi: RevokedAt = %v, cần nil", got.RevokedAt())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// except giữ đúng phiên đó, các phiên khác của A bị thu hồi.
+	_, h3 := domain.NewSecret()
+	_, h4 := domain.NewSecret()
+	s3 := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	s4 := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	err = u.Do(ctx, func(ctx context.Context) error {
+		if err := sessions.Add(ctx, s3, h3); err != nil {
+			return err
+		}
+		return sessions.Add(ctx, s4, h4)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedAt2 := now.Add(2 * time.Minute)
+	except3 := s3.ID()
+	err = u.Do(ctx, func(ctx context.Context) error {
+		return sessions.RevokeAll(ctx, a.ID(), &except3, revokedAt2)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error {
+		kept, _, err := sessions.ForUpdate(ctx, h3)
+		if err != nil {
+			return err
+		}
+		if kept.RevokedAt() != nil {
+			t.Errorf("phiên except bị thu hồi: RevokedAt = %v, cần nil", kept.RevokedAt())
+		}
+		other, _, err := sessions.ForUpdate(ctx, h4)
+		if err != nil {
+			return err
+		}
+		if other.RevokedAt() == nil || !other.RevokedAt().Equal(revokedAt2) {
+			t.Errorf("phiên không except: RevokedAt = %v, cần %v", other.RevokedAt(), revokedAt2)
+		}
+		// phiên đã thu hồi giữ thời điểm cũ, không bị ghi đè.
+		old, _, err := sessions.ForUpdate(ctx, h1)
+		if err != nil {
+			return err
+		}
+		if old.RevokedAt() == nil || !old.RevokedAt().Equal(revokedAt) {
+			t.Errorf("phiên đã thu hồi: RevokedAt = %v, cần giữ %v", old.RevokedAt(), revokedAt)
+		}
+		// phiên của B vẫn còn hiệu lực.
+		gotB, _, err := sessions.ForUpdate(ctx, hb)
+		if err != nil {
+			return err
+		}
+		if gotB.RevokedAt() != nil {
+			t.Errorf("phiên của B bị thu hồi ở lượt hai: RevokedAt = %v, cần nil", gotB.RevokedAt())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // waitForLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng.
 func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()

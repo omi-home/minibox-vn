@@ -22,3 +22,8 @@ WHERE id = $1;
 
 -- name: MarkRefreshTokenUsed :exec
 UPDATE refresh_token SET used_at = $2, updated_at = $2 WHERE token_hash = $1;
+
+-- name: RevokeAllSessions :exec
+UPDATE refresh_session
+SET revoked_at = $3, updated_at = $3
+WHERE account_id = $1 AND revoked_at IS NULL AND ($2 = '' OR id::text <> $2);

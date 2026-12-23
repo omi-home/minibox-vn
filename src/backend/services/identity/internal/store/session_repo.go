@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store/db"
+
+	"uuid"
 )
 
 // SessionRepo lưu phiên và chuỗi refresh token trong PostgreSQL; mọi method chạy trong transaction của uow.Do.
@@ -66,5 +69,17 @@ func (r *SessionRepo) Save(ctx context.Context, s domain.Session) error {
 		ID: s.ID(), AuthenticatedAt: ts(s.AuthenticatedAt()),
 		LastRefreshedAt: ts(s.LastRefreshedAt()), ExpiresAt: ts(s.ExpiresAt()),
 		RevokedAt: tsPtr(s.RevokedAt()), AuthenticationMethods: s.Methods(), UpdatedAt: ts(s.UpdatedAt()),
+	})
+}
+
+// RevokeAll thu hồi mọi phiên chưa thu hồi của tài khoản tại now; except (nil thì không giữ phiên nào) được giữ lại.
+// Phiên đã thu hồi giữ thời điểm cũ.
+func (r *SessionRepo) RevokeAll(ctx context.Context, accountID uuid.UUID, except *uuid.UUID, now time.Time) error {
+	excl := ""
+	if except != nil {
+		excl = except.String()
+	}
+	return queries(ctx).RevokeAllSessions(ctx, db.RevokeAllSessionsParams{
+		AccountID: accountID, Column2: excl, RevokedAt: ts(now),
 	})
 }
