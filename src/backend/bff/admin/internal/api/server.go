@@ -137,16 +137,12 @@ func relay(w http.ResponseWriter, r *http.Request, resp *http.Response) bool {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return false
 	}
-	var p identity.Problem
-	if resp.StatusCode < 400 || resp.StatusCode >= 500 ||
-		json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)).Decode(&p) != nil || p.Code == "" {
+	p, ok := decodeProblem(resp)
+	if !ok {
 		unavailable(w, r, errors.New("identity trả "+resp.Status))
 		return true
 	}
-	p.Status, p.Type, p.Title = resp.StatusCode, "urn:minibox:error:"+p.Code, http.StatusText(resp.StatusCode)
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(resp.StatusCode)
-	_ = json.NewEncoder(w).Encode(p)
+	writeProblem(w, resp, p)
 	return true
 }
 
@@ -229,21 +225,15 @@ func (s *server) Logout(w http.ResponseWriter, r *http.Request) {
 // GetSession trả trạng thái phiên: làm mới access token khi cần, phiên hết hạn thì xóa cookie
 // và trả anonymous. Cặp token vừa xoay luôn được ghi vào cookie ngay sau khi làm mới, kể cả khi
 // bước sau lỗi; identity lỗi thì trả 503 và không bao giờ xóa phiên.
-// Ruling: dùng cùng lõi resolveSession với authorized nhưng giữ hình anonymous cho riêng
-// GET /session (thiếu cookie, hết hạn và identity từ chối đều thành anonymous kèm xóa cookie khi
-// phiên từng hợp lệ); các route khác qua forward nhận 401 session_expired.
+// GET /session trả anonymous thay vì 401 để app admin tự chuyển trang đăng nhập.
 func (s *server) GetSession(w http.ResponseWriter, r *http.Request) {
-	d, state, err := s.resolveSession(w, r)
-	switch state {
-	case authMissing, authExpired:
+	d, err := s.resolveSession(w, r)
+	if errors.Is(err, errSessionExpired) {
 		writeSession(w, gen.Session{State: gen.Anonymous})
 		return
-	case authUnavailable:
-		unavailable(w, r, err)
-		return
-	case authCookieError:
-		slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
-		httpx.WriteProblem(w, r, err)
+	}
+	if err != nil {
+		writeAuthError(w, r, err)
 		return
 	}
 

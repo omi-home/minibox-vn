@@ -1,13 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"minibox/bff/admin/internal/clients/identity"
@@ -21,65 +21,65 @@ const maxForwardBody = 1 << 20
 
 var errSessionExpired = apperr.New(apperr.Unauthorized, "session_expired", "Phiên đăng nhập đã hết hạn.")
 
-// authState phân biệt kết quả kiểm phiên để mỗi nơi gọi tự quyết cách trả lỗi:
-// authorized trả 401 session_expired còn GetSession trả anonymous.
-type authState int
-
-const (
-	// authOK là phiên hợp lệ, kèm Data đã làm mới khi cần.
-	authOK authState = iota
-	// authMissing là không có hay hỏng cookie phiên.
-	authMissing
-	// authExpired là phiên từng hợp lệ nhưng hết hạn hay bị identity từ chối làm mới; cookie đã bị xóa.
-	authExpired
-	// authUnavailable là identity không làm mới được phiên; err kèm theo, cookie giữ nguyên.
-	authUnavailable
-	// authCookieError là ghi cookie phiên mới lỗi; err kèm theo.
-	authCookieError
-)
-
-// resolveSession kiểm phiên trong cookie của r mà không ghi thân lỗi nào: hết hạn thì xóa cookie,
-// token sắp hết hạn thì làm mới và ghi cookie mới ngay kể cả khi bước sau lỗi.
-func (s *server) resolveSession(w http.ResponseWriter, r *http.Request) (session.Data, authState, error) {
+// resolveSession kiểm phiên trong cookie của r mà không ghi thân lỗi nào: thiếu hoặc hết hạn thì
+// trả errSessionExpired (cookie đã bị xóa khi từng hợp lệ), không làm mới được thì trả lỗi gốc,
+// ghi cookie mới lỗi thì trả lỗi đó kèm errCookieWrite. Token sắp hết hạn được làm mới và ghi
+// cookie mới ngay kể cả khi bước sau lỗi.
+func (s *server) resolveSession(w http.ResponseWriter, r *http.Request) (session.Data, error) {
 	d, ok := s.deps.Sessions.Read(r)
 	if !ok {
-		return session.Data{}, authMissing, nil
+		return session.Data{}, errSessionExpired
 	}
 	if !d.SessionExpiresAt.After(time.Now()) {
 		s.deps.Sessions.Clear(w)
-		return session.Data{}, authExpired, nil
+		return session.Data{}, errSessionExpired
 	}
 	fresh, changed, err := s.deps.Refresher.Ensure(r.Context(), d)
-	switch {
-	case errors.Is(err, session.ErrExpired):
+	if errors.Is(err, session.ErrExpired) {
 		s.deps.Sessions.Clear(w)
-		return session.Data{}, authExpired, nil
-	case err != nil:
-		return session.Data{}, authUnavailable, err
+		return session.Data{}, errSessionExpired
+	}
+	if err != nil {
+		return session.Data{}, err
 	}
 	if changed {
 		if err := s.deps.Sessions.Write(w, fresh); err != nil {
-			return session.Data{}, authCookieError, err
+			return session.Data{}, &cookieWriteError{err}
 		}
 	}
-	return fresh, authOK, nil
+	return fresh, nil
+}
+
+// cookieWriteError đánh dấu lỗi ghi cookie phiên để writeAuthError log và ghi problem khác 503.
+type cookieWriteError struct{ err error }
+
+func (e *cookieWriteError) Error() string { return e.err.Error() }
+func (e *cookieWriteError) Unwrap() error { return e.err }
+
+// writeAuthError ghi lỗi của resolveSession (trừ errSessionExpired) cho authorized và GetSession:
+// lỗi ghi cookie thì log Error và ghi nguyên lỗi, còn lại là identity không sẵn sàng thì 503.
+func writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	var cwe *cookieWriteError
+	if errors.As(err, &cwe) {
+		slog.Error("ghi cookie phiên", "error", cwe.err, "trace_id", httpx.TraceID(r.Context()))
+		httpx.WriteProblem(w, r, cwe.err)
+		return
+	}
+	unavailable(w, r, err)
 }
 
 // authorized kiểm phiên của r, ghi 401 session_expired khi thiếu hoặc hết hạn phiên
-// (403, 404, 409 của identity không đi qua đây) và 503 khi identity không liên lạc được.
+// và 503 khi identity không liên lạc được.
 // Trả false kèm response đã ghi xong thì caller dừng ngay; cookie mới đã ghi vẫn đứng.
 func (s *server) authorized(w http.ResponseWriter, r *http.Request) (session.Data, bool) {
-	d, state, err := s.resolveSession(w, r)
-	switch state {
-	case authOK:
+	d, err := s.resolveSession(w, r)
+	if err == nil {
 		return d, true
-	case authMissing, authExpired:
+	}
+	if errors.Is(err, errSessionExpired) {
 		httpx.WriteProblem(w, r, errSessionExpired)
-	case authUnavailable:
-		unavailable(w, r, err)
-	case authCookieError:
-		slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
-		httpx.WriteProblem(w, r, err)
+	} else {
+		writeAuthError(w, r, err)
 	}
 	return session.Data{}, false
 }
@@ -104,11 +104,11 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 		unavailable(w, r, err)
 		return
 	}
-	defer drain(resp)
+	origBody := resp.Body
+	defer func() { _ = origBody.Close() }()
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-		var p identity.Problem
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxIdentityBody+1))
-		if rerr != nil || len(body) > maxIdentityBody || json.Unmarshal(body, &p) != nil || p.Code == "" {
+		p, ok := decodeProblem(resp)
+		if !ok {
 			unavailable(w, r, errors.New("identity trả "+resp.Status))
 			return
 		}
@@ -117,13 +117,7 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 			w.Header().Del("Set-Cookie")
 			s.deps.Sessions.Clear(w)
 		}
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			w.Header().Set("Retry-After", ra)
-		}
-		p.Status, p.Type, p.Title = resp.StatusCode, "urn:minibox:error:"+p.Code, http.StatusText(resp.StatusCode)
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(resp.StatusCode)
-		_ = json.NewEncoder(w).Encode(p)
+		writeProblem(w, resp, p)
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -131,13 +125,43 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxForwardBody+1))
-	if err != nil || len(body) > maxForwardBody {
+	if err != nil {
+		unavailable(w, r, err)
+		return
+	}
+	if len(body) > maxForwardBody {
 		unavailable(w, r, errors.New("identity trả body vượt giới hạn"))
 		return
 	}
-	resp.Body = io.NopCloser(strings.NewReader(string(body)))
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 	if err := write(resp); err != nil {
 		unavailable(w, r, err)
 		return
 	}
+}
+
+// decodeProblem đọc body lỗi của identity thành Problem; trả false khi không đọc được
+// hay thiếu code. Body đọc tối đa maxIdentityBody.
+func decodeProblem(resp *http.Response) (identity.Problem, bool) {
+	var p identity.Problem
+	if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+		return p, false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxIdentityBody+1))
+	if err != nil || len(body) > maxIdentityBody || json.Unmarshal(body, &p) != nil || p.Code == "" {
+		return identity.Problem{}, false
+	}
+	return p, true
+}
+
+// writeProblem ghi p thành application/problem+json với đúng status của resp,
+// kèm Retry-After của identity khi có.
+func writeProblem(w http.ResponseWriter, resp *http.Response, p identity.Problem) {
+	if ra := resp.Header.Get("Retry-After"); ra != "" {
+		w.Header().Set("Retry-After", ra)
+	}
+	p.Status, p.Type, p.Title = resp.StatusCode, "urn:minibox:error:"+p.Code, http.StatusText(resp.StatusCode)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(resp.StatusCode)
+	_ = json.NewEncoder(w).Encode(p)
 }

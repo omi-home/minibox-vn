@@ -173,15 +173,7 @@ func TestForwardRefreshKeepsNewCookieWhenLaterStepFails(t *testing.T) {
 			problem(w, http.StatusInternalServerError, "internal_error")
 		})
 		d := staleData()
-		rw := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/staff", nil)
-		rec := httptest.NewRecorder()
-		if err := codec.Write(rec, d); err != nil {
-			t.Fatal(err)
-		}
-		req.AddCookie(rec.Result().Cookies()[0])
-		s.forward(rw, req, callMe(s), writeMe(rw))
-		res := rw.Result()
+		res := forwardDo(t, s, codec, &d, callMe(s), writeMe)
 		wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
 		assertNewSessionCookie(t, codec, res)
 		if gotAuth != "Bearer AT-new" {
@@ -263,6 +255,20 @@ func TestForwardKeepsErrorCodes(t *testing.T) {
 	}
 }
 
+// TestLogin429KeepsRetryAfter kiểm Login qua relay giữ Retry-After của identity như forward.
+func TestLogin429KeepsRetryAfter(t *testing.T) {
+	e := newEnv(t)
+	e.f.set("POST /auth/login", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "61")
+		problem(w, http.StatusTooManyRequests, "too_many_attempts")
+	})
+	res := e.do(t, "POST", "/api/auth/login", loginBody, nil)
+	wantProblem(t, res, http.StatusTooManyRequests, "too_many_attempts")
+	if got := res.Header.Get("Retry-After"); got != "61" {
+		t.Errorf("Retry-After = %q, muốn 61", got)
+	}
+}
+
 func TestForward429KeepsRetryAfter(t *testing.T) {
 	s, f, codec := newForwardServer(t)
 	f.set("GET /me", func(w http.ResponseWriter, _ *http.Request) {
@@ -305,15 +311,7 @@ func TestForwardBodyLimitAndSuccess(t *testing.T) {
 	t.Run("body thành công được chuyển tiếp", func(t *testing.T) {
 		s, _, codec := newForwardServer(t)
 		d := freshData()
-		rw := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/staff", nil)
-		rec := httptest.NewRecorder()
-		if err := codec.Write(rec, d); err != nil {
-			t.Fatal(err)
-		}
-		req.AddCookie(rec.Result().Cookies()[0])
-		s.forward(rw, req, callMe(s), writeMe(rw))
-		res := rw.Result()
+		res := forwardDo(t, s, codec, &d, callMe(s), writeMe)
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d; body %s", res.StatusCode, readBody(t, res))
 		}
