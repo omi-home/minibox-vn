@@ -61,10 +61,22 @@ type PasswordHasher interface {
 	Verify(ctx context.Context, hash, password string) (ok, needsRehash bool, err error)
 }
 
+// TokenSubject là chủ thể của một access token: ai, xác thực lúc nào, bằng cách nào và có quyền gì.
+type TokenSubject struct {
+	// Account là tài khoản được cấp token.
+	Account domain.Account
+	// AuthTime là lần xác thực gần nhất của phiên.
+	AuthTime time.Time
+	// Methods là các cách đã dùng để xác thực: "pwd", "mfa".
+	Methods []string
+	// Permissions là quyền hiệu lực theo phạm vi: "*", "farm:<mã>" hoặc "wh:<mã>"; rỗng thì token không mang quyền.
+	Permissions map[string][]string
+}
+
 // TokenIssuer cấp access token.
 type TokenIssuer interface {
-	// Issue cấp access token cho tài khoản, trả token và thời điểm hết hạn.
-	Issue(a domain.Account, authTime time.Time) (string, time.Time, error)
+	// Issue cấp access token cho chủ thể s, trả token và thời điểm hết hạn.
+	Issue(s TokenSubject) (string, time.Time, error)
 }
 
 // Clock cung cấp thời gian hiện tại.

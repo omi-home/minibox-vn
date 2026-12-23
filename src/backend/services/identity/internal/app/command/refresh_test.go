@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
 	"minibox/services/identity/database"
+	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
@@ -41,17 +44,19 @@ func (c *sessionClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// sessionIssuer là TokenIssuer giả, mỗi lần cấp một chuỗi khác.
+// sessionIssuer là TokenIssuer giả, mỗi lần cấp một chuỗi khác và ghi lại chủ thể.
 type sessionIssuer struct {
-	mu sync.Mutex
-	n  int
+	mu   sync.Mutex
+	n    int
+	last app.TokenSubject
 }
 
-func (i *sessionIssuer) Issue(a domain.Account, _ time.Time) (string, time.Time, error) {
+func (i *sessionIssuer) Issue(s app.TokenSubject) (string, time.Time, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.n++
-	return fmt.Sprintf("access-%s-%d", a.ID(), i.n), time.Time{}, nil
+	i.last = s
+	return fmt.Sprintf("access-%s-%d", s.Account.ID(), i.n), time.Time{}, nil
 }
 
 // sessionEnv là môi trường test của làm mới phiên và đăng xuất trên DB thật.
@@ -59,6 +64,7 @@ type sessionEnv struct {
 	pool    *pgxpool.Pool
 	u       *uow.UnitOfWork
 	clock   *sessionClock
+	issuer  *sessionIssuer
 	refresh *command.Refresh
 	logout  *command.Logout
 }
@@ -82,9 +88,10 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	u := uow.New(pool)
 	clock := &sessionClock{now: time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)}
 	accounts, sessions := store.NewAccountRepo(pool), store.NewSessionRepo(pool)
+	issuer := &sessionIssuer{}
 	return &sessionEnv{
-		pool: pool, u: u, clock: clock,
-		refresh: command.NewRefresh(u, accounts, sessions, &sessionIssuer{}, clock),
+		pool: pool, u: u, clock: clock, issuer: issuer,
+		refresh: command.NewRefresh(u, accounts, sessions, issuer, clock, store.NewAssignmentRepo()),
 		logout:  command.NewLogout(u, sessions, clock),
 	}
 }
@@ -92,11 +99,22 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 // signIn thêm tài khoản ở trạng thái status cùng một phiên mở lúc này, trả refresh token và phiên.
 func (e *sessionEnv) signIn(t *testing.T, status domain.AccountStatus) (string, domain.Session) {
 	t.Helper()
+	return e.openSession(t, status, false)
+}
+
+// openSession như signIn; mfa thì phiên đã xác nhận mã hai lớp.
+func (e *sessionEnv) openSession(t *testing.T, status domain.AccountStatus, mfa bool) (string, domain.Session) {
+	t.Helper()
 	now := e.clock.Now()
 	id := uuid.NewV7()
 	a := domain.RestoreAccount(id, domain.KindStaff, id.String()+"@x.vn", id.String()+"@x.vn", nil,
 		"Tên", "hash-mat-khau", status, 1, now, now)
 	s := domain.NewSession(uuid.NewV7(), a.ID(), now)
+	if mfa {
+		if err := s.ConfirmMFA(now); err != nil {
+			t.Fatal(err)
+		}
+	}
 	plain, hash := domain.NewSecret()
 	err := e.u.Do(context.Background(), func(ctx context.Context) error {
 		if err := store.NewAccountRepo(e.pool).Add(ctx, a); err != nil {
@@ -108,6 +126,17 @@ func (e *sessionEnv) signIn(t *testing.T, status domain.AccountStatus) (string, 
 		t.Fatal(err)
 	}
 	return plain, s
+}
+
+// assign thay phân công của tài khoản.
+func (e *sessionEnv) assign(t *testing.T, accountID uuid.UUID, assignments ...domain.Assignment) {
+	t.Helper()
+	err := e.u.Do(context.Background(), func(ctx context.Context) error {
+		return store.NewAssignmentRepo().Replace(ctx, accountID, assignments, e.clock.Now())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // revoked đọc revoked_at của phiên bằng một kết nối riêng của pool, ngoài mọi transaction của lệnh.
@@ -154,6 +183,55 @@ func TestRefreshRotatesTokenAndKeepsSessionExpiry(t *testing.T) {
 		}
 		seen[got.RefreshToken] = true
 		token = got.RefreshToken
+	}
+}
+
+func TestRefreshWithoutMFAHasNoPermissions(t *testing.T) {
+	e := newSessionEnv(t)
+	token, s := e.signIn(t, domain.StatusActive)
+	e.assign(t, s.AccountID(), domain.Assignment{RoleCode: domain.OwnerRole})
+
+	if _, err := e.refresh.Handle(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.issuer.last; !slices.Equal(got.Methods, []string{"pwd"}) || len(got.Permissions) != 0 {
+		t.Fatalf("methods = %v, permissions = %v, muốn [pwd] và không có quyền", got.Methods, got.Permissions)
+	}
+}
+
+func TestRefreshWithMFACarriesCurrentPermissions(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx := context.Background()
+	token, s := e.openSession(t, domain.StatusActive, true)
+	technical := []string{"identity.staff.read", "identity.audit.read"}
+
+	steps := []struct {
+		name       string
+		assignment domain.Assignment
+		want       map[string][]string
+	}{
+		{"chủ shop", domain.Assignment{RoleCode: domain.OwnerRole}, map[string][]string{"*": domain.Permissions()}},
+		{"đổi sang kỹ thuật ở một kho", domain.Assignment{RoleCode: "technical", Warehouses: []string{"kho-hn"}},
+			map[string][]string{"wh:kho-hn": technical}},
+	}
+	for _, step := range steps {
+		e.assign(t, s.AccountID(), step.assignment)
+		e.clock.advance(time.Minute)
+		got, err := e.refresh.Handle(ctx, token)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		token = got.RefreshToken
+		subject := e.issuer.last
+		if !slices.Equal(subject.Methods, []string{"pwd", "mfa"}) {
+			t.Errorf("%s: methods = %v, muốn [pwd mfa]", step.name, subject.Methods)
+		}
+		if !reflect.DeepEqual(subject.Permissions, step.want) {
+			t.Errorf("%s: permissions = %v, muốn %v", step.name, subject.Permissions, step.want)
+		}
+		if !subject.AuthTime.Equal(s.AuthenticatedAt()) {
+			t.Errorf("%s: auth time = %v, muốn giữ %v", step.name, subject.AuthTime, s.AuthenticatedAt())
+		}
 	}
 }
 

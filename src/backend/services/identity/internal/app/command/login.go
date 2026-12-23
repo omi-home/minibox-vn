@@ -27,26 +27,28 @@ type LoginInput struct {
 
 // Login đăng nhập bằng mật khẩu và mở phiên mới.
 type Login struct {
-	tx        app.Transactor
-	accounts  app.AccountRepository
-	sessions  app.SessionRepository
-	hasher    app.PasswordHasher
-	issuer    app.TokenIssuer
-	clock     app.Clock
-	dummyHash string
+	tx          app.Transactor
+	accounts    app.AccountRepository
+	sessions    app.SessionRepository
+	hasher      app.PasswordHasher
+	issuer      app.TokenIssuer
+	clock       app.Clock
+	assignments app.AssignmentRepository
+	dummyHash   string
 }
 
 // NewLogin tạo Login. Nó băm một mật khẩu ngẫu nhiên làm hash giả cùng tham số hiện hành,
 // để đăng nhập với tài khoản không tồn tại vẫn tốn một lần Verify như tài khoản thật.
 func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountRepository, sessions app.SessionRepository,
-	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock) (*Login, error) {
+	hasher app.PasswordHasher, issuer app.TokenIssuer, clock app.Clock, assignments app.AssignmentRepository) (*Login, error) {
 	b := make([]byte, 32)
 	rand.Read(b) // từ Go 1.24 rand.Read không trả lỗi: lỗi hệ thống làm chương trình dừng hẳn.
 	dummy, err := hasher.Hash(ctx, base64.RawURLEncoding.EncodeToString(b))
 	if err != nil {
 		return nil, fmt.Errorf("login: tạo hash giả: %w", err)
 	}
-	return &Login{tx: tx, accounts: accounts, sessions: sessions, hasher: hasher, issuer: issuer, clock: clock, dummyHash: dummy}, nil
+	return &Login{tx: tx, accounts: accounts, sessions: sessions, hasher: hasher, issuer: issuer, clock: clock,
+		assignments: assignments, dummyHash: dummy}, nil
 }
 
 // Handle kiểm tra mật khẩu và trả cặp token của phiên mới. Email lạ, sai mật khẩu hoặc tài khoản
@@ -79,17 +81,17 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, domain.ErrInvalidCredentials
 	}
 
-	now := l.clock.Now()
-	session := domain.NewSession(uuid.NewV7(), acc.ID(), now)
+	session := domain.NewSession(uuid.NewV7(), acc.ID(), l.clock.Now())
 	refresh, refreshHash := domain.NewSecret()
 	// Mật khẩu đổi trong lúc Verify thì kiểm tra lại một lần với hash mới; đổi lần hai thì từ chối.
+	var tokens app.Tokens
 	for attempt := 0; ; attempt++ {
-		fresh, err := l.openSession(ctx, acc.ID(), hash, session, refreshHash)
+		fresh, issued, err := l.openSession(ctx, acc.ID(), hash, session, refresh, refreshHash)
 		if err != nil {
 			return app.Tokens{}, err
 		}
 		if fresh.PasswordHash() == hash {
-			acc = fresh
+			tokens = issued
 			break
 		}
 		if attempt > 0 {
@@ -108,20 +110,16 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		l.rehash(ctx, acc.ID(), hash, in.Password)
 	}
 
-	access, accessExp, err := l.issuer.Issue(*acc, now)
-	if err != nil {
-		return app.Tokens{}, fmt.Errorf("login: cấp access token: %w", err)
-	}
-	return app.Tokens{
-		AccessToken: access, AccessTokenExpiresAt: accessExp,
-		RefreshToken: refresh, SessionExpiresAt: session.ExpiresAt(),
-	}, nil
+	return tokens, nil
 }
 
-// openSession đọc lại tài khoản trong một transaction và chỉ thêm phiên khi tài khoản vẫn đăng nhập được
+// openSession đọc lại tài khoản trong một transaction và chỉ thêm phiên, cấp token khi tài khoản vẫn đăng nhập được
 // và còn giữ đúng hash đã kiểm tra. Hash khác thì trả tài khoản vừa đọc mà không thêm phiên.
-func (l *Login) openSession(ctx context.Context, id uuid.UUID, verified string, s domain.Session, tokenHash []byte) (*domain.Account, error) {
+// Cấp token lỗi thì phiên cũng không được lưu.
+func (l *Login) openSession(ctx context.Context, id uuid.UUID, verified string, s domain.Session,
+	refreshPlain string, tokenHash []byte) (*domain.Account, app.Tokens, error) {
 	var fresh *domain.Account
+	var tokens app.Tokens
 	err := l.tx.Do(ctx, func(ctx context.Context) error {
 		a, err := l.accounts.ByID(ctx, id)
 		if err != nil {
@@ -134,12 +132,16 @@ func (l *Login) openSession(ctx context.Context, id uuid.UUID, verified string, 
 		if a.PasswordHash() != verified {
 			return nil
 		}
-		return l.sessions.Add(ctx, s, tokenHash)
+		if err := l.sessions.Add(ctx, s, tokenHash); err != nil {
+			return err
+		}
+		tokens, err = issueTokens(ctx, l.issuer, l.assignments, a, s, refreshPlain)
+		return err
 	})
 	if isNotFound(err) {
-		return nil, domain.ErrInvalidCredentials
+		return nil, app.Tokens{}, domain.ErrInvalidCredentials
 	}
-	return fresh, err
+	return fresh, tokens, err
 }
 
 // rehash băm lại mật khẩu bằng tham số hiện hành trong transaction riêng, chỉ khi tài khoản còn giữ

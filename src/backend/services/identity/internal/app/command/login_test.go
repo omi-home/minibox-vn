@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/store"
 )
 
 var loginNow = time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
@@ -102,30 +104,53 @@ func (r *fakeSessions) Add(_ context.Context, s domain.Session, tokenHash []byte
 	return nil
 }
 
-type fakeIssuer struct{}
+// fakeIssuer ghi lại chủ thể của lần cấp token gần nhất; err khác nil thì từ chối cấp.
+type fakeIssuer struct {
+	last app.TokenSubject
+	err  error
+}
 
-func (fakeIssuer) Issue(a domain.Account, authTime time.Time) (string, time.Time, error) {
-	return "at-" + a.ID().String(), authTime.Add(5 * time.Minute), nil
+func (i *fakeIssuer) Issue(s app.TokenSubject) (string, time.Time, error) {
+	if i.err != nil {
+		return "", time.Time{}, i.err
+	}
+	i.last = s
+	return "at-" + s.Account.ID().String(), s.AuthTime.Add(5 * time.Minute), nil
+}
+
+// fakeAssignments đếm số lần đọc phân công; tài khoản nào cũng là chủ shop.
+type fakeAssignments struct {
+	app.AssignmentRepository
+	reads int
+}
+
+func (r *fakeAssignments) Grants(context.Context, uuid.UUID) ([]domain.Grant, error) {
+	r.reads++
+	return []domain.Grant{{Assignment: domain.Assignment{RoleCode: domain.OwnerRole}, Permissions: domain.Permissions()}}, nil
 }
 
 type loginFixture struct {
-	login    *command.Login
-	hasher   *fakeHasher
-	accounts *fakeAccounts
-	sessions *fakeSessions
+	login       *command.Login
+	hasher      *fakeHasher
+	accounts    *fakeAccounts
+	sessions    *fakeSessions
+	issuer      *fakeIssuer
+	assignments *fakeAssignments
 }
 
 func newLoginFixture(t *testing.T, accounts ...*domain.Account) loginFixture {
 	t.Helper()
 	f := loginFixture{
-		hasher:   &fakeHasher{},
-		accounts: &fakeAccounts{byNorm: map[string]*domain.Account{}},
-		sessions: &fakeSessions{},
+		hasher:      &fakeHasher{},
+		accounts:    &fakeAccounts{byNorm: map[string]*domain.Account{}},
+		sessions:    &fakeSessions{},
+		issuer:      &fakeIssuer{},
+		assignments: &fakeAssignments{},
 	}
 	for _, a := range accounts {
 		f.accounts.byNorm[a.EmailNormalized()] = a
 	}
-	login, err := command.NewLogin(context.Background(), directTx{}, f.accounts, f.sessions, f.hasher, fakeIssuer{}, fixedClock{loginNow})
+	login, err := command.NewLogin(context.Background(), directTx{}, f.accounts, f.sessions, f.hasher, f.issuer, fixedClock{loginNow}, f.assignments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +193,50 @@ func TestLoginNormalizesEmailAndOpensSession(t *testing.T) {
 	}
 	if len(f.hasher.verifyHashes) != 1 {
 		t.Fatalf("gọi Verify %d lần, muốn 1", len(f.hasher.verifyHashes))
+	}
+}
+
+func TestLoginTokenHasOnlyPasswordMethodAndNoPermissions(t *testing.T) {
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	f := newLoginFixture(t, a)
+
+	if _, err := f.login.Handle(context.Background(), command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	got := f.issuer.last
+	if !slices.Equal(got.Methods, []string{"pwd"}) || len(got.Permissions) != 0 || !got.AuthTime.Equal(loginNow) {
+		t.Fatalf("methods = %v, permissions = %v, auth time = %v", got.Methods, got.Permissions, got.AuthTime)
+	}
+	if f.assignments.reads != 0 {
+		t.Fatalf("đọc phân công %d lần khi phiên chưa có mfa, muốn 0", f.assignments.reads)
+	}
+}
+
+// Cấp token nằm trong transaction mở phiên: cấp lỗi thì không để lại phiên mồ côi.
+func TestLoginIssueFailureRollsBackSession(t *testing.T) {
+	e := newSessionEnv(t)
+	ctx := context.Background()
+	a := account("chu@minibox.vn", domain.StatusActive, "cur$"+goodPassword)
+	accounts := store.NewAccountRepo(e.pool)
+	if err := e.u.Do(ctx, func(ctx context.Context) error { return accounts.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("khóa ký hỏng")
+	login, err := command.NewLogin(ctx, e.u, accounts, store.NewSessionRepo(e.pool), &fakeHasher{},
+		&fakeIssuer{err: boom}, e.clock, store.NewAssignmentRepo())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := login.Handle(ctx, command.LoginInput{Identifier: "chu@minibox.vn", Password: goodPassword}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn %v", err, boom)
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM refresh_session`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("còn %d phiên sau khi cấp token lỗi, muốn 0", n)
 	}
 }
 

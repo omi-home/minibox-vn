@@ -136,7 +136,8 @@ func runServer(ctx context.Context) error {
 
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
-	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock)
+	assignments := store.NewAssignmentRepo()
+	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments)
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,7 @@ func runServer(ctx context.Context) error {
 		Keys:     signer,
 		Activate: command.NewActivate(tx, accounts, hasher, clock),
 		Login:    login,
-		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock),
+		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
 		Logout:   command.NewLogout(tx, sessions, clock),
 		Me:       query.NewMe(tx, accounts),
 		Ping:     pool.Ping,

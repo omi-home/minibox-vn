@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +70,11 @@ func account() domain.Account {
 	return *domain.NewAccount(uuid.NewV7(), domain.KindStaff, "chu@minibox.vn", "chu@minibox.vn", "Chủ", time.Now())
 }
 
+// passwordSubject là chủ thể đăng nhập chỉ bằng mật khẩu.
+func passwordSubject(a domain.Account, authTime time.Time) app.TokenSubject {
+	return app.TokenSubject{Account: a, AuthTime: authTime, Methods: []string{"pwd"}}
+}
+
 func newSigner(t *testing.T, priv []byte, prev []byte) *store.Signer {
 	t.Helper()
 	s, err := store.NewSigner(issuer, priv, prev)
@@ -111,7 +118,7 @@ func TestSignerIssueClaims(t *testing.T) {
 	authTime := time.Now().Add(-time.Minute).Truncate(time.Second)
 
 	before := time.Now().Truncate(time.Second)
-	tok, exp, err := s.Issue(a, authTime)
+	tok, exp, err := s.Issue(passwordSubject(a, authTime))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +134,9 @@ func TestSignerIssueClaims(t *testing.T) {
 	if amr, ok := c["amr"].([]any); !ok || len(amr) != 1 || amr[0] != "pwd" {
 		t.Fatalf("amr = %v", c["amr"])
 	}
+	if perms, ok := c["perms"]; ok {
+		t.Fatalf("perms = %v, muốn không có claim", perms)
+	}
 	if aud := c["aud"]; aud != "minibox" {
 		if l, ok := aud.([]any); !ok || len(l) != 1 || l[0] != "minibox" {
 			t.Fatalf("aud = %v", aud)
@@ -135,7 +145,7 @@ func TestSignerIssueClaims(t *testing.T) {
 	if _, err := uuid.Parse(c["jti"].(string)); err != nil {
 		t.Fatalf("jti = %v", c["jti"])
 	}
-	tok2, _, _ := s.Issue(a, authTime)
+	tok2, _, _ := s.Issue(passwordSubject(a, authTime))
 	if claimsOf(t, tok2)["jti"] == c["jti"] {
 		t.Fatal("jti phải khác nhau mỗi lần")
 	}
@@ -149,10 +159,32 @@ func TestSignerIssueClaims(t *testing.T) {
 	}
 }
 
+func TestSignerIssueCarriesMethodsAndPermissions(t *testing.T) {
+	s := newSigner(t, pkcs8PEM(t, genKey(t, elliptic.P256())), nil)
+	subject := passwordSubject(account(), time.Now())
+	subject.Methods = []string{"pwd", "mfa"}
+	subject.Permissions = map[string][]string{"*": {"identity.staff.read"}, "wh:kho-hn": {"identity.audit.read"}}
+
+	tok, _, err := s.Issue(subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := authn.NewVerifierWithKeys(issuer, "minibox", s).Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(u.AuthenticationMethods, subject.Methods) {
+		t.Errorf("amr = %v, muốn %v", u.AuthenticationMethods, subject.Methods)
+	}
+	if !reflect.DeepEqual(u.Permissions, subject.Permissions) {
+		t.Errorf("perms = %v, muốn %v", u.Permissions, subject.Permissions)
+	}
+}
+
 func TestSignerPreviousKeyStillVerifies(t *testing.T) {
 	oldKey := genKey(t, elliptic.P256())
 	other := genKey(t, elliptic.P256())
-	oldTok, _, err := newSigner(t, sec1PEM(t, oldKey), nil).Issue(account(), time.Now())
+	oldTok, _, err := newSigner(t, sec1PEM(t, oldKey), nil).Issue(passwordSubject(account(), time.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +195,7 @@ func TestSignerPreviousKeyStillVerifies(t *testing.T) {
 	if _, err := v.Verify(context.Background(), oldTok); err != nil {
 		t.Fatalf("token ký bằng khóa cũ phải kiểm được: %v", err)
 	}
-	stranger, _, _ := newSigner(t, pkcs8PEM(t, genKey(t, elliptic.P256())), nil).Issue(account(), time.Now())
+	stranger, _, _ := newSigner(t, pkcs8PEM(t, genKey(t, elliptic.P256())), nil).Issue(passwordSubject(account(), time.Now()))
 	if _, err := v.Verify(context.Background(), stranger); err == nil {
 		t.Fatal("khóa lạ phải bị từ chối")
 	}
@@ -194,7 +226,7 @@ func TestSignerJWKS(t *testing.T) {
 			t.Fatalf("JWKS có trường d: %v", k)
 		}
 	}
-	tok, _, _ := s.Issue(account(), time.Now())
+	tok, _, _ := s.Issue(passwordSubject(account(), time.Now()))
 	h, _ := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[0])
 	if !strings.Contains(string(h), `"kid":"`+authn.KeyID(&key.PublicKey)+`"`) {
 		t.Fatalf("header = %s", h)

@@ -15,7 +15,7 @@ import (
 	"uuid"
 
 	"minibox/pkg/authn"
-	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/app"
 )
 
 // Audience là aud của access token.
@@ -97,22 +97,23 @@ func (s *Signer) add(pub *ecdsa.PublicKey) {
 	s.order = append(s.order, pub)
 }
 
-// Issue cấp access token 5 phút cho tài khoản, xác thực bằng mật khẩu lúc authTime.
-func (s *Signer) Issue(a domain.Account, authTime time.Time) (string, time.Time, error) {
+// Issue cấp access token 5 phút cho subject; subject không có quyền thì token không có claim perms.
+func (s *Signer) Issue(subject app.TokenSubject) (string, time.Time, error) {
 	now := time.Now().Truncate(time.Second)
 	exp := now.Add(accessTokenTTL)
 	c := authn.Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.issuer,
-			Subject:   a.ID().String(),
+			Subject:   subject.Account.ID().String(),
 			Audience:  jwt.ClaimStrings{Audience},
 			ExpiresAt: jwt.NewNumericDate(exp),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ID:        uuid.NewV4().String(),
 		},
-		Kind:     string(a.Kind()),
-		AuthTime: jwt.NewNumericDate(authTime),
-		AMR:      []string{"pwd"},
+		Kind:        string(subject.Account.Kind()),
+		AuthTime:    jwt.NewNumericDate(subject.AuthTime),
+		AMR:         subject.Methods,
+		Permissions: subject.Permissions,
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodES256, c)
 	tok.Header["kid"] = s.kid
