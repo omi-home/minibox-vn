@@ -33,9 +33,11 @@ func (e *env) loginMFA(t *testing.T) (access, refresh string) {
 	return r.json(t)["tokens"].(map[string]any)["accessToken"].(string), refresh
 }
 
-// scopeOwnerToWarehouse thay phân công owner toàn hệ thống của chủ shop
-// bằng vai trò warehouse giới hạn trong kho-hn, qua repo thật trong transaction.
-func (e *env) scopeOwnerToWarehouse(t *testing.T) {
+// scopeOwnerToScopedRoles thay phân công owner toàn hệ thống của chủ shop
+// bằng technical giới hạn hai kho và production giới hạn hai farm, qua repo
+// thật trong transaction. technical có quyền ở từng kho nên permissions
+// toàn hệ thống phải vẫn rỗng nếu GetMe chỉ đọc khóa "*".
+func (e *env) scopeOwnerToScopedRoles(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	var ownerID uuid.UUID
@@ -45,11 +47,22 @@ func (e *env) scopeOwnerToWarehouse(t *testing.T) {
 	now := time.Now()
 	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
 		return store.NewAssignmentRepo().Replace(ctx, ownerID, []domain.Assignment{
-			{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}},
+			{RoleCode: "technical", Warehouses: []string{"kho-hn", "kho-hcm"}},
+			{RoleCode: "production", Farms: []string{"farm-01", "farm-02"}},
 		}, now)
 	}); err != nil {
-		t.Fatalf("đổi phân công sang warehouse: %v", err)
+		t.Fatalf("đổi phân công sang technical/production: %v", err)
 	}
+}
+
+// passwordChangedRows đếm dòng audit password_changed trong DB.
+func (e *env) passwordChangedRows(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'password_changed'`).Scan(&n); err != nil {
+		t.Fatalf("đếm audit password_changed: %v", err)
+	}
+	return n
 }
 
 // meOf gọi GET /me bằng access token và trả body JSON.
@@ -160,37 +173,60 @@ func TestMeWithMFAHasPermissions(t *testing.T) {
 	}
 }
 
-// TestMeWarehouseScopedRole kiểm phân công warehouse giới hạn kho-hn:
-// farms rỗng, warehouses đúng ["kho-hn"], và quyền của vai trò đó không có
-// trong permissions toàn hệ thống lấy từ token. Đảo farms/warehouses ở
-// handler sẽ làm ca này hỏng.
-func TestMeWarehouseScopedRole(t *testing.T) {
+// TestMeScopedRoles kiểm hai phân công giới hạn phạm vi: technical với hai
+// kho, production với hai farm. So đầy đủ code, tên, farms và warehouses của
+// cả hai; permissions phải rỗng dù technical có identity.staff.read và
+// identity.audit.read ở từng kho. Trả thiếu vai trò, thiếu mã, đảo
+// farms/warehouses hoặc gộp quyền mọi phạm vi đều làm ca này hỏng.
+func TestMeScopedRoles(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
-	e.scopeOwnerToWarehouse(t)
+	e.scopeOwnerToScopedRoles(t)
 
-	// Đăng nhập lại để token mang quyền theo phân công mới (chỉ wh:kho-hn).
+	// Đăng nhập lại để token mang quyền theo phân công mới.
 	mfaAccess, _ := e.loginMFA(t)
 
 	body := e.meOf(t, mfaAccess)
 	wantBool(t, body, "mfaEnabled", true)
 	wantBool(t, body, "mfaVerified", true)
 	if got := wantStringSlice(t, body, "permissions"); len(got) != 0 {
-		t.Errorf("permissions = %v, muốn rỗng (quyền warehouse chỉ ở wh:kho-hn)", got)
+		t.Errorf("permissions = %v, muốn rỗng (technical chỉ có quyền ở wh:kho-hn/wh:kho-hcm)", got)
 	}
 	roles, _ := body["roles"].([]any)
-	if len(roles) != 1 {
-		t.Fatalf("roles = %v, muốn 1 phân công warehouse", body["roles"])
+	if len(roles) != 2 {
+		t.Fatalf("roles = %v, muốn 2 phân công technical/production", body["roles"])
 	}
-	role, _ := roles[0].(map[string]any)
-	if role["code"] != "warehouse" || role["name"] != "Nhân viên kho" {
-		t.Errorf("role = %v, muốn warehouse/Nhân viên kho", role)
+	byCode := map[string]map[string]any{}
+	for _, raw := range roles {
+		role, _ := raw.(map[string]any)
+		code, _ := role["code"].(string)
+		byCode[code] = role
 	}
-	if got := wantStringSlice(t, map[string]any{"x": role["farms"]}, "x"); len(got) != 0 {
-		t.Errorf("farms = %v, muốn rỗng", got)
+	tech := byCode["technical"]
+	if tech == nil {
+		t.Fatalf("thiếu vai trò technical trong roles = %v", roles)
 	}
-	if got := wantStringSlice(t, map[string]any{"x": role["warehouses"]}, "x"); !slices.Equal(got, []string{"kho-hn"}) {
-		t.Errorf("warehouses = %v, muốn [kho-hn]", got)
+	if tech["name"] != "Kỹ thuật" {
+		t.Errorf("technical.name = %v, muốn Kỹ thuật", tech["name"])
+	}
+	if got := wantStringSlice(t, map[string]any{"x": tech["farms"]}, "x"); len(got) != 0 {
+		t.Errorf("technical.farms = %v, muốn rỗng", got)
+	}
+	if got := wantStringSlice(t, map[string]any{"x": tech["warehouses"]}, "x"); !slices.Equal(got, []string{"kho-hn", "kho-hcm"}) {
+		t.Errorf("technical.warehouses = %v, muốn [kho-hn kho-hcm]", got)
+	}
+	prod := byCode["production"]
+	if prod == nil {
+		t.Fatalf("thiếu vai trò production trong roles = %v", roles)
+	}
+	if prod["name"] != "Điều phối sản xuất" {
+		t.Errorf("production.name = %v, muốn Điều phối sản xuất", prod["name"])
+	}
+	if got := wantStringSlice(t, map[string]any{"x": prod["farms"]}, "x"); !slices.Equal(got, []string{"farm-01", "farm-02"}) {
+		t.Errorf("production.farms = %v, muốn [farm-01 farm-02]", got)
+	}
+	if got := wantStringSlice(t, map[string]any{"x": prod["warehouses"]}, "x"); len(got) != 0 {
+		t.Errorf("production.warehouses = %v, muốn rỗng", got)
 	}
 }
 
@@ -202,16 +238,17 @@ func TestChangePasswordRequiresMFA(t *testing.T) {
 	tok := e.login(t)
 	access, refresh := tok["accessToken"].(string), tok["refreshToken"].(string)
 
-	createBody := func() []byte {
-		return []byte(`{"refreshToken":"` + refresh + `","currentPassword":"` + ownerPassword + `","newPassword":"` + newPassword + `"}`)
-	}
-	r := e.do(t, http.MethodPost, "/me/password", "application/json", access, strings.NewReader(string(createBody())))
+	r := e.do(t, http.MethodPost, "/me/password", "application/json", access,
+		strings.NewReader(`{"refreshToken":"`+refresh+`","currentPassword":"`+ownerPassword+`","newPassword":"`+newPassword+`"}`))
 	wantProblem(t, r, http.StatusForbidden, "mfa_required")
 
-	// Mật khẩu cũ vẫn đăng nhập được.
+	// Mật khẩu cũ vẫn đăng nhập được và không có dòng password_changed.
 	r = e.post(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword})
 	if r.status != http.StatusOK {
 		t.Fatalf("đăng nhập bằng mật khẩu cũ sau khi bị chặn: %d %s", r.status, r.body)
+	}
+	if n := e.passwordChangedRows(t); n != 0 {
+		t.Errorf("bị chặn 403 vẫn ghi %d dòng password_changed, muốn 0", n)
 	}
 }
 
@@ -279,8 +316,17 @@ func TestChangePasswordValidation(t *testing.T) {
 		strings.NewReader(`{"refreshToken":"`+refresh+`","currentPassword":"`+ownerPassword+`","newPassword":"ngan"}`))
 	wantProblem(t, r, http.StatusBadRequest, "password_too_short")
 
-	// Thiếu access token: 401 unauthorized.
+	// Thiếu access token: 401 unauthorized; mật khẩu cũ vẫn đăng nhập được
+	// và không có dòng password_changed.
 	r = e.do(t, http.MethodPost, "/me/password", "application/json", "",
 		strings.NewReader(`{"refreshToken":"`+refresh+`","currentPassword":"`+ownerPassword+`","newPassword":"`+newPassword+`"}`))
 	wantProblem(t, r, http.StatusUnauthorized, "unauthorized")
+
+	r = e.post(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword})
+	if r.status != http.StatusOK {
+		t.Fatalf("đăng nhập bằng mật khẩu cũ sau 401: %d %s", r.status, r.body)
+	}
+	if n := e.passwordChangedRows(t); n != 0 {
+		t.Errorf("bị chặn 401 vẫn ghi %d dòng password_changed, muốn 0", n)
+	}
 }
