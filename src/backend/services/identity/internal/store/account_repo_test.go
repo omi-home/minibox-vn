@@ -261,3 +261,68 @@ func TestAccountUsername(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestAccountForUpdate kiểm: không có tài khoản trả NotFound; một transaction giữ
+// ForUpdate thì Update ở transaction khác phải chờ tới khi transaction đầu kết thúc.
+func TestAccountForUpdate(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewAccountRepo(pool)
+	ctx := context.Background()
+	a := newAccount(t, "lock@x.vn")
+	if err := a.Activate("hash-mat-khau", a.UpdatedAt().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+
+	err := u.Do(ctx, func(ctx context.Context) error {
+		_, err := repo.ForUpdate(ctx, uuid.NewV7())
+		return err
+	})
+	wantKind(t, err, apperr.NotFound, "not_found")
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- u.Do(ctx, func(ctx context.Context) error {
+			got, err := repo.ForUpdate(ctx, a.ID())
+			if err != nil {
+				return err
+			}
+			if *got != *a {
+				t.Errorf("ForUpdate = %+v, cần %+v", got, a)
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	changed := &domain.Account{}
+	*changed = *a
+	changed.SetPasswordHash("hash-moi", changed.UpdatedAt().Add(time.Minute))
+	updated := make(chan error, 1)
+	go func() {
+		updated <- u.Do(ctx, func(ctx context.Context) error { return repo.Update(ctx, changed) })
+	}()
+	select {
+	case err := <-updated:
+		t.Fatalf("Update không được hoàn thành khi đang giữ khóa dòng: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-updated:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Update không được mở khóa sau khi transaction giữ khóa kết thúc")
+	}
+}

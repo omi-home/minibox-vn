@@ -70,6 +70,15 @@ func (r *AccountRepo) ByID(ctx context.Context, id uuid.UUID) (*domain.Account, 
 	return accountFromRow(row), nil
 }
 
+// ForUpdate đọc và khóa dòng tài khoản tới hết transaction; không có trả NotFound.
+func (r *AccountRepo) ForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	row, err := queries(ctx).GetAccountForUpdate(ctx, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return accountFromRow(row), nil
+}
+
 // ByIdentifier đọc tài khoản theo email đã chuẩn hóa hoặc tên đăng nhập; không có trả NotFound.
 func (r *AccountRepo) ByIdentifier(ctx context.Context, normalized string) (*domain.Account, error) {
 	row, err := queries(ctx).GetAccountByIdentifier(ctx, normalized)

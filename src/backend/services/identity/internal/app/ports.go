@@ -11,7 +11,7 @@ import (
 )
 
 // AccountRepository lưu tài khoản và token kích hoạt. Mọi method chạy trong transaction của ctx.
-// ByID, ByIdentifier và ActivationForUpdate trả apperr.NotFound khi không có dòng.
+// ByID, ByIdentifier, ForUpdate và ActivationForUpdate trả apperr.NotFound khi không có dòng.
 type AccountRepository interface {
 	// Add thêm tài khoản mới; email trùng trả apperr.Conflict.
 	Add(ctx context.Context, a *domain.Account) error
@@ -20,6 +20,8 @@ type AccountRepository interface {
 	Update(ctx context.Context, a *domain.Account) error
 	// ByID đọc tài khoản theo id.
 	ByID(ctx context.Context, id uuid.UUID) (*domain.Account, error)
+	// ForUpdate đọc và khóa dòng tài khoản tới hết transaction; tài khoản vừa được khóa được đọc sau khi giữ khóa.
+	ForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error)
 	// ByIdentifier đọc tài khoản theo email đã chuẩn hóa hoặc tên đăng nhập.
 	ByIdentifier(ctx context.Context, normalized string) (*domain.Account, error)
 	// Staff trả tài khoản nhân viên đầu tiên, hoặc (nil, nil) khi chưa có.

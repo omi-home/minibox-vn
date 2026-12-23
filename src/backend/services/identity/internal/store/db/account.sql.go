@@ -67,6 +67,29 @@ func (q *Queries) GetAccountByIdentifier(ctx context.Context, emailNormalized st
 	return i, err
 }
 
+const getAccountForUpdate = `-- name: GetAccountForUpdate :one
+SELECT id, kind, email, email_normalized, username, display_name, password_hash, status, version, created_at, updated_at FROM account WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetAccountForUpdate(ctx context.Context, id uuid.UUID) (Account, error) {
+	row := q.db.QueryRow(ctx, getAccountForUpdate, id)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Email,
+		&i.EmailNormalized,
+		&i.Username,
+		&i.DisplayName,
+		&i.PasswordHash,
+		&i.Status,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getActivationForUpdate = `-- name: GetActivationForUpdate :one
 SELECT id, account_id, token_hash, expires_at, used_at, created_at, updated_at FROM activation_token WHERE token_hash = $1 FOR UPDATE
 `

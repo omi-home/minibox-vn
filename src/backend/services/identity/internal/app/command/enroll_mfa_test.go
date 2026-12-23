@@ -232,3 +232,87 @@ func TestEnrollMFAAccountCannotSignInIsRejected(t *testing.T) {
 	_, err := e.enroll.Handle(ctx, uuid.NewV7())
 	wantEnrollCode(t, err, apperr.Unauthorized, "unauthorized")
 }
+
+// TestEnrollMFAResetWhileWaitingLock kiểm F-57: enroll chờ khóa dòng tài khoản,
+// trong lúc chờ một transaction khác ResetAccess và commit; enroll lấy được khóa
+// phải thấy trạng thái đã reset, trả unauthorized và không tạo totp_credential.
+// ResetAccess mô phỏng tại DB bằng accounts.Update ngoài transaction enroll.
+func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
+	e := newEnrollEnv(t)
+	ctx := context.Background()
+	a := e.addAccount(t, domain.StatusActive, "hash-mat-khau")
+
+	// Transaction giữ khóa dòng tài khoản để enroll phải chờ.
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- e.u.Do(ctx, func(ctx context.Context) error {
+			if _, err := e.accounts.ForUpdate(ctx, a.ID()); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	// resetter chờ khóa được của transaction giữ, reset và commit trước khi thả enroll.
+	// started báo resetter đã ở trong transaction và sắp gọi ForUpdate, để enroll
+	// chỉ bắt đầu sau khi resetter đã vào hàng chờ khóa.
+	started := make(chan struct{})
+	resetDone := make(chan error, 1)
+	go func() {
+		resetDone <- e.u.Do(ctx, func(ctx context.Context) error {
+			close(started)
+			acc, err := e.accounts.ForUpdate(ctx, a.ID())
+			if err != nil {
+				return err
+			}
+			if err := acc.ResetAccess(e.clock.Now()); err != nil {
+				return err
+			}
+			return e.accounts.Update(ctx, acc)
+		})
+	}()
+	<-started
+
+	// enroll bắt đầu sau resetter một nhịp để enroll chính là bên chờ phía sau.
+	enrollDone := make(chan error, 1)
+	go func() {
+		_, err := e.enroll.Handle(ctx, a.ID())
+		enrollDone <- err
+	}()
+
+	// Chờ để resetter và enroll đều đã xếp hàng chờ khóa của transaction giữ.
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case err := <-enrollDone:
+		t.Fatalf("Enroll không được hoàn thành khi đang chờ khóa dòng: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-resetDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-enrollDone:
+		wantEnrollCode(t, err, apperr.Unauthorized, "unauthorized")
+	case <-time.After(10 * time.Second):
+		t.Fatal("Enroll không kết thúc sau khi khóa được thả")
+	}
+
+	// Không có dòng totp_credential nào được tạo.
+	err := e.u.Do(ctx, func(ctx context.Context) error {
+		_, err := e.mfa.ForUpdate(ctx, a.ID())
+		return err
+	})
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Kind != apperr.NotFound {
+		t.Fatalf("credential phải không tồn tại, nhận %v", err)
+	}
+}

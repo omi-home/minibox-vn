@@ -38,14 +38,15 @@ func NewEnrollMFA(tx app.Transactor, accounts app.AccountRepository, mfa app.MFA
 	return &EnrollMFA{tx: tx, accounts: accounts, mfa: mfa, clock: clock}
 }
 
-// Handle thêm credential chưa xác nhận bằng AddIfAbsent rồi đọc lại bằng ForUpdate trong cùng
-// một transaction, nên gọi hai lần kể cả song song đều trả cùng một secret.
+// Handle khóa dòng tài khoản tới hết transaction, kiểm CanSignIn trên bản vừa khóa,
+// rồi thêm credential chưa xác nhận bằng AddIfAbsent và đọc lại bằng ForUpdate trong
+// cùng transaction, nên gọi hai lần kể cả song song đều trả cùng một secret.
 // Đã xác nhận MFA trả domain.ErrMFAAlreadyEnabled; tài khoản không tồn tại hoặc
 // không đăng nhập được trả lỗi unauthorized.
 func (e *EnrollMFA) Handle(ctx context.Context, accountID uuid.UUID) (EnrollMFAOutput, error) {
 	var out EnrollMFAOutput
 	err := e.tx.Do(ctx, func(ctx context.Context) error {
-		acc, err := e.accounts.ByID(ctx, accountID)
+		acc, err := e.accounts.ForUpdate(ctx, accountID)
 		var ae *apperr.Error
 		if errors.As(err, &ae) && ae.Kind == apperr.NotFound {
 			return errEnrollUnauthorized
