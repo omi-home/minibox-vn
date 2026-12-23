@@ -52,9 +52,6 @@ type ConfirmMFAResponse struct {
 	Tokens        TokenPair `json:"tokens"`
 }
 
-// EnrollMFARequest defines model for EnrollMFARequest.
-type EnrollMFARequest = map[string]any
-
 // EnrollMFAResponse defines model for EnrollMFAResponse.
 type EnrollMFAResponse struct {
 	OtpauthUri string `json:"otpauthUri"`
@@ -129,9 +126,6 @@ type LogoutJSONRequestBody = RefreshRequest
 
 // ConfirmMfaJSONRequestBody defines body for ConfirmMfa for application/json ContentType.
 type ConfirmMfaJSONRequestBody = ConfirmMFARequest
-
-// EnrollMfaJSONRequestBody defines body for EnrollMfa for application/json ContentType.
-type EnrollMfaJSONRequestBody = EnrollMFARequest
 
 // VerifyMfaJSONRequestBody defines body for VerifyMfa for application/json ContentType.
 type VerifyMfaJSONRequestBody = VerifyMFARequest
@@ -269,19 +263,10 @@ type ClientInterface interface {
 	// Corresponds with POST /auth/mfa/confirm (the `ConfirmMfa` operationId).
 	ConfirmMfa(ctx context.Context, body ConfirmMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// EnrollMfaWithBody Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-	EnrollMfaWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// EnrollMfa Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
 	//
-	// Takes a body of the `application/json` content type.
-	//
 	// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-	EnrollMfa(ctx context.Context, body EnrollMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	EnrollMfa(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// VerifyMfaWithBody Xác minh MFA khi đăng nhập hoặc xác thực lại.
 	//
@@ -453,30 +438,11 @@ func (c *Client) ConfirmMfa(ctx context.Context, body ConfirmMfaJSONRequestBody,
 	return c.Client.Do(req)
 }
 
-// EnrollMfaWithBody Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-func (c *Client) EnrollMfaWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewEnrollMfaRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // EnrollMfa Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
 //
-// Takes a body of the `application/json` content type.
-//
 // Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-func (c *Client) EnrollMfa(ctx context.Context, body EnrollMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewEnrollMfaRequest(c.Server, body)
+func (c *Client) EnrollMfa(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEnrollMfaRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -745,19 +711,8 @@ func NewConfirmMfaRequestWithBody(server string, contentType string, body io.Rea
 	return req, nil
 }
 
-// NewEnrollMfaRequest calls the generic EnrollMfa builder with application/json body
-func NewEnrollMfaRequest(server string, body EnrollMfaJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewEnrollMfaRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewEnrollMfaRequestWithBody constructs an http.Request for the EnrollMfa method, with any body, and a specified content type
-func NewEnrollMfaRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// NewEnrollMfaRequest constructs an http.Request for the EnrollMfa method
+func NewEnrollMfaRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -775,12 +730,10 @@ func NewEnrollMfaRequestWithBody(server string, contentType string, body io.Read
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-
-	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -992,19 +945,12 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /auth/mfa/confirm (the `ConfirmMfa` operationId).
 	ConfirmMfaWithResponse(ctx context.Context, body ConfirmMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfirmMfaResponse, error)
 
-	// EnrollMfaWithBodyWithResponse Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-	EnrollMfaWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error)
-
 	// EnrollMfaWithResponse Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
 	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-	EnrollMfaWithResponse(ctx context.Context, body EnrollMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error)
+	EnrollMfaWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error)
 
 	// VerifyMfaWithBodyWithResponse Xác minh MFA khi đăng nhập hoặc xác thực lại.
 	//
@@ -1649,26 +1595,13 @@ func (c *ClientWithResponses) ConfirmMfaWithResponse(ctx context.Context, body C
 	return ParseConfirmMfaResponse(rsp)
 }
 
-// EnrollMfaWithBodyWithResponse Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-func (c *ClientWithResponses) EnrollMfaWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error) {
-	rsp, err := c.EnrollMfaWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEnrollMfaResponse(rsp)
-}
-
 // EnrollMfaWithResponse Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
 //
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+// Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /auth/mfa/enroll (the `EnrollMfa` operationId).
-func (c *ClientWithResponses) EnrollMfaWithResponse(ctx context.Context, body EnrollMfaJSONRequestBody, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error) {
-	rsp, err := c.EnrollMfa(ctx, body, reqEditors...)
+func (c *ClientWithResponses) EnrollMfaWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EnrollMfaResponse, error) {
+	rsp, err := c.EnrollMfa(ctx, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

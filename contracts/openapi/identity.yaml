@@ -105,12 +105,6 @@ paths:
       summary: Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
       security:
         - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/EnrollMFARequest"
       responses:
         "200":
           description: Secret và URI để đăng ký ứng dụng xác thực.
@@ -301,11 +295,6 @@ components:
           type: string
           minLength: 1
           maxLength: 1024
-    EnrollMFARequest:
-      type: object
-      additionalProperties: false
-      required: []
-      properties: {}
     EnrollMFAResponse:
       type: object
       required: [secret, otpauthUri]
