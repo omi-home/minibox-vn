@@ -209,6 +209,47 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/me/password:
+    post:
+      operationId: changePassword
+      summary: Đổi mật khẩu của chính người dùng; cần phiên đã qua MFA.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: Đã đổi mật khẩu; phiên hiện tại còn dùng được, phiên khác bị thu hồi.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mật khẩu mới không hợp lệ (`password_too_short`, `password_too_long`, `password_too_common`) hoặc mật khẩu hiện tại sai (`current_password_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`) hoặc chưa qua MFA (`mfa_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử mật khẩu hiện tại sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   responses:
     InvalidRequest:
@@ -287,6 +328,19 @@ components:
           maxItems: 10
           items:
             type: string
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        newPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
     Session:
       type: object
       required: [state]
