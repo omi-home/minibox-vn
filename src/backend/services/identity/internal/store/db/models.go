@@ -53,6 +53,24 @@ type ActivationToken struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Bộ đếm lần thử sai theo đối tượng, để khóa tạm khi sai quá nhiều lần.
+type AttemptLimit struct {
+	// Khóa chính UUIDv7 do Go sinh.
+	ID uuid.UUID
+	// Đối tượng đếm, duy nhất; không bao giờ chứa email hay IP dạng gốc.
+	Subject string
+	// Số lần thử sai liên tiếp, không âm.
+	FailureCount int32
+	// Thời điểm lần thử sai gần nhất.
+	LastFailedAt pgtype.Timestamptz
+	// Thời điểm hết khóa tạm; null khi không khóa.
+	LockedUntil pgtype.Timestamptz
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
 // Mã khôi phục MFA dùng một lần; chỉ lưu băm của mã.
 type RecoveryCode struct {
 	// Khóa chính UUIDv7 do Go sinh.

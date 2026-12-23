@@ -180,3 +180,26 @@ func TestOneTOTPCredentialPerAccount(t *testing.T) {
 		t.Errorf("thông tin TOTP thứ hai: cần SQLSTATE 23505, nhận %v", err)
 	}
 }
+
+func TestAttemptLimitConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	const insert = `INSERT INTO identity.attempt_limit
+		(id, subject, failure_count, last_failed_at, locked_until, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, now(), NULL, now(), now())`
+	if _, err := conn.Exec(ctx, insert, "subj-a", 1); err != nil {
+		t.Fatalf("đối tượng đếm lần thử đầu tiên: %v", err)
+	}
+
+	var pgErr *pgconn.PgError
+	_, err := conn.Exec(ctx, insert, "subj-b", -1)
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Errorf("failure_count âm: cần SQLSTATE 23514, nhận %v", err)
+	}
+
+	_, err = conn.Exec(ctx, insert, "subj-a", 1)
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Errorf("subject trùng: cần SQLSTATE 23505, nhận %v", err)
+	}
+}

@@ -96,3 +96,16 @@ Mã khôi phục dùng một lần; chỉ lưu băm.
 | `code_hash` | text | duy nhất theo `account_id` |
 | `used_at` | timestamptz null | null khi chưa dùng |
 | `created_at`, `updated_at` | timestamptz | |
+
+## `attempt_limit`
+
+Bộ đếm lần thử sai theo đối tượng, để khóa tạm khi sai quá nhiều lần. `subject` không bao giờ chứa email hay IP dạng gốc.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `subject` | text | đối tượng đếm, duy nhất; không chứa email hay IP dạng gốc |
+| `failure_count` | integer | số lần thử sai liên tiếp, không âm (CHECK) |
+| `last_failed_at` | timestamptz | lần thử sai gần nhất |
+| `locked_until` | timestamptz null | hết khóa tạm; null khi không khóa |
+| `created_at`, `updated_at` | timestamptz | |
