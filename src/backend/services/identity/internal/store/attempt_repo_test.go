@@ -45,6 +45,17 @@ func đếmBigint(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int
 	return n
 }
 
+// đếmFailure trả failure_count của một dòng theo subject; 0 khi chưa có dòng.
+func đếmFailure(t *testing.T, pool *pgxpool.Pool, subject string) int {
+	t.Helper()
+	var n int
+	err := pool.QueryRow(context.Background(), `SELECT COALESCE((SELECT failure_count FROM attempt_limit WHERE subject = $1), 0)`, subject).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func wantTooMany(t *testing.T, err error, maxWait time.Duration) {
 	t.Helper()
 	var ae *apperr.Error
@@ -103,9 +114,6 @@ func TestAttemptWindowResetsCount(t *testing.T) {
 	failNTimes(t, u, lim, now, 4, subj)
 	// Cách lần sai cuối hơn 1 giờ: đếm lại từ 1, cần thêm 4 lần nữa mới khóa.
 	failNTimes(t, u, lim, now.Add(domain.AttemptWindow+time.Second), 1, subj)
-	attemptDo(t, u, func(_ context.Context) error {
-		return nil
-	})
 	later := now.Add(domain.AttemptWindow + time.Second)
 	attemptDo(t, u, func(ctx context.Context) error {
 		if err := lim.Check(ctx, later, subj); err != nil {
@@ -122,7 +130,7 @@ func TestAttemptWindowResetsCount(t *testing.T) {
 }
 
 func TestAttemptParallelFail(t *testing.T) {
-	_, u := attemptSetup(t)
+	pool, u := attemptSetup(t)
 	lim := store.NewAttemptRepo()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -149,7 +157,10 @@ func TestAttemptParallelFail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Đếm đúng 10: quá ngưỡng 5 thì Check chặn, và 10 lần sai đặt khóa gấp đôi.
+	// Đếm đúng 10 trong bảng; quá ngưỡng 5 thì Check chặn với khóa gấp đôi.
+	if got := đếmFailure(t, pool, subj.Key); got != 10 {
+		t.Fatalf("failure_count song song = %d, cần 10", got)
+	}
 	attemptDo(t, u, func(ctx context.Context) error {
 		wantTooMany(t, lim.Check(ctx, now, subj), 15*time.Minute)
 		return nil
@@ -163,6 +174,33 @@ func TestAttemptParallelFail(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// 5 lần Fail theo mật khẩu không được chặn theo địa chỉ dù cùng một chuỗi.
+func TestAttemptSubjectKindsSeparate(t *testing.T) {
+	pool, u := attemptSetup(t)
+	lim := store.NewAttemptRepo()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ip := "203.0.113.9"
+
+	failNTimes(t, u, lim, now, 5, app.PasswordSubject(ip))
+	attemptDo(t, u, func(ctx context.Context) error {
+		if err := lim.Check(ctx, now, app.AddressSubject(ip)); err != nil {
+			t.Errorf("AddressSubject cùng chuỗi không được kế thừa khóa mật khẩu: %v", err)
+			return err
+		}
+		wantTooMany(t, lim.Check(ctx, now, app.PasswordSubject(ip)), time.Minute)
+		return nil
+	})
+	// updated_at của dòng bị khóa phải bằng thời điểm Fail truyền vào.
+	var updated time.Time
+	if err := pool.QueryRow(ctx, `SELECT updated_at FROM attempt_limit WHERE subject = $1`, app.PasswordSubject(ip).Key).Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if !updated.UTC().Equal(now) {
+		t.Errorf("updated_at sau Fail = %v, cần %v", updated.UTC(), now)
+	}
 }
 
 func TestAttemptReset(t *testing.T) {
@@ -233,49 +271,72 @@ func TestAttemptContainsNoPlainIdentifiers(t *testing.T) {
 			t.Errorf("bảng chứa %q dạng gốc", plain)
 		}
 	}
-	// Hai loại đầu băm SHA-256 giá trị: khóa đúng SHA-256 hex.
+	// Hai loại đầu băm SHA-256 giá trị với tiền tố loại ngoài phần băm.
 	for _, want := range []string{
-		fmt.Sprintf("%x", sha256.Sum256([]byte(email))),
-		fmt.Sprintf("%x", sha256.Sum256([]byte(ip))),
+		"password:" + fmt.Sprintf("%x", sha256.Sum256([]byte(email))),
+		"address:" + fmt.Sprintf("%x", sha256.Sum256([]byte(ip))),
 	} {
 		if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, want); n != 1 {
 			t.Errorf("thiếu dòng khóa %s", want)
 		}
 	}
-	// MFA subject: Key là id tài khoản, không băm.
+	// MFA subject: Key là "mfa:" cộng id tài khoản, không băm.
 	id := uuid.NewV7()
 	attemptDo(t, u, func(ctx context.Context) error {
 		return lim.Fail(ctx, now, app.MFASubject(id))
 	})
-	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, id.String()); n != 1 {
-		t.Errorf("MFA subject phải dùng id tài khoản làm Key")
+	if n := đếmBigint(t, pool, `SELECT count(*) FROM attempt_limit WHERE subject = $1`, "mfa:"+id.String()); n != 1 {
+		t.Errorf("MFA subject phải dùng mfa:<id tài khoản> làm Key")
 	}
 }
 
 func TestAttemptMultiSubjectOrderAndDedup(t *testing.T) {
-	_, u := attemptSetup(t)
+	pool, u := attemptSetup(t)
 	lim := store.NewAttemptRepo()
+	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	a := app.PasswordSubject("a1@minibox.vn")
 	b := app.AddressSubject("198.51.100.9")
 
-	// Nhiều subject cùng Fail một câu và bộ thứ hai đối tác thứ tự lại vẫn đạt.
-	failNTimes(t, u, lim, now, 3, a, b)
-	attemptDo(t, u, func(ctx context.Context) error {
-		return lim.Fail(ctx, now, b, a)
-	})
-	attemptDo(t, u, func(ctx context.Context) error {
-		if err := lim.Check(ctx, now, a); err != nil {
-			t.Errorf("a mới 4 lần sai: %v", err)
-			return err
+	// Song song Fail(a, b) và Fail(b, a): không lỗi, đếm đúng mỗi đối tượng.
+	const n = 6
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			subs := []app.AttemptSubject{a, b}
+			if i%2 == 1 {
+				subs = []app.AttemptSubject{b, a}
+			}
+			errs[i] = u.Do(ctx, func(ctx context.Context) error {
+				return lim.Fail(ctx, now, subs...)
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-	failNTimes(t, u, lim, now, 1, a)
+	}
+	if got := đếmFailure(t, pool, a.Key); got != n {
+		t.Fatalf("a sau %d lần Fail song song = %d, cần %d", n, got, n)
+	}
+	if got := đếmFailure(t, pool, b.Key); got != n {
+		t.Fatalf("b sau %d lần Fail song song = %d, cần %d", n, got, n)
+	}
+	// Fail(a, a) chỉ tính 1 lần.
 	attemptDo(t, u, func(ctx context.Context) error {
-		wantTooMany(t, lim.Check(ctx, now, a), time.Minute)
-		return nil
+		return lim.Fail(ctx, now, a, a)
 	})
+	if got := đếmFailure(t, pool, a.Key); got != n+1 {
+		t.Fatalf("Fail(a, a) = %d, cần %d", got, n+1)
+	}
 }
 
 func randString(t *testing.T) string {

@@ -1,9 +1,6 @@
 -- name: GetAttemptForUpdate :one
 SELECT * FROM attempt_limit WHERE subject = $1 FOR UPDATE;
 
--- name: GetAttempt :one
-SELECT * FROM attempt_limit WHERE subject = $1;
-
 -- name: UpsertAttemptFailure :one
 INSERT INTO attempt_limit AS al (id, subject, failure_count, last_failed_at, locked_until, created_at, updated_at)
 VALUES ($1, $2, 1, $3, NULL, $3, $3)
@@ -15,7 +12,7 @@ ON CONFLICT (subject) DO UPDATE SET
 RETURNING failure_count;
 
 -- name: SetAttemptLockedUntil :exec
-UPDATE attempt_limit SET locked_until = $2, updated_at = $2 WHERE subject = $1;
+UPDATE attempt_limit SET locked_until = $2, updated_at = $3 WHERE subject = $1;
 
 -- name: DeleteAttempt :exec
 DELETE FROM attempt_limit WHERE subject = $1;

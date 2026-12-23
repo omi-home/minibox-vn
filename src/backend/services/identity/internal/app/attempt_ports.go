@@ -14,28 +14,29 @@ import (
 // AttemptSubject là đối tượng đếm lần thử sai: Key là khóa đã băm lưu vào
 // attempt_limit, Threshold là số lần sai liên tiếp thì khóa tạm.
 type AttemptSubject struct {
-	// Key là khóa đối tượng đã băm; bảng không chứa email hay IP dạng gốc.
+	// Key là khóa đối tượng dạng "<loại>:<băm>"; bảng không chứa email hay IP
+	// dạng gốc.
 	Key string
 	// Threshold là ngưỡng khóa tạm trong cửa sổ một giờ.
 	Threshold int
 }
 
 // PasswordSubject tạo đối tượng đếm theo định danh đăng nhập đã chuẩn hóa,
-// băm SHA-256 của giá trị làm Key.
+// Key là "password:" cộng băm SHA-256 của giá trị.
 func PasswordSubject(identifier string) AttemptSubject {
-	return AttemptSubject{Key: hex.EncodeToString(domain.HashSecret(identifier)), Threshold: domain.AccountThreshold}
+	return AttemptSubject{Key: "password:" + hex.EncodeToString(domain.HashSecret(identifier)), Threshold: domain.AccountThreshold}
 }
 
-// AddressSubject tạo đối tượng đếm theo địa chỉ IP, băm SHA-256 của giá trị
-// làm Key.
+// AddressSubject tạo đối tượng đếm theo địa chỉ IP, Key là "address:" cộng
+// băm SHA-256 của giá trị.
 func AddressSubject(ip string) AttemptSubject {
-	return AttemptSubject{Key: hex.EncodeToString(domain.HashSecret(ip)), Threshold: domain.AddressThreshold}
+	return AttemptSubject{Key: "address:" + hex.EncodeToString(domain.HashSecret(ip)), Threshold: domain.AddressThreshold}
 }
 
-// MFASubject tạo đối tượng đếm theo tài khoản cho mã MFA, Key là id tài khoản
-// dạng chuỗi.
+// MFASubject tạo đối tượng đếm theo tài khoản cho mã MFA, Key là
+// "mfa:" cộng id tài khoản.
 func MFASubject(accountID uuid.UUID) AttemptSubject {
-	return AttemptSubject{Key: accountID.String(), Threshold: domain.AccountThreshold}
+	return AttemptSubject{Key: "mfa:" + accountID.String(), Threshold: domain.AccountThreshold}
 }
 
 // AttemptLimiter đếm lần thử sai và khóa tạm. Mọi method chạy trong

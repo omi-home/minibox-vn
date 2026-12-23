@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,7 +48,7 @@ func (r *AttemptRepo) Fail(ctx context.Context, now time.Time, subjects ...app.A
 		if d := domain.LockDuration(int(count), s.Threshold); d > 0 {
 			locked := now.Add(d)
 			if err := q.SetAttemptLockedUntil(ctx, db.SetAttemptLockedUntilParams{
-				Subject: s.Key, LockedUntil: ts(locked),
+				Subject: s.Key, LockedUntil: ts(locked), UpdatedAt: ts(now),
 			}); err != nil {
 				return mapErr(err)
 			}
@@ -88,26 +89,10 @@ func (r *AttemptRepo) lockWait(ctx context.Context, now time.Time, subjects ...a
 	return wait, nil
 }
 
-// sortedSubjects sắp xếp theo Key và bỏ trùng để xử lý nhiều đối tượng theo
-// thứ tự khóa cố định, tránh deadlock.
+// sortedSubjects sắp xếp theo Key và bỏ trùng Key để xử lý nhiều đối tượng
+// theo thứ tự khóa cố định, tránh deadlock.
 func sortedSubjects(subjects []app.AttemptSubject) []app.AttemptSubject {
 	out := slices.Clone(subjects)
-	slices.SortFunc(out, func(a, b app.AttemptSubject) int {
-		switch {
-		case a.Key < b.Key:
-			return -1
-		case a.Key > b.Key:
-			return 1
-		default:
-			return 0
-		}
-	})
-	deduped := out[:0]
-	for i, s := range out {
-		if i > 0 && s.Key == out[i-1].Key {
-			continue
-		}
-		deduped = append(deduped, s)
-	}
-	return deduped
+	slices.SortFunc(out, func(a, b app.AttemptSubject) int { return strings.Compare(a.Key, b.Key) })
+	return slices.CompactFunc(out, func(a, b app.AttemptSubject) bool { return a.Key == b.Key })
 }

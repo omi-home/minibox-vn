@@ -43,25 +43,6 @@ func (q *Queries) DeleteExpiredAttempts(ctx context.Context, arg DeleteExpiredAt
 	return err
 }
 
-const getAttempt = `-- name: GetAttempt :one
-SELECT id, subject, failure_count, last_failed_at, locked_until, created_at, updated_at FROM attempt_limit WHERE subject = $1
-`
-
-func (q *Queries) GetAttempt(ctx context.Context, subject string) (AttemptLimit, error) {
-	row := q.db.QueryRow(ctx, getAttempt, subject)
-	var i AttemptLimit
-	err := row.Scan(
-		&i.ID,
-		&i.Subject,
-		&i.FailureCount,
-		&i.LastFailedAt,
-		&i.LockedUntil,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getAttemptForUpdate = `-- name: GetAttemptForUpdate :one
 SELECT id, subject, failure_count, last_failed_at, locked_until, created_at, updated_at FROM attempt_limit WHERE subject = $1 FOR UPDATE
 `
@@ -82,16 +63,17 @@ func (q *Queries) GetAttemptForUpdate(ctx context.Context, subject string) (Atte
 }
 
 const setAttemptLockedUntil = `-- name: SetAttemptLockedUntil :exec
-UPDATE attempt_limit SET locked_until = $2, updated_at = $2 WHERE subject = $1
+UPDATE attempt_limit SET locked_until = $2, updated_at = $3 WHERE subject = $1
 `
 
 type SetAttemptLockedUntilParams struct {
 	Subject     string
 	LockedUntil pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 func (q *Queries) SetAttemptLockedUntil(ctx context.Context, arg SetAttemptLockedUntilParams) error {
-	_, err := q.db.Exec(ctx, setAttemptLockedUntil, arg.Subject, arg.LockedUntil)
+	_, err := q.db.Exec(ctx, setAttemptLockedUntil, arg.Subject, arg.LockedUntil, arg.UpdatedAt)
 	return err
 }
 
