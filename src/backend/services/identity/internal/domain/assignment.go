@@ -1,0 +1,135 @@
+package domain
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Assignment là một lần giao vai trò cho nhân viên kèm phạm vi áp dụng; không
+// có mã phạm vi nào nghĩa là toàn hệ thống.
+type Assignment struct {
+	// RoleCode là mã của vai trò được giao.
+	RoleCode string
+	// Farms là các mã trang trại giới hạn phạm vi; rỗng là toàn hệ thống.
+	Farms []string
+	// Warehouses là các mã kho giới hạn phạm vi; rỗng là toàn hệ thống.
+	Warehouses []string
+}
+
+// Grant là một phân công kèm tên và tập quyền của vai trò, dùng khi hiển thị
+// và khi tính quyền hiệu lực.
+type Grant struct {
+	Assignment
+	// RoleName là tên hiển thị của vai trò.
+	RoleName string
+	// Permissions là tập mã quyền của vai trò.
+	Permissions []string
+}
+
+// scopeCodePattern là mẫu mã phạm vi (trang trại hoặc kho).
+var scopeCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// maxScopeCodes là số mã phạm vi tối đa trong một phân công.
+const maxScopeCodes = 50
+
+// ValidateAssignments kiểm tra tập phân công: không trùng vai trò, mỗi mã
+// phạm vi khớp ^[a-z0-9][a-z0-9-]{0,39}$ và không quá 50 mã mỗi phân công,
+// vai trò Chủ shop không giới hạn phạm vi. Vi phạm trả ErrAssignmentInvalid.
+func ValidateAssignments(assignments []Assignment) error {
+	seen := make(map[string]bool, len(assignments))
+	for _, a := range assignments {
+		if seen[a.RoleCode] {
+			return ErrAssignmentInvalid
+		}
+		seen[a.RoleCode] = true
+		if a.RoleCode == OwnerRole && (len(a.Farms) > 0 || len(a.Warehouses) > 0) {
+			return ErrAssignmentInvalid
+		}
+		if len(a.Farms)+len(a.Warehouses) > maxScopeCodes {
+			return ErrAssignmentInvalid
+		}
+		for _, code := range a.Farms {
+			if !scopeCodePattern.MatchString(code) {
+				return ErrAssignmentInvalid
+			}
+		}
+		for _, code := range a.Warehouses {
+			if !scopeCodePattern.MatchString(code) {
+				return ErrAssignmentInvalid
+			}
+		}
+	}
+	return nil
+}
+
+// EffectivePermissions gộp quyền của các phân công theo phạm vi: không giới
+// hạn ở khóa "*", từng kho ở "wh:<mã>", từng trang trại ở "farm:<mã>". Quyền
+// ở mỗi khóa được gộp trùng và sắp theo danh mục Permissions().
+func EffectivePermissions(grants []Grant) map[string][]string {
+	out := make(map[string][]string)
+	seen := make(map[string]map[string]bool)
+	add := func(scope string, permissions []string) {
+		if _, ok := seen[scope]; !ok {
+			seen[scope] = make(map[string]bool)
+		}
+		for _, code := range permissions {
+			if !seen[scope][code] {
+				seen[scope][code] = true
+				out[scope] = append(out[scope], code)
+			}
+		}
+	}
+	for _, g := range grants {
+		if len(g.Farms) == 0 && len(g.Warehouses) == 0 {
+			add("*", g.Permissions)
+			continue
+		}
+		for _, code := range g.Farms {
+			add("farm:"+code, g.Permissions)
+		}
+		for _, code := range g.Warehouses {
+			add("wh:"+code, g.Permissions)
+		}
+	}
+	for scope := range out {
+		out[scope] = orderPermissions(out[scope])
+	}
+	return out
+}
+
+// Covers báo cáo actor có đủ mọi quyền trong permissions ở phạm vi toàn hệ
+// thống ("*") hay không; quyền chỉ có ở phạm vi giới hạn không bao giờ đạt.
+func Covers(actor map[string][]string, permissions []string) bool {
+	global := make(map[string]bool, len(actor["*"]))
+	for _, code := range actor["*"] {
+		global[code] = true
+	}
+	for _, code := range permissions {
+		if !global[code] {
+			return false
+		}
+	}
+	return true
+}
+
+// IsOwner báo cáo trong grants có phân công Chủ shop không giới hạn phạm vi
+// hay không.
+func IsOwner(grants []Grant) bool {
+	for _, g := range grants {
+		if g.RoleCode == OwnerRole && len(g.Farms) == 0 && len(g.Warehouses) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Label là nhãn phân công gồm tên vai trò và phạm vi, ví dụ "Nhân viên kho:
+// kho-hn, kho-hcm" hoặc "Chủ shop: Toàn hệ thống". Mã trang trại đứng trước
+// mã kho, giữ thứ tự giá trị đã lưu.
+func (g Grant) Label() string {
+	scope := "Toàn hệ thống"
+	if len(g.Farms) > 0 || len(g.Warehouses) > 0 {
+		scope = strings.Join(append(append([]string(nil), g.Farms...), g.Warehouses...), ", ")
+	}
+	return g.RoleName + ": " + scope
+}

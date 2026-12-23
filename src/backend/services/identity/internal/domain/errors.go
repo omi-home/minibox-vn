@@ -24,6 +24,12 @@ var (
 	ErrPermissionUnknown = apperr.New(apperr.Validation, "permission_unknown", "Mã quyền không có trong danh mục.")
 	// ErrPrivilegeExceeded báo người thực hiện không có quyền bằng quyền được cấp.
 	ErrPrivilegeExceeded = apperr.New(apperr.Forbidden, "privilege_exceeded", "Bạn không có đủ quyền để thực hiện thao tác này.")
+	// ErrAssignmentInvalid báo phân công trùng vai trò, mã phạm vi không hợp
+	// lệ, quá số mã phạm vi, hoặc Chủ shop bị giới hạn phạm vi.
+	ErrAssignmentInvalid = apperr.New(apperr.Validation, "assignment_invalid", "Phân công vai trò không hợp lệ.")
+	// ErrLastOwner báo không được khóa hoặc gỡ quyền của chủ shop cuối cùng
+	// còn hoạt động.
+	ErrLastOwner = apperr.New(apperr.Conflict, "last_owner", "Không thể bỏ chủ shop cuối cùng còn hoạt động.")
 	// ErrTooManyAttempts báo đã thử sai quá nhiều lần; xem RetryAfter của
 	// TooManyAttempts để biết thời gian chờ trước khi thử lại.
 	ErrTooManyAttempts = apperr.New(apperr.TooManyRequests, "too_many_attempts", "Thử quá nhiều lần, vui lòng thử lại sau.")
