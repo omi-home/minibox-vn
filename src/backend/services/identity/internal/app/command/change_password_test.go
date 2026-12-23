@@ -92,6 +92,33 @@ func (e *changePWEnv) byID(t *testing.T, id uuid.UUID) *domain.Account {
 	return acc
 }
 
+// changeHookHasher bọc Argon2 thật và chạy hook đúng một lần ở lần Hash đầu tiên
+// (tức giữa pha kiểm phiên và pha ghi nhận của ChangePassword), để chèn một việc
+// xen vào giữa hai pha. Hash/Verify thật vẫn được dùng.
+type changeHookHasher struct {
+	inner  *store.Argon2Hasher
+	hook   func()
+	hooked bool
+}
+
+func (h *changeHookHasher) Hash(ctx context.Context, password string) (string, error) {
+	if h.hook != nil && !h.hooked {
+		h.hooked = true
+		h.hook()
+	}
+	return h.inner.Hash(ctx, password)
+}
+
+func (h *changeHookHasher) Verify(ctx context.Context, hash, password string) (bool, bool, error) {
+	return h.inner.Verify(ctx, hash, password)
+}
+
+// changeWithHasher tạo ChangePassword với hasher cho trước trên cùng DB.
+func (e *changePWEnv) changeWithHasher(hasher app.PasswordHasher) *command.ChangePassword {
+	return command.NewChangePassword(e.u, store.NewAccountRepo(e.pool), store.NewSessionRepo(e.pool),
+		hasher, store.NewAttemptRepo(), audit.Writer{}, e.clock)
+}
+
 // passwordSubject là bộ đếm mật khẩu dùng chung của Login cho tài khoản với email đã chuẩn hóa.
 func (e *changePWEnv) passwordFailures(t *testing.T, emailNormalized string) int {
 	t.Helper()
@@ -362,9 +389,9 @@ func TestChangePasswordOtherAccountsTokenIsSessionExpired(t *testing.T) {
 	}
 }
 
-// TestChangePasswordCasesKiểm thêm các trường hợp biên không nằm trong mô tả gốc:
-// phiên đã dùng lại/thu hồi/hết nhàn rỗi và tài khoản không đăng nhập được trả session_expired,
-// với mẫu input hợp lệ khác.
+// TestChangePasswordUnusableSessionIsSessionExpired kiểm thêm các trường hợp
+// biên không nằm trong mô tả gốc: phiên đã dùng lại/thu hồi/hết nhàn rỗi và
+// tài khoản không đăng nhập được trả session_expired, với mẫu input hợp lệ khác.
 func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 	ctx := context.Background()
 
@@ -431,4 +458,128 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 			t.Fatal("AccountID lạ không được thu hồi phiên")
 		}
 	})
+}
+
+// TestChangePasswordSessionRevokedBetweenPhases kiểm phiên hiện tại bị thu hồi
+// giữa hai pha (sau Reserve/Verify, trước ghi nhận) thì pha ghi nhận trả
+// session_expired, mật khẩu không đổi và không ghi nhật ký.
+func TestChangePasswordSessionRevokedBetweenPhases(t *testing.T) {
+	e := newChangePWEnv(t)
+	ctx := context.Background()
+	oldHash := e.hash(t, changeOldPassword)
+	token, s := e.signInWithHash(t, domain.StatusActive, oldHash)
+
+	hooked := &changeHookHasher{
+		inner: store.NewArgon2Hasher(),
+		hook: func() {
+			if err := e.logout.Handle(context.Background(), token); err != nil {
+				t.Errorf("logout xen: %v", err)
+			}
+		},
+	}
+	err := e.changeWithHasher(hooked).Handle(ctx, command.ChangePasswordInput{
+		AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
+	})
+	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	if got := e.byID(t, s.AccountID()); got.PasswordHash() != oldHash {
+		t.Fatal("phiên bị thu hồi vẫn đổi mật khẩu")
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'password_changed'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("phiên bị thu hồi vẫn ghi %d dòng password_changed", n)
+	}
+}
+
+// TestChangePasswordTokenRotatedBetweenPhases kiểm refresh token bị xoay
+// (token cũ thành used) giữa hai pha thì pha ghi nhận trả session_expired
+// và mật khẩu không đổi.
+func TestChangePasswordTokenRotatedBetweenPhases(t *testing.T) {
+	e := newChangePWEnv(t)
+	ctx := context.Background()
+	oldHash := e.hash(t, changeOldPassword)
+	token, s := e.signInWithHash(t, domain.StatusActive, oldHash)
+
+	hooked := &changeHookHasher{
+		inner: store.NewArgon2Hasher(),
+		hook: func() {
+			if _, err := e.refresh.Handle(context.Background(), token); err != nil {
+				t.Errorf("refresh xen: %v", err)
+			}
+		},
+	}
+	err := e.changeWithHasher(hooked).Handle(ctx, command.ChangePasswordInput{
+		AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
+	})
+	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	if got := e.byID(t, s.AccountID()); got.PasswordHash() != oldHash {
+		t.Fatal("token đã xoáy vẫn đổi mật khẩu")
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'password_changed'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("token đã xoay vẫn ghi %d dòng password_changed", n)
+	}
+}
+
+// TestChangePasswordParallelLoginLeavesNoLiveSession kiểm Login bằng mật khẩu
+// cũ xen giữa hai pha: lượt đăng nhập chạy xong trước pha ghi nhận thì phiên
+// mới của nó bị RevokeAll thu hồi, chỉ còn phiên hiện tại sống.
+func TestChangePasswordParallelLoginLeavesNoLiveSession(t *testing.T) {
+	e := newChangePWEnv(t)
+	ctx := context.Background()
+	oldHash := e.hash(t, changeOldPassword)
+	token, s := e.signInWithHash(t, domain.StatusActive, oldHash)
+	var email string
+	if err := e.pool.QueryRow(ctx, `SELECT email_normalized FROM account WHERE id = $1`, s.AccountID()).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	before := sessionsCountIfAliveQuery(t, e)
+
+	var loginRefresh string
+	hooked := &changeHookHasher{
+		inner: store.NewArgon2Hasher(),
+		hook: func() {
+			toks, err := e.login.Handle(context.Background(), command.LoginInput{Identifier: email, Password: changeOldPassword})
+			if err != nil {
+				t.Errorf("login xen: %v", err)
+				return
+			}
+			loginRefresh = toks.RefreshToken
+		},
+	}
+	if err := e.changeWithHasher(hooked).Handle(ctx, command.ChangePasswordInput{
+		AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
+	}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if loginRefresh == "" {
+		t.Fatal("login xen không mở được phiên")
+	}
+	// Đếm phiên sống: phiên hiện tại còn, phiên xen bị thu hồi, không còn phiên khác sống.
+	if got := sessionsCountIfAliveQuery(t, e); got != before {
+		t.Fatalf("số phiên sống = %d, muốn %d (chỉ phiên hiện tại)", got, before)
+	}
+	if e.revoked(t, s) {
+		t.Fatal("phiên hiện tại bị thu hồi")
+	}
+	// Phiên của login xen phải đã bị thu hồi: refresh bằng nó trả session_expired.
+	if _, err := e.refresh.Handle(ctx, loginRefresh); err == nil {
+		t.Fatal("phiên login xen còn dùng được sau khi đổi mật khẩu")
+	}
+}
+
+// sessionsCountIfAliveQuery đếm phiên chưa thu hồi thuộc tài khoản bất kỳ của env.
+func sessionsCountIfAliveQuery(t *testing.T, e *changePWEnv) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM refresh_session WHERE revoked_at IS NULL`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

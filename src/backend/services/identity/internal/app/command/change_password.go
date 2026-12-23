@@ -46,20 +46,22 @@ func NewChangePassword(tx app.Transactor, accounts app.AccountRepository, sessio
 		limiter: limiter, auditor: auditor, clock: clock}
 }
 
-// Handle kiểm tra mật khẩu hiện tại rồi đổi sang mật khẩu mới trong một transaction ghi nhận.
+// Handle kiểm tra mật khẩu hiện tại rồi đổi sang mật khẩu mới.
 //
 // Mật khẩu mới yếu trả lỗi của domain.CheckPassword trước. Refresh token lạ,
 // đã dùng, phiên hết hạn hoặc nhàn rỗi, phiên của tài khoản khác và tài khoản không đăng nhập
-// được trả domain.ErrSessionExpired trước khi Reserve và so mật khẩu. Mật khẩu hiện tại sai trả
+// được trả domain.ErrSessionExpired (kiểm lại ở pha ghi nhận). Mật khẩu hiện tại sai trả
 // ErrCurrentPasswordInvalid và được đếm vào bộ đếm mật khẩu dùng chung với đăng nhập
 // (app.PasswordSubject của email đã chuẩn hóa của tài khoản); mật khẩu đúng thì bộ đếm được Reset.
 //
 // Băm mật khẩu mới và so mật khẩu hiện tại chạy ngoài transaction để không giữ kết nối DB
-// trong lúc Argon2 chạy; Reserve chạy trước khi so mật khẩu. Hash được đổi bằng khóa lạc quan
-// (accounts.Update theo version): vẫn phải đọc lại đúng hash đã kiểm trong transaction ghi nhận.
-// Lưu tài khoản trước rồi mới RevokeAll mọi phiên khác, để lượt đăng nhập hay đăng ký MFA
-// chạy song song không bỏ sót phiên nào. Ghi password_changed cùng transaction; nhật ký không
-// chứa mật khẩu.
+// trong lúc Argon2 chạy; Reserve chạy trước khi so mật khẩu. Pha ghi nhận khóa tài khoản
+// trước rồi mới khóa phiên hiện tại — thứ tự này tránh vòng chờ với các luồng quản trị và
+// Login.openSession vốn khóa tài khoản trước; ConfirmMFA/VerifyMFA không khóa dòng tài
+// khoản và dùng bộ đếm mfa:<id> nên không tạo vòng với chúng. Đọc lại đúng hash và
+// CanSignIn trên bản vừa khóa, kiểm lại used/liveness/AccountID của phiên, rồi Update tài
+// khoản trước, RevokeAll mọi phiên khác, Reset bộ đếm và ghi password_changed cùng
+// transaction; nhật ký không chứa mật khẩu.
 func (c *ChangePassword) Handle(ctx context.Context, in ChangePasswordInput) error {
 	if err := domain.CheckPassword(in.New); err != nil {
 		return err
@@ -120,7 +122,8 @@ func (c *ChangePassword) Handle(ctx context.Context, in ChangePasswordInput) err
 
 	return c.tx.Do(ctx, func(ctx context.Context) error {
 		now := c.clock.Now()
-		a, err := c.accounts.ByID(ctx, accountID)
+		// Khóa tài khoản trước rồi mới khóa phiên: thứ tự như quản trị và Login.openSession.
+		a, err := c.accounts.ForUpdate(ctx, accountID)
 		if err != nil {
 			return err
 		}
@@ -131,16 +134,30 @@ func (c *ChangePassword) Handle(ctx context.Context, in ChangePasswordInput) err
 			// Mật khẩu đã đổi ở nơi khác trong lúc băm: không ghi đè, coi như sai mật khẩu hiện tại.
 			return ErrCurrentPasswordInvalid
 		}
+		s, used, err := lockSession(ctx, c.sessions, domain.HashSecret(in.RefreshToken))
+		if err != nil {
+			return err
+		}
+		if used {
+			return domain.ErrSessionExpired
+		}
+		// Chỉ đổi bản trong bộ nhớ để hỏi miền về phiên còn dùng được; không lưu lại.
+		if err := s.Refresh(now); err != nil {
+			return err
+		}
+		if s.AccountID() != accountID || s.ID() != sessionID {
+			return domain.ErrSessionExpired
+		}
 		a.SetPasswordHash(newHash, now)
 		// Lưu tài khoản trước rồi mới thu hồi phiên để không phiên nào chạy song song sót lại.
 		if err := c.accounts.Update(ctx, a); err != nil {
 			return err
 		}
-		if err := c.limiter.Reset(ctx, app.PasswordSubject(a.EmailNormalized())); err != nil {
-			return err
-		}
 		except := sessionID
 		if err := c.sessions.RevokeAll(ctx, accountID, &except, now); err != nil {
+			return err
+		}
+		if err := c.limiter.Reset(ctx, app.PasswordSubject(a.EmailNormalized())); err != nil {
 			return err
 		}
 		self := audit.Party{Kind: "account", ID: a.ID(), Name: a.DisplayName()}
