@@ -32,14 +32,13 @@ var testKey = []byte("0123456789abcdef0123456789abcdef")
 
 // fakeIdentity là identity giả qua HTTP thật; mỗi route trả theo hàm cấu hình được.
 type fakeIdentity struct {
-	t             *testing.T
-	srv           *httptest.Server
-	mu            sync.Mutex
-	calls         map[string]int
-	traces        []string
-	addresses     []string
-	seenAddresses bool
-	routes        map[string]func(w http.ResponseWriter, r *http.Request)
+	t            *testing.T
+	srv          *httptest.Server
+	mu           sync.Mutex
+	calls        map[string]int
+	traces       []string
+	loginAddress []string
+	routes       map[string]func(w http.ResponseWriter, r *http.Request)
 }
 
 func newFakeIdentity(t *testing.T) *fakeIdentity {
@@ -64,10 +63,9 @@ func newFakeIdentity(t *testing.T) *fakeIdentity {
 		f.mu.Lock()
 		f.calls[key]++
 		f.traces = append(f.traces, r.Header.Get("traceparent"))
-		if _, seen := r.Header["X-Client-Address"]; seen {
-			f.seenAddresses = true
+		if key == "POST /auth/login" {
+			f.loginAddress = r.Header.Values("X-Client-Address")
 		}
-		f.addresses = append(f.addresses, r.Header.Get("X-Client-Address"))
 		h := f.routes[key]
 		f.mu.Unlock()
 		if h == nil {
@@ -102,15 +100,11 @@ func (f *fakeIdentity) count(route string) int {
 	return f.calls[route]
 }
 
-// loginAddress trả X-Client-Address của lần gọi login đầu và cho biết
-// header có xuất hiện không.
-func (f *fakeIdentity) loginAddress() (string, bool) {
+// clientAddress trả các giá trị X-Client-Address của lần gọi login.
+func (f *fakeIdentity) clientAddress() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.addresses) == 0 {
-		return "", false
-	}
-	return f.addresses[0], f.seenAddresses
+	return f.loginAddress
 }
 
 func tokenPairHandler(at, rt string) func(http.ResponseWriter, *http.Request) {
@@ -564,25 +558,24 @@ func TestKeepsIdentityErrorCodes(t *testing.T) {
 // từ X-Forwarded-For tới identity; địa chỉ hỏng thì không gửi header.
 func TestLoginSendsClientAddress(t *testing.T) {
 	cases := []struct {
-		name       string
-		edit       func(*http.Request)
-		want       string
-		wantHeader bool
+		name string
+		edit func(*http.Request)
+		want []string
 	}{
 		{
 			"phần tử cuối của X-Forwarded-For",
 			func(r *http.Request) { r.Header.Set("X-Forwarded-For", "1.1.1.1, 10.0.0.5") },
-			"10.0.0.5", true,
+			[]string{"10.0.0.5"},
 		},
 		{
 			"không có X-Forwarded-For lấy RemoteAddr",
 			func(r *http.Request) { r.RemoteAddr = "203.0.113.7:54321" },
-			"203.0.113.7", true,
+			[]string{"203.0.113.7"},
 		},
 		{
 			"giá trị hỏng không gửi header",
 			func(r *http.Request) { r.Header.Set("X-Forwarded-For", "không-phải-ip") },
-			"", false,
+			nil,
 		},
 	}
 	for _, tc := range cases {
@@ -592,9 +585,9 @@ func TestLoginSendsClientAddress(t *testing.T) {
 			if res.StatusCode != http.StatusNoContent {
 				t.Fatalf("status = %d; body %s", res.StatusCode, readBody(t, res))
 			}
-			got, seen := e.f.loginAddress()
-			if got != tc.want || seen != tc.wantHeader {
-				t.Errorf("X-Client-Address tới identity = %q (có header %v), muốn %q (có header %v)", got, seen, tc.want, tc.wantHeader)
+			got := e.f.clientAddress()
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("X-Client-Address tới identity = %q, muốn %q", got, tc.want)
 			}
 		})
 	}
