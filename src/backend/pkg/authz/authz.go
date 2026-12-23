@@ -3,6 +3,7 @@ package authz
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"minibox/pkg/apperr"
@@ -30,7 +31,7 @@ func MFA(ctx context.Context) error {
 	if !ok {
 		return errUnauthorized
 	}
-	if u.Kind != "customer" && !hasMethod(u, "mfa") {
+	if u.Kind != "customer" && !slices.Contains(u.AuthenticationMethods, "mfa") {
 		return errMFARequired
 	}
 	return nil
@@ -46,7 +47,7 @@ func Ensure(ctx context.Context, perm, scope string) error {
 		return err
 	}
 	u, _ := currentuser.From(ctx)
-	if hasPermission(u.Permissions[Global], perm) || hasPermission(u.Permissions[scope], perm) {
+	if slices.Contains(u.Permissions[Global], perm) || slices.Contains(u.Permissions[scope], perm) {
 		return nil
 	}
 	return errForbidden
@@ -61,26 +62,8 @@ func RecentMFA(ctx context.Context, now time.Time, maxAge time.Duration) error {
 	if !ok {
 		return errUnauthorized
 	}
-	if hasMethod(u, "mfa") && now.Sub(u.AuthenticatedAt) <= maxAge {
+	if slices.Contains(u.AuthenticationMethods, "mfa") && now.Sub(u.AuthenticatedAt) <= maxAge {
 		return nil
 	}
 	return errStepUp
-}
-
-func hasMethod(u currentuser.User, method string) bool {
-	for _, m := range u.AuthenticationMethods {
-		if m == method {
-			return true
-		}
-	}
-	return false
-}
-
-func hasPermission(permissions []string, perm string) bool {
-	for _, p := range permissions {
-		if p == perm {
-			return true
-		}
-	}
-	return false
 }
