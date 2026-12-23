@@ -1,6 +1,8 @@
 // Package apperr định nghĩa lỗi nghiệp vụ mà tầng api ánh xạ sang mã HTTP.
 package apperr
 
+import "time"
+
 // Kind là nhóm lỗi nghiệp vụ.
 type Kind int
 
@@ -20,6 +22,10 @@ const (
 	Gone
 	// Unavailable là dịch vụ tạm thời không dùng được.
 	Unavailable
+	// StepUpRequired là phiên cần xác thực lại gần đây trước khi làm thao tác này.
+	StepUpRequired
+	// TooManyRequests là đã thử quá nhiều lần; xem RetryAfter để biết thời gian chờ.
+	TooManyRequests
 )
 
 // Error là lỗi nghiệp vụ có mã ổn định để client xử lý.
@@ -30,6 +36,8 @@ type Error struct {
 	Kind Kind
 	// Detail là mô tả cho người đọc.
 	Detail string
+	// RetryAfter là thời gian chờ trước khi thử lại; 0 nghĩa là không có gợi ý.
+	RetryAfter time.Duration
 }
 
 // New tạo lỗi nghiệp vụ mới.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"minibox/pkg/apperr"
 )
@@ -28,5 +29,15 @@ func TestErrorString(t *testing.T) {
 	}
 	if apperr.New(apperr.Gone, "gone", "").Error() != "gone" {
 		t.Fatal("detail rỗng phải chỉ trả code")
+	}
+}
+
+func TestErrorRetryAfterField(t *testing.T) {
+	e := &apperr.Error{Code: "too_many_attempts", Kind: apperr.TooManyRequests, RetryAfter: 61 * time.Second}
+	if e.RetryAfter != 61*time.Second || e.Kind != apperr.TooManyRequests {
+		t.Fatalf("got %+v", e)
+	}
+	if apperr.StepUpRequired == apperr.TooManyRequests || apperr.StepUpRequired <= apperr.Unavailable {
+		t.Fatal("Kind mới phải nằm sau Unavailable và khác nhau")
 	}
 }

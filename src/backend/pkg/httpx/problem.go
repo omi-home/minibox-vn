@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"minibox/pkg/apperr"
 )
@@ -35,26 +37,38 @@ func statusOf(k apperr.Kind) int {
 		return http.StatusGone
 	case apperr.Unavailable:
 		return http.StatusServiceUnavailable
+	case apperr.StepUpRequired:
+		return http.StatusUnauthorized
+	case apperr.TooManyRequests:
+		return http.StatusTooManyRequests
 	}
 	return http.StatusInternalServerError
 }
 
 // WriteProblem ghi err thành application/problem+json. Lỗi apperr giữ mã và
-// detail; body vượt giới hạn thành 413; mọi lỗi khác thành 500 không lộ chi tiết.
+// detail, và ghi Retry-After (làm tròn lên giây) khi có RetryAfter; body vượt
+// giới hạn thành 413; mọi lỗi khác thành 500 không lộ chi tiết.
 func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 	p := problem{Status: http.StatusInternalServerError, Code: "internal_error"}
 	var ae *apperr.Error
 	var mbe *http.MaxBytesError
+	var retry time.Duration
 	switch {
 	case errors.As(err, &ae):
 		if s := statusOf(ae.Kind); s != http.StatusInternalServerError {
 			p.Status, p.Code, p.Detail = s, ae.Code, ae.Detail
+		}
+		if ae.RetryAfter > 0 {
+			retry = ae.RetryAfter
 		}
 	case errors.As(err, &mbe):
 		p.Status, p.Code = http.StatusRequestEntityTooLarge, "request_too_large"
 	}
 	p.Type = "urn:minibox:error:" + p.Code
 	p.Title = http.StatusText(p.Status)
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.FormatInt(int64((retry+time.Second-1)/time.Second), 10))
+	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p)

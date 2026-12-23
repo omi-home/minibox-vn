@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"minibox/pkg/apperr"
 )
@@ -51,5 +52,48 @@ func TestWriteProblemUnknownKindHidesDetail(t *testing.T) {
 	}
 	if rec.Code != 500 || p["code"] != "internal_error" || p["detail"] != nil || strings.Contains(rec.Body.String(), "leaky") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestWriteProblemStepUpKeepsCode(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteProblem(rec, httptest.NewRequest("GET", "/", nil), apperr.New(apperr.StepUpRequired, "step_up_required", "cần xác thực lại"))
+	var p map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 401 || p["code"] != "step_up_required" || p["type"] != "urn:minibox:error:step_up_required" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestWriteProblemRetryAfter(t *testing.T) {
+	cases := map[string]struct {
+		retry time.Duration
+		want  string
+	}{
+		"whole seconds":  {61 * time.Second, "61"},
+		"rounds up":      {61*time.Second + 300*time.Millisecond, "62"},
+		"sub-second":     {200 * time.Millisecond, "1"},
+		"none when zero": {0, ""},
+	}
+	for name, c := range cases {
+		rec := httptest.NewRecorder()
+		err := &apperr.Error{Code: "too_many_attempts", Kind: apperr.TooManyRequests, Detail: "thử lại sau", RetryAfter: c.retry}
+		WriteProblem(rec, httptest.NewRequest("GET", "/", nil), err)
+		if rec.Code != 429 {
+			t.Errorf("%s: status %d, want 429", name, rec.Code)
+		}
+		if got := rec.Header().Get("Retry-After"); got != c.want {
+			t.Errorf("%s: Retry-After %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestWriteProblemNoRetryAfterForOtherErrors(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteProblem(rec, httptest.NewRequest("GET", "/", nil), apperr.New(apperr.Conflict, "dup", "trùng"))
+	if _, ok := rec.Header()["Retry-After"]; ok {
+		t.Fatal("lỗi khác không được có Retry-After")
 	}
 }
