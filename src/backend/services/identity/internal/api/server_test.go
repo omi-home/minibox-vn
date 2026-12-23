@@ -33,6 +33,16 @@ import (
 	"minibox/services/identity/internal/store"
 )
 
+// mustTestCipher tạo SecretCipher test từ khóa cố định 32 byte.
+func mustTestCipher(t *testing.T) *store.SecretCipher {
+	t.Helper()
+	c, err := store.NewSecretCipher(bytes.Repeat([]byte{11}, 32))
+	if err != nil {
+		t.Fatalf("NewSecretCipher: %v", err)
+	}
+	return c
+}
+
 const (
 	issuer         = "https://identity.test"
 	ownerEmail     = "chu@minibox.vn"
@@ -123,7 +133,7 @@ func setup(t *testing.T) *env {
 		Login:    login,
 		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
 		Logout:   command.NewLogout(tx, sessions, clock),
-		Me:       query.NewMe(tx, accounts),
+		Me:       query.NewMe(tx, accounts, store.NewMFARepo(mustTestCipher(t)), assignments),
 		Ping:     pool.Ping,
 	})
 	srv := httptest.NewServer(h)

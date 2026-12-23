@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -120,8 +121,16 @@ func runCreateOwner(ctx context.Context, email, displayName string, stdout io.Wr
 }
 
 func runServer(ctx context.Context) error {
-	if err := config.Require("DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"); err != nil {
+	if err := config.Require("DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"); err != nil {
 		return err
+	}
+	mfaKey, err := base64.StdEncoding.DecodeString(config.Get("MFA_ENCRYPTION_KEY"))
+	if err != nil {
+		return errors.New("MFA_ENCRYPTION_KEY không phải base64")
+	}
+	cipher, err := store.NewSecretCipher(mfaKey)
+	if err != nil {
+		return fmt.Errorf("MFA_ENCRYPTION_KEY: %w", err)
 	}
 	issuer := config.Get("JWT_ISSUER")
 	signer, err := store.NewSigner(issuer, unescapeNewlines(config.Get("JWT_SIGNING_KEY")),
@@ -149,7 +158,7 @@ func runServer(ctx context.Context) error {
 		Login:    login,
 		Refresh:  command.NewRefresh(tx, accounts, sessions, signer, clock, assignments),
 		Logout:   command.NewLogout(tx, sessions, clock),
-		Me:       query.NewMe(tx, accounts),
+		Me:       query.NewMe(tx, accounts, store.NewMFARepo(cipher), assignments),
 		Ping:     pool.Ping,
 	})
 	return httpx.Serve(ctx, listenAddr, h)

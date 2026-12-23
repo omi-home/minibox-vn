@@ -9,7 +9,6 @@ import (
 
 	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/app"
-	"minibox/services/identity/internal/domain"
 )
 
 var errUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
@@ -24,27 +23,72 @@ type MeOutput struct {
 	DisplayName string
 	// Kind là loại tài khoản: staff hoặc customer.
 	Kind string
+	// MFAEnabled báo cáo đã có TOTP đã xác nhận.
+	MFAEnabled bool
+	// Roles là các phân công của tài khoản kèm phạm vi.
+	Roles []AssignmentView
 }
 
 // Me đọc hồ sơ của tài khoản đang đăng nhập.
 type Me struct {
-	tx       app.Transactor
-	accounts app.AccountRepository
+	tx          app.Transactor
+	accounts    app.AccountRepository
+	mfa         app.MFARepository
+	assignments app.AssignmentRepository
 }
 
 // NewMe tạo Me.
-func NewMe(tx app.Transactor, accounts app.AccountRepository) *Me {
-	return &Me{tx: tx, accounts: accounts}
+func NewMe(tx app.Transactor, accounts app.AccountRepository, mfa app.MFARepository, assignments app.AssignmentRepository) *Me {
+	return &Me{tx: tx, accounts: accounts, mfa: mfa, assignments: assignments}
 }
 
 // Handle trả hồ sơ của accountID. Tài khoản không tồn tại hoặc không còn đăng nhập được
 // (bị khóa, chưa kích hoạt) trả lỗi unauthorized dù access token còn hạn.
+// Quyền không nằm ở đây: API lấy từ access token; Roles chỉ là nhãn phân công kèm phạm vi.
 func (m *Me) Handle(ctx context.Context, accountID uuid.UUID) (MeOutput, error) {
-	var acc *domain.Account
+	var out MeOutput
 	err := m.tx.Do(ctx, func(ctx context.Context) error {
-		a, err := m.accounts.ByID(ctx, accountID)
-		acc = a
-		return err
+		acc, err := m.accounts.ByID(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if !acc.CanSignIn() {
+			return errUnauthorized
+		}
+		cred, err := m.mfa.ForUpdate(ctx, accountID)
+		mfaEnabled := false
+		if err == nil {
+			mfaEnabled = cred.Confirmed()
+		} else {
+			var ae *apperr.Error
+			if !errors.As(err, &ae) || ae.Kind != apperr.NotFound {
+				return err
+			}
+		}
+		grants, err := m.assignments.Grants(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		roles := make([]AssignmentView, 0, len(grants))
+		for _, g := range grants {
+			farms := g.Farms
+			if farms == nil {
+				farms = []string{}
+			}
+			warehouses := g.Warehouses
+			if warehouses == nil {
+				warehouses = []string{}
+			}
+			roles = append(roles, AssignmentView{
+				RoleCode: g.RoleCode, RoleName: g.RoleName,
+				Farms: farms, Warehouses: warehouses,
+			})
+		}
+		out = MeOutput{
+			ID: acc.ID(), Email: acc.Email(), DisplayName: acc.DisplayName(), Kind: string(acc.Kind()),
+			MFAEnabled: mfaEnabled, Roles: roles,
+		}
+		return nil
 	})
 	var ae *apperr.Error
 	if errors.As(err, &ae) && ae.Kind == apperr.NotFound {
@@ -53,8 +97,5 @@ func (m *Me) Handle(ctx context.Context, accountID uuid.UUID) (MeOutput, error) 
 	if err != nil {
 		return MeOutput{}, err
 	}
-	if !acc.CanSignIn() {
-		return MeOutput{}, errUnauthorized
-	}
-	return MeOutput{ID: acc.ID(), Email: acc.Email(), DisplayName: acc.DisplayName(), Kind: string(acc.Kind())}, nil
+	return out, nil
 }
