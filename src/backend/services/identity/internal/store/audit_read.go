@@ -45,6 +45,10 @@ func (r *AuditReader) List(ctx context.Context, f query.AuditFilter) (query.Audi
 	if err != nil {
 		return query.AuditPage{}, mapErr(err)
 	}
+	// Trang quá trang cuối (kể cả Page rất lớn) không tính OFFSET để tránh tràn int32.
+	if int64(f.Page-1) > total/int64(query.AuditPageSize) {
+		return query.AuditPage{Items: []query.AuditView{}, Total: int(total)}, nil
+	}
 	offset := int32((f.Page - 1) * query.AuditPageSize)
 	rows, err := q.ListFilteredAudit(ctx, db.ListFilteredAuditParams{
 		ActorID: actorID, SubjectID: subjectID, ActionFilter: action, FromAt: fromAt, ToAt: toAt,

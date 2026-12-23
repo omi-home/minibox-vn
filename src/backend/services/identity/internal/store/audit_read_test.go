@@ -286,6 +286,13 @@ func TestAuditReadPagination(t *testing.T) {
 	if page3.Total != 25 || len(page3.Items) != 0 {
 		t.Fatalf("trang vượt cuối: %+v, muốn rỗng và Total 25", page3)
 	}
+	// Page rất lớn không được tràn số ở OFFSET: vẫn rỗng và Total đúng.
+	for _, p := range []int{107374184, 214748366} {
+		huge := listAudit(t, u, query.AuditFilter{Page: p})
+		if huge.Total != 25 || len(huge.Items) != 0 {
+			t.Fatalf("Page %d: %+v, muốn rỗng và Total 25", p, huge)
+		}
+	}
 	// Page nhỏ hơn 1 cũng như trang 1.
 	page0 := listAudit(t, u, query.AuditFilter{Page: 0})
 	if page0.Total != 25 || len(page0.Items) != 20 || page0.Items[0].ID != ids[24] {
