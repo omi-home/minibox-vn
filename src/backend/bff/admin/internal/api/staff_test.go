@@ -23,8 +23,9 @@ const (
 const staffAnhJSON = `{"id":"` + staffAnhID + `","displayName":"Ánh","email":"anh@minibox.vn","status":"active","mfaEnabled":false,"version":7,"lastActiveOwner":false,"assignments":[{"roleCode":"warehouse","roleName":"Nhân viên kho","farms":[],"warehouses":["kho-hn","kho-hcm"]},{"roleCode":"technical","roleName":"Kỹ thuật","farms":["farm-01"],"warehouses":[]}]}`
 
 // staffDucJSON là nhân viên Đức identity giả trả về: đã bật MFA và có
-// lastSignInAt, bị khóa, một phân công giới hạn theo hai farm.
-const staffDucJSON = `{"id":"` + staffDucID + `","displayName":"Đức","email":"duc@minibox.vn","status":"locked","mfaEnabled":true,"lastSignInAt":"2026-12-20T08:30:00Z","version":3,"lastActiveOwner":false,"assignments":[{"roleCode":"production","roleName":"Điều phối sản xuất","farms":["farm-01","farm-02"],"warehouses":[]}]}`
+// lastSignInAt, bị khóa, là chủ shop đang hoạt động cuối cùng
+// (lastActiveOwner true), một phân công giới hạn theo hai farm.
+const staffDucJSON = `{"id":"` + staffDucID + `","displayName":"Đức","email":"duc@minibox.vn","status":"locked","mfaEnabled":true,"lastSignInAt":"2026-12-20T08:30:00Z","version":3,"lastActiveOwner":true,"assignments":[{"roleCode":"production","roleName":"Điều phối sản xuất","farms":["farm-01","farm-02"],"warehouses":[]}]}`
 
 // staffListJSON là body GET /staff của identity giả: danh sách hai nhân viên.
 const staffListJSON = `{"items":[` + staffAnhJSON + `,` + staffDucJSON + `]}`
@@ -62,10 +63,11 @@ var wantAnh = staffJSON{
 	},
 }
 
-// wantDuc là nhân viên Đức kỳ vọng BFF chuyển nguyên tới trình duyệt.
+// wantDuc là nhân viên Đức kỳ vọng BFF chuyển nguyên tới trình duyệt;
+// Đức là chủ shop đang hoạt động cuối cùng nên LastActiveOwner là true.
 var wantDuc = staffJSON{
 	ID: staffDucID, DisplayName: "Đức", Email: "duc@minibox.vn", Status: "locked",
-	MFAEnabled: true, LastSignInAt: &staffDucLastSignIn, Version: 3,
+	MFAEnabled: true, LastSignInAt: &staffDucLastSignIn, Version: 3, LastActiveOwner: true,
 	Assignments: []staffAssignmentJSON{
 		{RoleCode: "production", RoleName: "Điều phối sản xuất", Farms: []string{"farm-01", "farm-02"}, Warehouses: []string{}},
 	},
@@ -278,6 +280,33 @@ func TestStaffReadIdentityDownIsUnavailable(t *testing.T) {
 			res := e.do(t, "GET", tc.path, "", withCookie(e.cookie(t, freshData())))
 			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
 			wantNoSetCookie(t, res)
+		})
+	}
+}
+
+// TestStaffReadBadJSONIsUnavailable kiểm identity trả 200 với body không
+// phải JSON ở cả list và get thì BFF trả 503 service_unavailable và không
+// đụng cookie, như lỗi decode khiến write trả lỗi trong forward.
+func TestStaffReadBadJSONIsUnavailable(t *testing.T) {
+	cases := []struct {
+		name, path, route string
+	}{
+		{"list", "/api/staff", "GET /staff"},
+		{"get", "/api/staff/" + staffAnhID, "GET /staff/" + staffAnhID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte("không phải json"))
+			})
+			res := e.do(t, "GET", tc.path, "", withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusServiceUnavailable, "service_unavailable")
+			wantNoSetCookie(t, res)
+			if n := e.f.count(tc.route); n != 1 {
+				t.Errorf("gọi identity %d lần, muốn 1", n)
+			}
 		})
 	}
 }
