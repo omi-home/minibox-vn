@@ -87,7 +87,8 @@ func (c *TOTPCredential) ID() uuid.UUID { return c.id }
 // AccountID trả tài khoản sở hữu thông tin TOTP.
 func (c *TOTPCredential) AccountID() uuid.UUID { return c.accountID }
 
-// Secret trả secret TOTP dạng gốc; chỉ tầng store được gọi để mã hóa khi lưu.
+// Secret trả secret TOTP dạng gốc; tầng store dùng để mã hóa khi lưu, tầng app
+// dùng để hiện lúc đăng ký. Không bao giờ ghi vào log hay nhật ký.
 func (c *TOTPCredential) Secret() []byte { return c.secret }
 
 // ConfirmedAt trả thời điểm xác nhận đăng ký, nil khi chưa xác nhận.

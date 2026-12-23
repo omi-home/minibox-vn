@@ -7,7 +7,6 @@ import (
 
 	"uuid"
 
-	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/domain"
 )
 
@@ -71,10 +70,7 @@ func TestTOTPCredentialWrongCode(t *testing.T) {
 	c := newTOTPCredential()
 	now := time.Unix(1111111109, 0)
 	wrong := domain.TOTPCode([]byte("wrong-secret-wrong12"), now.Unix()/30)
-	if wrong == domain.TOTPCode(totpSecret, now.Unix()/30) {
-		t.Skip("secret sai tình cờ cho cùng mã")
-	}
-	if err := c.Confirm(wrong, now); mustAppErrCode(err) != "mfa_code_invalid" {
+	if err := c.Confirm(wrong, now); mustAppErr(t, err).Code != "mfa_code_invalid" {
 		t.Fatalf("Confirm mã sai: err = %v", err)
 	}
 	if c.Confirmed() {
@@ -82,12 +78,17 @@ func TestTOTPCredentialWrongCode(t *testing.T) {
 	}
 
 	confirmed := domain.RestoreTOTPCredential(uuid.New(), uuid.New(), totpSecret, &t0, nil, t0, t0)
-	if err := confirmed.Verify(wrong, now); mustAppErrCode(err) != "mfa_code_invalid" {
+	if err := confirmed.Verify(wrong, now); mustAppErr(t, err).Code != "mfa_code_invalid" {
 		t.Fatalf("Verify mã sai: err = %v", err)
 	}
 	// Mã sai không được ghi bước đã dùng: mã đúng cùng thời điểm vẫn dùng được.
-	if err := confirmed.Verify(domain.TOTPCode(totpSecret, now.Unix()/30), now); err != nil {
+	code := domain.TOTPCode(totpSecret, now.Unix()/30)
+	if err := confirmed.Verify(code, now); err != nil {
 		t.Fatalf("mã đúng sau mã sai phải dùng được: %v", err)
+	}
+	// Dùng lại đúng mã vừa xác minh phải bị từ chối: mỗi mã chỉ dùng một lần.
+	if mustAppErr(t, confirmed.Verify(code, now)).Code != "mfa_code_invalid" {
+		t.Fatalf("dùng lại mã đã xác minh phải bị từ chối")
 	}
 }
 
@@ -140,15 +141,4 @@ func TestTOTPCredentialGetters(t *testing.T) {
 	if !c.UpdatedAt().Equal(now) {
 		t.Fatalf("UpdatedAt sau Confirm = %v", c.UpdatedAt())
 	}
-}
-
-func mustAppErrCode(err error) string {
-	if err == nil {
-		return "<nil>"
-	}
-	e, ok := err.(*apperr.Error)
-	if !ok {
-		return err.Error()
-	}
-	return e.Code
 }
