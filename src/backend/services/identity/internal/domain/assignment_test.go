@@ -18,6 +18,14 @@ func warehouseCodes(n int) []string {
 	return codes
 }
 
+func farmCodes(n int) []string {
+	codes := make([]string, n)
+	for i := range codes {
+		codes[i] = fmt.Sprintf("farm-%02d", i)
+	}
+	return codes
+}
+
 func mustAssignmentInvalid(t *testing.T, err error) {
 	t.Helper()
 	ae := mustAppErr(t, err)
@@ -59,6 +67,52 @@ func TestValidateAssignmentsValid(t *testing.T) {
 			t.Fatalf("case %d (%+v): %v, want hợp lệ", i, list, err)
 		}
 	}
+}
+
+func TestValidateAssignmentsTotalScopeLimit(t *testing.T) {
+	// Hai vai trò, mỗi vai trò 30 kho khác nhau → 60 phạm vi → bị từ chối.
+	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "warehouse", Warehouses: warehouseCodes(30)},
+		{RoleCode: "production", Warehouses: farmCodes(30)},
+	}))
+
+	// Hai vai trò cùng 50 kho giống nhau → 50 phạm vi → hợp lệ.
+	same := warehouseCodes(50)
+	if err := domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "warehouse", Warehouses: same},
+		{RoleCode: "production", Warehouses: same},
+	}); err != nil {
+		t.Fatalf("hai vai trò cùng 50 kho phải hợp lệ: %v", err)
+	}
+
+	// 25 farm ở vai trò này và 25 kho ở vai trò kia → 50 phạm vi → hợp lệ.
+	if err := domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "production", Farms: farmCodes(25)},
+		{RoleCode: "warehouse", Warehouses: warehouseCodes(25)},
+	}); err != nil {
+		t.Fatalf("25 farm + 25 kho phải hợp lệ: %v", err)
+	}
+
+	// Thêm một kho nữa (51 phạm vi) → bị từ chối.
+	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "production", Farms: farmCodes(25)},
+		{RoleCode: "warehouse", Warehouses: warehouseCodes(26)},
+	}))
+
+	// Cùng một mã ở farm và ở kho tính là hai phạm vi: 25 mã chung mỗi kind
+	// vẫn đủ 50, thêm đúng một mã kho mới → 51 → bị từ chối.
+	shared := warehouseCodes(25)
+	if err := domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "production", Farms: shared},
+		{RoleCode: "warehouse", Warehouses: shared},
+	}); err != nil {
+		t.Fatalf("cùng mã ở farm và kho phải tính hai phạm vi, 50 hợp lệ: %v", err)
+	}
+	extra := append(slices.Clone(shared), "kho-extra")
+	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
+		{RoleCode: "production", Farms: shared},
+		{RoleCode: "warehouse", Warehouses: extra},
+	}))
 }
 
 func TestValidateAssignmentsDuplicateRole(t *testing.T) {

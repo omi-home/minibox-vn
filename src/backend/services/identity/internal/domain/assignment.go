@@ -35,15 +35,18 @@ type Grant struct {
 // scopeCodePattern là mẫu mã phạm vi (trang trại hoặc kho).
 var scopeCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
-// maxScopeCodes là số mã phạm vi tối đa trong một phân công.
+// maxScopeCodes là số phạm vi khác nhau tối đa trên cả danh sách phân công
+// của một nhân viên; vượt quá thì cookie phiên vượt 4096 byte.
 const maxScopeCodes = 50
 
 // ValidateAssignments kiểm tra tập phân công: không trùng vai trò, mỗi mã
-// phạm vi khớp ^[a-z0-9][a-z0-9-]{0,39}$, không lặp trong cùng một danh sách
-// và không quá 50 mã mỗi phân công, vai trò Chủ shop không giới hạn phạm vi.
-// Vi phạm trả ErrAssignmentInvalid.
+// phạm vi khớp ^[a-z0-9][a-z0-9-]{0,39}$, không lặp trong cùng một danh sách,
+// trên cả danh sách không quá 50 phạm vi khác nhau (mỗi cặp loại và mã tính
+// một phạm vi), vai trò Chủ shop không giới hạn phạm vi. Giới hạn 50 ngăn
+// cookie phiên vượt 4096 byte. Vi phạm trả ErrAssignmentInvalid.
 func ValidateAssignments(assignments []Assignment) error {
 	seen := make(map[string]bool, len(assignments))
+	scopes := make(map[[2]string]bool)
 	for _, a := range assignments {
 		if seen[a.RoleCode] {
 			return ErrAssignmentInvalid
@@ -52,15 +55,21 @@ func ValidateAssignments(assignments []Assignment) error {
 		if a.RoleCode == OwnerRole && !a.global() {
 			return ErrAssignmentInvalid
 		}
-		if len(a.Farms)+len(a.Warehouses) > maxScopeCodes {
-			return ErrAssignmentInvalid
-		}
 		if err := validateScopeCodes(a.Farms); err != nil {
 			return err
 		}
 		if err := validateScopeCodes(a.Warehouses); err != nil {
 			return err
 		}
+		for _, code := range a.Farms {
+			scopes[[2]string{"farm", code}] = true
+		}
+		for _, code := range a.Warehouses {
+			scopes[[2]string{"warehouse", code}] = true
+		}
+	}
+	if len(scopes) > maxScopeCodes {
+		return ErrAssignmentInvalid
 	}
 	return nil
 }
