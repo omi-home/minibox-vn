@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -297,38 +296,60 @@ func TestMFARepoRecoveryCodeConcurrentUse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	results := make(chan bool, 2)
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() {
-			errs <- u.Do(ctx, func(ctx context.Context) error {
-				ok, err := repo.UseRecoveryCode(ctx, a.ID(), hashes[0], usedAt)
-				if err != nil {
-					return err
-				}
-				results <- ok
-				return nil
-			})
-		}()
-	}
-	trues := 0
-	for range 2 {
-		select {
-		case ok := <-results:
-			if ok {
-				trues++
+	// Transaction đầu giữ khóa hàng đã đổi tới khi commit; transaction hai phải
+	// chờ rồi đọc lại used_at mới nhất, nếu không cả hai có thể cùng nhận true.
+	held, release := make(chan struct{}), make(chan struct{})
+	first := make(chan bool, 1)
+	firstErr := make(chan error, 1)
+	go func() {
+		firstErr <- u.Do(ctx, func(ctx context.Context) error {
+			ok, err := repo.UseRecoveryCode(ctx, a.ID(), hashes[0], usedAt)
+			if err != nil {
+				return err
 			}
-		case <-time.After(30 * time.Second):
-			t.Fatal("hai transaction dùng mã không kết thúc")
+			first <- ok
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	second := make(chan bool, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		var ok bool
+		secondErr <- u.Do(ctx, func(ctx context.Context) error {
+			var err error
+			ok, err = repo.UseRecoveryCode(ctx, a.ID(), hashes[0], usedAt)
+			return err
+		})
+		second <- ok
+	}()
+	waitForLockWaiter(t, pool)
+	close(release)
+
+	select {
+	case ok := <-first:
+		if !ok {
+			t.Error("transaction đầu dùng mã phải trả true")
 		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("transaction đầu dùng mã không kết thúc")
 	}
-	for range 2 {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
+	select {
+	case ok := <-second:
+		if ok {
+			t.Error("transaction hai dùng lại cùng mã phải trả false")
 		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("transaction hai dùng mã không kết thúc")
 	}
-	if trues != 1 {
-		t.Fatalf("hai transaction dùng cùng mã: %d lần true, cần đúng 1", trues)
+	if err := <-firstErr; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondErr; err != nil {
+		t.Fatal(err)
 	}
 
 	var used int
@@ -396,37 +417,91 @@ func TestMFARepoDelete(t *testing.T) {
 	}
 }
 
-// TestMFARepoSecretShorterThanNonce bắt lỗi Open nhận bản mã hóa ngắn hơn nonce;
-// kiểm tra gián tiếp qua round-trip đã phủ ở TestMFARepoRoundTrip. Hàm này giữ
-// tên nhắc lỗi đó và bảo đảm secret ngắn vẫn lưu đọc đúng.
-func TestMFARepoSecretShorterThanNonce(t *testing.T) {
+// TestMFARepoDeleteWaitingForCredentialHolder bắt lỗi Delete xóa recovery_code
+// trước khi khóa totp_credential: transaction giữ khóa credential và đã chèn mã
+// khôi phục chưa commit; Delete phải chờ khóa credential, commit xong thì xóa
+// cả mã vừa tạo, và mã đó không dùng được nữa. Thứ tự cũ để sót mã chưa commit.
+func TestMFARepoDeleteWaitingForCredentialHolder(t *testing.T) {
 	pool, u := setup(t)
 	accounts := store.NewAccountRepo(pool)
 	repo, _ := mustMFARepo(t)
 	ctx := context.Background()
 
-	a := newAccount(t, "mfa-short@x.vn")
-	secret := []byte(strings.Repeat("s", 20))
+	a := newAccount(t, "mfa-del-wait@x.vn")
+	now := a.CreatedAt()
+	cred := newTOTPCredential(a.ID(), []byte("12345678901234567890"), now)
+	_, hashes := domain.NewRecoveryCodes()
+
 	err := u.Do(ctx, func(ctx context.Context) error {
 		if err := accounts.Add(ctx, a); err != nil {
 			return err
 		}
-		return repo.AddIfAbsent(ctx, newTOTPCredential(a.ID(), secret, a.CreatedAt()))
+		return repo.AddIfAbsent(ctx, cred)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = u.Do(ctx, func(ctx context.Context) error {
-		got, err := repo.ForUpdate(ctx, a.ID())
+
+	held, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- u.Do(ctx, func(ctx context.Context) error {
+			if _, err := repo.ForUpdate(ctx, a.ID()); err != nil {
+				return err
+			}
+			if err := repo.ReplaceRecoveryCodes(ctx, a.ID(), hashes, now); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- u.Do(ctx, func(ctx context.Context) error { return repo.Delete(ctx, a.ID()) })
+	}()
+	waitForLockWaiter(t, pool)
+	close(release)
+
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-deleted:
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if !bytes.Equal(got.Secret(), secret) {
-			t.Errorf("secret = %x, cần %x", got.Secret(), secret)
+	case <-time.After(30 * time.Second):
+		t.Fatal("Delete không kết thúc sau khi transaction giữ khóa commit")
+	}
+
+	err = u.Do(ctx, func(ctx context.Context) error {
+		_, err := repo.ForUpdate(ctx, a.ID())
+		wantKind(t, err, apperr.NotFound, "not_found")
+		ok, err := repo.UseRecoveryCode(ctx, a.ID(), hashes[0], now)
+		if err != nil {
+			return fmt.Errorf("UseRecoveryCode sau Delete: %w", err)
+		}
+		if ok {
+			t.Error("mã khôi phục vừa tạo trước khi Delete phải trả false")
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	for table := range map[string]bool{"totp_credential": true, "recovery_code": true} {
+		var n int
+		q := fmt.Sprintf("SELECT count(*) FROM %s WHERE account_id = $1", table)
+		if err := pool.QueryRow(ctx, q, a.ID()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s còn %d dòng sau Delete chờ khóa, cần 0", table, n)
+		}
 	}
 }

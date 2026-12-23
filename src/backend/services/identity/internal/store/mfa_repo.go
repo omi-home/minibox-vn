@@ -98,11 +98,14 @@ func (r *MFARepo) UseRecoveryCode(ctx context.Context, accountID uuid.UUID, hash
 	return n == 1, nil
 }
 
-// Delete xóa mọi mã khôi phục rồi credential của tài khoản.
+// Delete xóa credential rồi mọi mã khôi phục của tài khoản.
+// Quy tắc chung: luôn khóa dòng totp_credential trước khi chạm recovery_code; Delete
+// xóa credential trước để chờ transaction đang giữ khóa, khi đó mã vừa commit hiện ra
+// và bị xóa ở câu sau, tránh sót mã và deadlock với mạch ForUpdate rồi UseRecoveryCode.
 func (r *MFARepo) Delete(ctx context.Context, accountID uuid.UUID) error {
 	q := queries(ctx)
-	if err := q.DeleteRecoveryCodes(ctx, accountID); err != nil {
+	if err := q.DeleteTOTPCredential(ctx, accountID); err != nil {
 		return mapErr(err)
 	}
-	return mapErr(q.DeleteTOTPCredential(ctx, accountID))
+	return mapErr(q.DeleteRecoveryCodes(ctx, accountID))
 }
