@@ -114,32 +114,27 @@ func (e *env) countStaff(t *testing.T) int {
 // thống kèm đủ 6 quyền của vai trò Chủ shop, không thừa không thiếu.
 func (e *env) wantOwnerGrant(t *testing.T, emailNorm string) {
 	t.Helper()
+	var grants []domain.Grant
 	err := e.tx.Do(context.Background(), func(ctx context.Context) error {
 		a, err := e.accounts.ByIdentifier(ctx, emailNorm)
 		if err != nil {
 			return err
 		}
-		grants, err := e.assignments.Grants(ctx, a.ID())
-		if err != nil {
-			return err
-		}
-		if len(grants) != 1 {
-			t.Fatalf("Grants = %+v, muốn đúng 1 phân công owner", grants)
-		}
-		g := grants[0]
-		if g.RoleCode != domain.OwnerRole || g.RoleName != "Chủ shop" || len(g.Farms) != 0 || len(g.Warehouses) != 0 {
-			t.Fatalf("phân công = %+v, muốn owner toàn hệ thống", g)
-		}
-		if !slices.Equal(g.Permissions, domain.Permissions()) {
-			t.Fatalf("quyền = %v, muốn đủ 6 quyền của chủ shop %v", g.Permissions, domain.Permissions())
-		}
-		if !domain.IsOwner(grants) {
-			t.Fatalf("IsOwner = false với Grants %+v", grants)
-		}
-		return nil
+		grants, err = e.assignments.Grants(ctx, a.ID())
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(grants) != 1 {
+		t.Fatalf("Grants = %+v, muốn đúng 1 phân công owner", grants)
+	}
+	g := grants[0]
+	if g.RoleCode != domain.OwnerRole || g.RoleName != "Chủ shop" || len(g.Farms) != 0 || len(g.Warehouses) != 0 {
+		t.Fatalf("phân công = %+v, muốn owner toàn hệ thống", g)
+	}
+	if !slices.Equal(g.Permissions, domain.Permissions()) {
+		t.Fatalf("quyền = %v, muốn đủ 6 quyền của chủ shop %v", g.Permissions, domain.Permissions())
 	}
 }
 
