@@ -425,6 +425,28 @@ func TestConfirmMFAWithoutEnrolmentIsRejected(t *testing.T) {
 	e.wantUntouched(t, a.ID())
 }
 
+// TestConfirmMFAAuditorFailureRollsBackCounter ghi nhật ký lỗi làm rollback
+// bộ đếm (Reserve) của ConfirmMFA và trả lỗi đó.
+func TestConfirmMFAAuditorFailureRollsBackCounter(t *testing.T) {
+	e := newConfirmEnv(t)
+	ctx := context.Background()
+	a, token, _, secret := e.enrolling(t)
+	boom := errors.New("ghi nhật ký hỏng")
+	bad := e.badCode(secret)
+	aud := &fakeAuditor{err: boom}
+	_, err := e.withAuditor(aud).Handle(ctx,
+		command.ConfirmMFAInput{RefreshToken: token, Code: bad})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn %v", err, boom)
+	}
+	if got := e.failures(t, a.ID()); got != 0 {
+		t.Fatalf("bộ đếm sau rollback = %d, muốn 0", got)
+	}
+	if len(aud.entries) != 0 {
+		t.Fatalf("auditor lỗi không lưu entry, nhận %d", len(aud.entries))
+	}
+}
+
 // Cấp token lỗi thì không được bật MFA: người dùng chưa thấy mã khôi phục nào.
 func TestConfirmMFAIssueFailureRollsBack(t *testing.T) {
 	e := newConfirmEnv(t)
