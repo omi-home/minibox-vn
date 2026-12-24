@@ -85,6 +85,19 @@ func TestNewSecret(t *testing.T) {
 	}
 }
 
+func TestAccountTouch(t *testing.T) {
+	a := pendingAccount()
+	touchAt := t0.Add(2 * time.Hour)
+	a.Touch(touchAt)
+	if !a.UpdatedAt().Equal(touchAt) {
+		t.Fatalf("Touch UpdatedAt = %v, want %v", a.UpdatedAt(), touchAt)
+	}
+	if a.Status() != domain.StatusPending || a.PasswordHash() != "" || a.Version() != 1 ||
+		!a.CreatedAt().Equal(t0) || a.Email() != "Chu@minibox.vn" {
+		t.Fatalf("Touch đổi trường khác: status=%q hash=%q version=%d created=%v", a.Status(), a.PasswordHash(), a.Version(), a.CreatedAt())
+	}
+}
+
 func TestAccountSavedMovesVersion(t *testing.T) {
 	a := pendingAccount()
 	a.Saved(2)
@@ -111,11 +124,15 @@ func TestAccountLockAndUnlock(t *testing.T) {
 		t.Fatal("khóa lần hai làm đổi trạng thái")
 	}
 	// Chưa có mật khẩu nên mở khóa quay về pending.
-	if err := pending.Unlock(later); err != nil {
+	unlockAt := later.Add(time.Hour)
+	if err := pending.Unlock(unlockAt); err != nil {
 		t.Fatalf("mở khóa pending: %v", err)
 	}
 	if pending.Status() != domain.StatusPending {
 		t.Fatalf("mở khóa chưa mật khẩu Status = %q, muốn pending", pending.Status())
+	}
+	if !pending.UpdatedAt().Equal(unlockAt) {
+		t.Fatalf("Unlock UpdatedAt = %v, want %v", pending.UpdatedAt(), unlockAt)
 	}
 
 	active := pendingAccount()

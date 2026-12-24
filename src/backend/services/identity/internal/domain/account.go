@@ -132,6 +132,9 @@ func (a *Account) SetPasswordHash(hash string, now time.Time) {
 	a.updatedAt = now
 }
 
+// Touch chỉ đổi UpdatedAt sang now, không đổi trường nào khác.
+func (a *Account) Touch(now time.Time) { a.updatedAt = now }
+
 // Saved đưa tài khoản sang phiên bản version sau khi store lưu thành công,
 // để cập nhật tiếp cùng đối tượng trong một transaction vẫn đúng khóa lạc quan.
 func (a *Account) Saved(version int) { a.version = version }
