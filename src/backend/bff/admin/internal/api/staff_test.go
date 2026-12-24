@@ -946,11 +946,13 @@ func TestStaffWriteInvalidBody(t *testing.T) {
 		{"tạo trường lạ", "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn","x":1}`, "POST /staff"},
 		{"tạo email rỗng", "POST", "/api/staff", `{"displayName":"Ánh","email":""}`, "POST /staff"},
 		{"tạo displayName 1025 ký tự", "POST", "/api/staff", fmt.Sprintf(`{"displayName":%q,"email":"anh@minibox.vn"}`, long), "POST /staff"},
+		{"tạo email 255 ký tự", "POST", "/api/staff", fmt.Sprintf(`{"displayName":"Ánh","email":%q}`, strings.Repeat("a", 255)), "POST /staff"},
 		{"tạo roleCode rỗng", "POST", "/api/staff", `{"displayName":"Ánh","email":"anh@minibox.vn","assignments":[{"roleCode":""}]}`, "POST /staff"},
 		{"gán thiếu version", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"assignments":[]}`, "PUT /staff/" + staffDucID + "/assignments"},
 		{"gán thiếu assignments", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3}`, "PUT /staff/" + staffDucID + "/assignments"},
 		{"gán trường lạ", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3,"assignments":[],"x":1}`, "PUT /staff/" + staffDucID + "/assignments"},
 		{"gán roleCode rỗng", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3,"assignments":[{"roleCode":""}]}`, "PUT /staff/" + staffDucID + "/assignments"},
+		{"gán version dấu chấm", "PUT", "/api/staff/" + staffDucID + "/assignments", `{"version":3.0,"assignments":[]}`, "PUT /staff/" + staffDucID + "/assignments"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
