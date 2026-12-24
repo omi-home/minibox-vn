@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GROUPS } from "./lib/groups.mjs";
 import { goLint } from "./lib/goLint.mjs";
+import { createGoTestReader } from "./lib/goTestOutput.mjs";
 import { run, assertRan } from "./lib/run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,28 +20,14 @@ async function goTests() {
   const cwd = at("src", "backend");
   if (!hasGo(cwd)) return null;
   if ((await goLint(cwd)) !== 0) return 1;
-  let count = 0;
-  let buf = "";
-  const feed = (line) => {
-    try {
-      const ev = JSON.parse(line);
-      if (ev.Test && (ev.Action === "pass" || ev.Action === "fail")) count++;
-    } catch {
-      process.stdout.write(line + "\n");
-    }
-  };
+  const reader = createGoTestReader((s) => process.stdout.write(s));
   const code = await run("go", ["test", "-json", "./..."], {
     cwd,
-    onStdout: (s) => {
-      buf += s;
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      lines.forEach(feed);
-    },
+    onStdout: (s) => reader.push(s),
   });
-  if (buf) feed(buf);
+  reader.end();
   if (code !== 0) return code;
-  assertRan("go", count);
+  assertRan("go", reader.count);
   return 0;
 }
 
