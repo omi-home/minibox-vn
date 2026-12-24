@@ -258,7 +258,11 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 			return nil
 		})
 	}()
-	<-held
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatal(err)
+	}
 
 	var once sync.Once
 	release := func() { once.Do(func() { close(unlock); <-doneSignal }) }
