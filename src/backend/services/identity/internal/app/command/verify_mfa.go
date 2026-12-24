@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"minibox/pkg/audit"
@@ -54,31 +53,8 @@ func (c *VerifyMFA) Handle(ctx context.Context, in VerifyMFAInput) (app.Tokens, 
 	var tokens app.Tokens
 	valid := false // mã sai: trả lỗi sau khi commit để bộ đếm không bị rollback
 	err := c.tx.Do(ctx, func(ctx context.Context) error {
-		s, used, err := lockSession(ctx, c.sessions, domain.HashSecret(in.RefreshToken))
-		if err != nil {
-			return err
-		}
-		if used {
-			return domain.ErrSessionExpired
-		}
 		now := c.clock.Now()
-		stepUp := slices.Contains(s.Methods(), "mfa")
-		// Chỉ đổi bản trong bộ nhớ để loại phiên hết hạn trước khi kiểm mã; lưu khi mã đúng.
-		if err := s.ConfirmMFA(now); err != nil {
-			return err
-		}
-		a, err := c.accounts.ByID(ctx, s.AccountID())
-		if err != nil {
-			return err
-		}
-		if !a.CanSignIn() {
-			return domain.ErrSessionExpired
-		}
-
-		cred, err := c.mfa.ForUpdate(ctx, a.ID())
-		if isNotFound(err) {
-			return domain.ErrMFANotEnabled
-		}
+		s, a, cred, stepUp, err := lockMFAForSession(ctx, now, in.RefreshToken, c.sessions, c.accounts, c.mfa)
 		if err != nil {
 			return err
 		}
