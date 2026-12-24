@@ -116,15 +116,7 @@ func apperrOf(err error) (string, apperr.Kind, bool) {
 // equalStrings so hai danh sách chuỗi; giữ ở helper để các test ngoài phạm vi gom vẫn biên dịch
 // sau khi create_staff chuyển sang slices.Equal cho phần của nó.
 func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a, b)
 }
 
 // waitLockWaiter chờ đến khi có một kết nối của database đang chờ khóa hàng.
