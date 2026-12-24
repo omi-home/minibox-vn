@@ -4,7 +4,6 @@ package command
 import (
 	"context"
 	"encoding/base32"
-	"errors"
 
 	"uuid"
 
@@ -47,8 +46,7 @@ func (e *EnrollMFA) Handle(ctx context.Context, accountID uuid.UUID) (EnrollMFAO
 	var out EnrollMFAOutput
 	err := e.tx.Do(ctx, func(ctx context.Context) error {
 		acc, err := e.accounts.ForUpdate(ctx, accountID)
-		var ae *apperr.Error
-		if errors.As(err, &ae) && ae.Kind == apperr.NotFound {
+		if isNotFound(err) {
 			return errEnrollUnauthorized
 		}
 		if err != nil {
