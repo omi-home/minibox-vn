@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/internal/pgtest"
+	"minibox/internal/testwait"
 	"minibox/pkg/apperr"
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
@@ -120,24 +121,18 @@ func equalStrings(a, b []string) bool {
 	return slices.Equal(a, b)
 }
 
-// waitLockWaiter chờ đến khi có một kết nối của database đang chờ khóa hàng.
-// Poll bằng pg_stat_activity là nhịp hỏi; đồng bộ thật nằm ở trạng thái chờ khóa của PostgreSQL.
+// waitLockWaiter chờ đến khi có một kết nối của database đang chờ khóa hàng,
+// đồng bộ thật bằng trạng thái chờ khóa trong pg_stat_activity.
 func waitLockWaiter(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.Until(t, 10*time.Second, "có transaction chờ khóa hàng", func() bool {
 		var n int
-		err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
-		if err != nil {
-			t.Fatal(err)
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatalf("%v", err)
 		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("không có transaction nào chờ khóa hàng")
+		return n > 0
+	})
 }
 
 func (e *env) createOwner(t *testing.T, email string) string {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"minibox/internal/testwait"
 	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/domain"
@@ -150,30 +151,38 @@ func (e *env) holdOwnerLock(t *testing.T) (release func()) {
 }
 
 // waitLockWaiters chờ đến khi có đúng n transaction đang chờ khóa advisory trong database này.
-// Use case kết thúc trước khi chờ khóa (finished đóng) là lỗi: nó đã chạy mà không lấy khóa.
+// Nó dừng ngay khi finished đóng (use case chạy xong mà không chờ khóa) hoặc hết 10 giây.
+// Đồng bộ thật nằm ở pg_locks; Poll chỉ là nhịp hỏi.
 func (e *env) waitLockWaiters(t *testing.T, n int, finished <-chan struct{}) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks
+	var waiting int
+	stop := testwait.Poll(10*time.Second, 5*time.Millisecond, func() bool {
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks
 			WHERE locktype = 'advisory' AND NOT granted
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting); err != nil {
+			t.Errorf("%v", err)
+			return true
 		}
 		if waiting == n {
-			return
+			return true
 		}
 		select {
 		case <-finished:
-			t.Fatal("use case đã chạy xong mà không chờ khóa tạo chủ shop")
+			return true
 		default:
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("chờ %d transaction xếp hàng ở khóa, đang có %d", n, waiting)
-		}
-		time.Sleep(5 * time.Millisecond) // chỉ là nhịp hỏi; đồng bộ thật nằm ở pg_locks.
+		return false
+	})
+	if waiting == n {
+		return
+	}
+	select {
+	case <-finished:
+		t.Fatal("use case đã chạy xong mà không chờ khóa tạo chủ shop")
+	default:
+	}
+	if !stop {
+		t.Fatalf("chờ %d transaction xếp hàng ở khóa, đang có %d", n, waiting)
 	}
 }
 

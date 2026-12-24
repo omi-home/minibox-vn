@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"minibox/bff/admin/internal/clients/identity"
+	"minibox/internal/testwait"
 )
 
 var refNow = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
@@ -119,9 +120,9 @@ func TestRefresherConcurrentCallsShareOneRefresh(t *testing.T) {
 		<-started
 	}
 	// Chờ lần gọi identity đầu tiên rồi mới thả, để mọi goroutine kịp nhập chung.
-	for f.calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	testwait.Until(t, 5*time.Second, "identity được gọi lần đầu", func() bool {
+		return f.calls.Load() > 0
+	})
 	close(f.release)
 	wg.Wait()
 	if c := f.calls.Load(); c != 1 {
@@ -156,19 +157,12 @@ func TestRefresherKeptResultIsDropped(t *testing.T) {
 	if _, _, err := r.Ensure(context.Background(), staleData()); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	testwait.Until(t, 2*time.Second, "kept result bị bỏ", func() bool {
 		r.mu.Lock()
 		left := len(r.kept)
 		r.mu.Unlock()
-		if left == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("kept result not dropped")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return left == 0
+	})
 	got, _, err := r.Ensure(context.Background(), staleData())
 	if err != nil || got.RefreshToken != "rt-2" {
 		t.Fatalf("got %+v err=%v", got, err)
@@ -185,9 +179,9 @@ func TestRefresherCancelledCallerDoesNotBreakShared(t *testing.T) {
 		_, _, err := r.Ensure(ctx, staleData())
 		cancelled <- err
 	}()
-	for f.calls.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	testwait.Until(t, 5*time.Second, "identity được gọi lần đầu", func() bool {
+		return f.calls.Load() > 0
+	})
 	other := make(chan error, 1)
 	var otherData Data
 	go func() {

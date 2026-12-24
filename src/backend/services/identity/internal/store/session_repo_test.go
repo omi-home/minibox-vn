@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"minibox/internal/testwait"
 	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
@@ -403,18 +404,12 @@ func TestSessionRevokeAll(t *testing.T) {
 // waitForLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng.
 func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.Until(t, 5*time.Second, "có transaction chờ khóa", func() bool {
 		var n int
-		err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
-		if err != nil {
-			t.Fatal(err)
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatalf("%v", err)
 		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("không có transaction nào chờ khóa")
+		return n > 0
+	})
 }

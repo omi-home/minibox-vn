@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"minibox/internal/testwait"
 )
 
 func TestServeDrainsInflight(t *testing.T) {
@@ -18,9 +20,10 @@ func TestServeDrainsInflight(t *testing.T) {
 	_ = l.Close()
 
 	started := make(chan struct{})
+	release := make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		close(started)
-		time.Sleep(300 * time.Millisecond)
+		<-release
 		_, _ = w.Write([]byte("xong"))
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -35,13 +38,11 @@ func TestServeDrainsInflight(t *testing.T) {
 	go func() {
 		var resp *http.Response
 		var err error
-		for range 50 {
-			if resp, err = http.Get("http://" + addr + "/"); err == nil {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if err != nil {
+		ok := testwait.Poll(5*time.Second, 20*time.Millisecond, func() bool {
+			resp, err = http.Get("http://" + addr + "/")
+			return err == nil
+		})
+		if !ok {
 			rc <- res{err: err}
 			return
 		}
@@ -56,6 +57,16 @@ func TestServeDrainsInflight(t *testing.T) {
 		t.Fatal("request không tới handler")
 	}
 	cancel()
+	// Chờ Serve bắt đầu tắt (kết nối mới bị từ chối) rồi mới nhả handler đang chạy.
+	testwait.Until(t, 5*time.Second, "Serve bắt đầu tắt, kết nối mới bị từ chối", func() bool {
+		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err != nil {
+			return true
+		}
+		_ = conn.Close()
+		return false
+	})
+	close(release)
 	r := <-rc
 	if r.err != nil || r.body != "xong" {
 		t.Fatalf("request đang chạy bị cắt: %q %v", r.body, r.err)

@@ -392,25 +392,6 @@ func TestResetStaffLockedIsAccountState(t *testing.T) {
 	}
 }
 
-// waitAccountLockWaiter chờ có kết nối đang chờ khóa hàng trên dòng account,
-// dùng pool trực tiếp như các test song song khác; không dùng Sleep để đồng bộ.
-func (e *resetEnv) waitAccountLockWaiter(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("không có transaction nào chờ khóa dòng tài khoản")
-}
-
 func TestResetStaffConcurrentLastOwnersKeepsOne(t *testing.T) {
 	// Env sạch đúng hai chủ shop active: hai lần cấp lại link song song cho
 	// nhau phải đúng một lần thành công, lần kia last_owner, còn đúng một
@@ -583,7 +564,7 @@ func TestResetStaffWaitsForEnrollMFAHoldingAccountLock(t *testing.T) {
 		_, err := e.reset.Handle(e.ownerCtx(), target)
 		resetDone <- err
 	}()
-	e.waitAccountLockWaiter(t)
+	waitLockWaiter(t, e.pool)
 	select {
 	case err := <-resetDone:
 		t.Fatalf("ResetStaff không được hoàn thành khi đang chờ khóa dòng: %v", err)
@@ -643,7 +624,7 @@ func TestResetStaffWaitsForLoginHoldingAccountLock(t *testing.T) {
 		_, err := e.reset.Handle(e.ownerCtx(), target)
 		resetDone <- err
 	}()
-	e.waitAccountLockWaiter(t)
+	waitLockWaiter(t, e.pool)
 	select {
 	case err := <-resetDone:
 		t.Fatalf("ResetStaff không được hoàn thành khi đang chờ khóa dòng: %v", err)
