@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"minibox/internal/testwait"
 )
 
 type cluster struct {
@@ -27,6 +29,7 @@ var (
 	clusterErr error
 	// keepAlive giữ đầu ghi của ống stdin nối với tiến trình giữ postgres;
 	// tiến trình test thoát thì ống đóng và postgres dừng.
+	//nolint:unused // giữ ống stdin mở để postgres không dừng
 	keepAlive *os.File
 )
 
@@ -52,7 +55,11 @@ func startCluster() (*cluster, error) {
 		u.Path = "/postgres"
 		return &cluster{server: u}, nil
 	}
+	return startLocalCluster()
+}
 
+// startLocalCluster dựng cụm postgres cục bộ trong thư mục tạm.
+func startLocalCluster() (*cluster, error) {
 	binDir := findBinDir()
 	if binDir == "" {
 		return nil, fmt.Errorf("cần TEST_DATABASE_URL, hoặc initdb và postgres trong PATH")
@@ -61,20 +68,41 @@ func startCluster() (*cluster, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dir)
+		}
+	}()
+	if err = initClusterDir(binDir, dir); err != nil {
+		return nil, err
+	}
+	server, err := runPostgres(binDir, dir)
+	if err != nil {
+		return nil, err
+	}
+	return &cluster{server: server, binDir: binDir}, nil
+}
+
+// initClusterDir chạy initdb vào thư mục data trong dir.
+func initClusterDir(binDir, dir string) error {
 	data := filepath.Join(dir, "data")
 	initdb := exec.Command(filepath.Join(binDir, "initdb"),
 		"-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--locale=C", "--no-sync")
 	if out, err := initdb.CombinedOutput(); err != nil {
-		os.RemoveAll(dir)
-		return nil, fmt.Errorf("initdb: %v\n%s", err, out)
+		return fmt.Errorf("initdb: %w\n%s", err, out)
 	}
+	return nil
+}
 
+// runPostgres khởi chạy postgres trong dir và chờ kết nối được.
+func runPostgres(binDir, dir string) (*url.URL, error) {
 	logFile, err := os.Create(filepath.Join(dir, "postgres.log"))
 	if err != nil {
-		os.RemoveAll(dir)
 		return nil, err
 	}
 	defer logFile.Close()
+
+	data := filepath.Join(dir, "data")
 	// sh giữ postgres tới khi stdin đóng (tiến trình test thoát), rồi dừng
 	// postgres và xóa thư mục tạm.
 	script := `"$0" "$@" & pid=$!; cat >/dev/null; kill -INT "$pid"; wait "$pid"; rm -rf "$PGTEST_DIR"`
@@ -87,11 +115,9 @@ func startCluster() (*cluster, error) {
 	cmd.Stderr = logFile
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		os.RemoveAll(dir)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		os.RemoveAll(dir)
 		return nil, fmt.Errorf("chạy postgres: %w", err)
 	}
 	keepAlive = stdin.(*os.File)
@@ -102,21 +128,31 @@ func startCluster() (*cluster, error) {
 		Path:     "/postgres",
 		RawQuery: url.Values{"host": {dir}, "port": {"5432"}}.Encode(),
 	}
-	ctx := context.Background()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		conn, err := pgx.Connect(ctx, server.String())
-		if err == nil {
-			conn.Close(ctx)
-			break
-		}
-		if time.Now().After(deadline) {
-			log, _ := os.ReadFile(filepath.Join(dir, "postgres.log"))
-			return nil, fmt.Errorf("postgres không sẵn sàng: %v\n%s", err, log)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if err := waitPostgresReady(server, dir); err != nil {
+		return nil, err
 	}
-	return &cluster{server: server, binDir: binDir}, nil
+	return server, nil
+}
+
+// waitPostgresReady chờ pgx kết nối được tới server; hết 30 giây thì trả lỗi
+// cuối cùng kèm log của postgres.
+func waitPostgresReady(server *url.URL, dir string) error {
+	ctx := context.Background()
+	var lastErr error
+	ok := testwait.Poll(30*time.Second, 50*time.Millisecond, func() bool {
+		conn, err := pgx.Connect(ctx, server.String())
+		if err != nil {
+			lastErr = err
+			return false
+		}
+		conn.Close(ctx)
+		return true
+	})
+	if ok {
+		return nil
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "postgres.log"))
+	return fmt.Errorf("postgres không sẵn sàng: %w\n%s", lastErr, log)
 }
 
 // findBinDir tìm thư mục chứa initdb và postgres: PATH trước, rồi pg_config,
@@ -157,6 +193,8 @@ func findBinDir() string {
 
 func versionOf(binDir string) int {
 	var v int
-	fmt.Sscanf(filepath.Base(filepath.Dir(binDir)), "%d", &v)
+	if _, err := fmt.Sscanf(filepath.Base(filepath.Dir(binDir)), "%d", &v); err != nil {
+		return 0
+	}
 	return v
 }
