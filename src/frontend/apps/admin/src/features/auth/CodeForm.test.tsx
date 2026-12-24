@@ -55,7 +55,7 @@ test("mã sai: lỗi dưới ô, ô được xóa và focus", async () => {
   expect(onDone).not.toHaveBeenCalled();
 });
 
-test("bấm hai lần chỉ gửi một lần", async () => {
+test("bấm hai lần chỉ gửi một lần, sau khi thành công gửi lần ba vẫn không gọi thêm", async () => {
   let resolveSend!: (v: string | undefined) => void;
   const send = vi.fn(() => new Promise<string | undefined>((res) => { resolveSend = res; }));
   const onDone = vi.fn(() => {});
@@ -67,13 +67,45 @@ test("bấm hai lần chỉ gửi một lần", async () => {
   expect(send).toHaveBeenCalledTimes(1);
   resolveSend(undefined);
   await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  fireEvent.submit(form);
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-test("ô có autocomplete one-time-code", () => {
+test("send bị từ chối (mất mạng): hiện câu gián đoạn dưới ô, không gọi onDone, gửi lại được", async () => {
+  const send = vi
+    .fn<Parameters<typeof CodeForm>[0]["send"]>()
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce(undefined);
+  const onDone = vi.fn(() => {});
+  render(<CodeForm send={send} onDone={onDone} submitLabel="Xác minh" />);
+  fillAndSubmit(/Mã xác thực/, "123456");
+  const err = await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.");
+  const input = screen.getByLabelText(/Mã xác thực/) as HTMLInputElement;
+  expect(input.getAttribute("aria-describedby")).toContain(err.id);
+  expect(onDone).not.toHaveBeenCalled();
+  fillAndSubmit(/Mã xác thực/, "123456");
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("nút đổi kiểu mã bị khóa khi đang gửi", async () => {
+  let resolveSend!: (v: string | undefined) => void;
+  const send = vi.fn(() => new Promise<string | undefined>((res) => { resolveSend = res; }));
+  const onDone = vi.fn(() => {});
+  render(<CodeForm send={send} onDone={onDone} submitLabel="Xác minh" />);
+  fireEvent.change(screen.getByLabelText(/Mã xác thực/), { target: { value: "123456" } });
+  const toggle = screen.getByRole("button", { name: "Dùng mã khôi phục" }) as HTMLButtonElement;
+  fireEvent.click(submitButton());
+  expect(toggle.disabled).toBe(true);
+  resolveSend(undefined);
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+});
+
+test("ô có autocomplete one-time-code và maxLength 7", () => {
   renderForm();
   const input = screen.getByLabelText(/Mã xác thực/) as HTMLInputElement;
   expect(input.getAttribute("autocomplete")).toBe("one-time-code");
+  expect(input.getAttribute("maxlength")).toBe("7");
 });
 
 test("allowRecovery=false: không có nút Dùng mã khôi phục", () => {
@@ -93,6 +125,14 @@ test("mã khôi phục ngắn: báo lỗi và không gửi", () => {
   const { send } = renderForm();
   fireEvent.click(screen.getByRole("button", { name: "Dùng mã khôi phục" }));
   fillAndSubmit(/Mã khôi phục/, "7KQ2");
+  expect(screen.getByText("Mã khôi phục không đúng hoặc đã dùng.")).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("mã khôi phục thiếu một ký tự có gạch: báo lỗi và không gửi", () => {
+  const { send } = renderForm();
+  fireEvent.click(screen.getByRole("button", { name: "Dùng mã khôi phục" }));
+  fillAndSubmit(/Mã khôi phục/, "7KQ2-M9X");
   expect(screen.getByText("Mã khôi phục không đúng hoặc đã dùng.")).toBeTruthy();
   expect(send).not.toHaveBeenCalled();
 });

@@ -39,7 +39,7 @@ export const CodeForm = ({
       setError(messages.auth.codeInvalidFormat);
       return;
     }
-    if (mode === "recovery" && code.length < 8) {
+    if (mode === "recovery" && code.replace(/-/g, "").length < 8) {
       setError(messages.auth.recoveryInvalidFormat);
       return;
     }
@@ -52,12 +52,12 @@ export const CodeForm = ({
     } catch {
       failure = messages.auth.unavailable;
     }
-    sending.current = false;
-    setBusy(false);
     if (failure === undefined) {
       onDone();
       return;
     }
+    sending.current = false;
+    setBusy(false);
     setError(failure);
     if (codeInput.current) {
       codeInput.current.value = "";
@@ -104,6 +104,7 @@ export const CodeForm = ({
         <Button
           variant="ghost"
           className="w-full"
+          disabled={busy}
           onClick={() => {
             setMode((m) => (m === "totp" ? "recovery" : "totp"));
             setError(undefined);
