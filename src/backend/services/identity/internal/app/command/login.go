@@ -72,9 +72,10 @@ func NewLogin(ctx context.Context, tx app.Transactor, accounts app.AccountReposi
 //
 // Sai mật khẩu của tài khoản có thật ghi một dòng login_failed không người
 // thực hiện, đối tượng là tài khoản đó, cùng transaction với Fail theo IP;
-// email lạ, mật khẩu đúng nhưng tài khoản bị khóa hoặc chưa kích hoạt thì
-// không ghi, mật khẩu đúng chưa ghi login (ghi khi xong MFA). Nhật ký không
-// chứa mật khẩu.
+// email lạ và mật khẩu đúng nhưng tài khoản bị khóa thì không ghi. Mọi lần
+// thử trên tài khoản chưa có mật khẩu (như chưa kích hoạt) đều Verify với
+// hash giả và coi như sai mật khẩu nên được ghi. Mật khẩu đúng chưa ghi
+// login (ghi khi xong MFA). Nhật ký không chứa mật khẩu.
 func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	now := l.clock.Now()
 	accountSubject := app.PasswordSubject(normalizeIdentifier(in.Identifier))
