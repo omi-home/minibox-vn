@@ -70,47 +70,21 @@ func TestCheckConstraints(t *testing.T) {
 	}
 }
 
-// roleCodes đọc các mã vai trò của một tài khoản theo thứ tự position.
-func roleCodes(ctx context.Context, conn *pgx.Conn, accountID string) ([]string, error) {
-	rows, err := conn.Query(ctx, `SELECT r.code FROM identity.role_assignment ra
-		JOIN identity.role r ON r.id = ra.role_id WHERE ra.account_id = $1 ORDER BY r.position`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var codes []string
-	for rows.Next() {
-		var code string
-		if err := rows.Scan(&code); err != nil {
-			return nil, err
-		}
-		codes = append(codes, code)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return codes, nil
-}
-
-// applyBeforeConn áp mọi migration có tên < cutoff lên một database test mới
-// và trả kết nối bằng role app của identity cùng scripts đầy đủ; kết nối được
-// đóng trong t.Cleanup. Dùng cho các test nâng cấp: chèn dữ liệu cũ ở trạng
-// thái trước cutoff rồi áp phần còn lại.
-func applyBeforeConn(t *testing.T, cutoff string) (*pgx.Conn, fs.FS, *pgtest.DB) {
-	t.Helper()
+func TestSessionMethodsUpgrade(t *testing.T) {
 	ctx := context.Background()
 	db := pgtest.New(t)
 	scripts, err := fs.Sub(database.Scripts, "scripts")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Chỉ áp 0001-0002 trước, để giống nâng cấp từ bản chưa có cột.
 	entries, err := fs.ReadDir(scripts, "migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
 	early := fstest.MapFS{}
 	for _, e := range entries {
-		if e.Name() >= cutoff {
+		if e.Name() >= "0003" {
 			continue
 		}
 		data, err := fs.ReadFile(scripts, path.Join("migrations", e.Name()))
@@ -120,24 +94,17 @@ func applyBeforeConn(t *testing.T, cutoff string) (*pgx.Conn, fs.FS, *pgtest.DB)
 		early[path.Join("migrations", e.Name())] = &fstest.MapFile{Data: data}
 	}
 	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", early); err != nil {
-		t.Fatalf("migrate before %s: %v", cutoff, err)
+		t.Fatalf("migrate 0001-0002: %v", err)
 	}
 	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close(ctx) })
-	return conn, scripts, db
-}
-
-func TestSessionMethodsUpgrade(t *testing.T) {
-	ctx := context.Background()
-	// Chỉ áp 0001-0002 trước, để giống nâng cấp từ bản chưa có cột.
-	conn, scripts, db := applyBeforeConn(t, "0003")
+	defer conn.Close(ctx)
 
 	// Lượt đầu phải đã áp 0002: bảng của MFA đã tồn tại trước khi thêm phiên cũ.
 	var hasTOTPCredential bool
-	err := conn.QueryRow(ctx,
+	err = conn.QueryRow(ctx,
 		`SELECT to_regclass('identity.totp_credential') IS NOT NULL`).Scan(&hasTOTPCredential)
 	if err != nil {
 		t.Fatal(err)
@@ -366,8 +333,35 @@ func TestRoleAssignmentConstraints(t *testing.T) {
 
 func TestSeedStaffRoles(t *testing.T) {
 	ctx := context.Background()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Chỉ áp tới 0006 trước để chèn tài khoản giống nâng cấp từ bản chưa có dữ liệu mẫu.
-	conn, scripts, db := applyBeforeConn(t, "0007")
+	entries, err := fs.ReadDir(scripts, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := fstest.MapFS{}
+	for _, e := range entries {
+		if e.Name() >= "0007" {
+			continue
+		}
+		data, err := fs.ReadFile(scripts, path.Join("migrations", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		early[path.Join("migrations", e.Name())] = &fstest.MapFile{Data: data}
+	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", early); err != nil {
+		t.Fatalf("migrate tới 0006: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, db.AppURL("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
 
 	const insertAccount = `INSERT INTO identity.account
 		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
@@ -464,19 +458,48 @@ func TestSeedStaffRoles(t *testing.T) {
 		}
 	}
 
-	for _, tc := range []struct {
-		name, accountID string
-	}{
-		{"staff active", staffID},
-		{"staff pending", pendingStaffID},
-	} {
-		roles, err := roleCodes(ctx, conn, tc.accountID)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
+	var staffRoles []string
+	staffRows, err := conn.Query(ctx, `SELECT r.code FROM identity.role_assignment ra
+		JOIN identity.role r ON r.id = ra.role_id WHERE ra.account_id = $1 ORDER BY r.position`, staffID)
+	if err != nil {
+		t.Fatalf("đọc phân công của staff: %v", err)
+	}
+	defer staffRows.Close()
+	for staffRows.Next() {
+		var code string
+		if err := staffRows.Scan(&code); err != nil {
+			t.Fatal(err)
 		}
-		if !slices.Equal(roles, []string{"owner"}) {
-			t.Errorf("vai trò của %s: nhận %v, muốn [owner]", tc.name, roles)
+		staffRoles = append(staffRoles, code)
+	}
+	if err := staffRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(staffRoles, []string{"owner"}) {
+		t.Errorf("vai trò của staff: nhận %v, muốn [owner]", staffRoles)
+	}
+
+	// Staff thứ hai còn pending cũng phải được giao owner (bắt lỗi seed chỉ
+	// giao cho một staff, chỉ giao cho active, hoặc mất `+ rn` gây trùng khóa).
+	var pendingRoles []string
+	pendingRows, err := conn.Query(ctx, `SELECT r.code FROM identity.role_assignment ra
+		JOIN identity.role r ON r.id = ra.role_id WHERE ra.account_id = $1 ORDER BY r.position`, pendingStaffID)
+	if err != nil {
+		t.Fatalf("đọc phân công của staff pending: %v", err)
+	}
+	defer pendingRows.Close()
+	for pendingRows.Next() {
+		var code string
+		if err := pendingRows.Scan(&code); err != nil {
+			t.Fatal(err)
 		}
+		pendingRoles = append(pendingRoles, code)
+	}
+	if err := pendingRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pendingRoles, []string{"owner"}) {
+		t.Errorf("vai trò của staff pending: nhận %v, muốn [owner]", pendingRoles)
 	}
 
 	var staffScopes, customerAssignments int64
