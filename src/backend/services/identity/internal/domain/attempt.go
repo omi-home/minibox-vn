@@ -14,7 +14,7 @@ const AttemptWindow = time.Hour
 // thì tài khoản bị khóa tạm.
 const AccountThreshold = 5
 
-// AddressThreshold là số lần sai liên tiếp trong cửa sổ cho theo địa chỉ
+// AddressThreshold là số lần sai trong cửa sổ cho theo địa chỉ
 // (IP) thì địa chỉ bị khóa tạm.
 const AddressThreshold = 50
 
@@ -24,8 +24,8 @@ const (
 	lockMax  = 15 * time.Minute
 )
 
-// LockDuration là thời gian khóa tạm còn phải chờ khi đã có failures lần sai
-// liên tiếp trong cửa sổ với ngưỡng threshold: chưa đạt ngưỡng thì 0, đạt
+// LockDuration là độ dài khóa tạm tính từ lần sai cuối khi đã có failures lần sai
+// trong cửa sổ với ngưỡng threshold: chưa đạt ngưỡng thì 0, đạt
 // ngưỡng thì 1 phút, mỗi lần sai thêm gấp đôi, trần 15 phút. Ngưỡng không
 // dương thì không khóa.
 func LockDuration(failures, threshold int) time.Duration {

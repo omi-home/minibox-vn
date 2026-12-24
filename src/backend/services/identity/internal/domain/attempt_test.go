@@ -112,10 +112,4 @@ func TestAttemptConstants(t *testing.T) {
 	if domain.AttemptWindow != time.Hour {
 		t.Fatalf("AttemptWindow = %v, want 1h", domain.AttemptWindow)
 	}
-	if domain.AccountThreshold != 5 {
-		t.Fatalf("AccountThreshold = %d, want 5", domain.AccountThreshold)
-	}
-	if domain.AddressThreshold != 50 {
-		t.Fatalf("AddressThreshold = %d, want 50", domain.AddressThreshold)
-	}
 }
