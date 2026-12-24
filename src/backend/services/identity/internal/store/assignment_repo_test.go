@@ -109,24 +109,24 @@ func TestAssignmentRepoRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var got []domain.Grant
+	var empty []domain.Grant
 	err = u.Do(ctx, func(ctx context.Context) error {
-		got, err := repo.Grants(ctx, a.ID())
+		var err error
+		got, err = repo.Grants(ctx, a.ID())
 		if err != nil {
 			return err
 		}
-		wantGrants(t, got, want)
 		// Tài khoản chưa có phân công nào thì Grants rỗng, không lỗi.
-		empty, err := repo.Grants(ctx, uuid.NewV7())
-		if err != nil {
-			return err
-		}
-		if len(empty) != 0 {
-			t.Errorf("Grants của tài khoản lạ = %v, cần rỗng", empty)
-		}
-		return nil
+		empty, err = repo.Grants(ctx, uuid.NewV7())
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantGrants(t, got, want)
+	if len(empty) != 0 {
+		t.Errorf("Grants của tài khoản lạ = %v, cần rỗng", empty)
 	}
 }
 
@@ -152,25 +152,25 @@ func TestAssignmentRepoReplaceEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var gotBefore []domain.Grant
+	var nBefore int
 	err = u.Do(ctx, func(ctx context.Context) error {
-		got, err := repo.Grants(ctx, a.ID())
+		var err error
+		gotBefore, err = repo.Grants(ctx, a.ID())
 		if err != nil {
 			return err
 		}
-		if len(got) != 1 || got[0].RoleCode != domain.OwnerRole {
-			t.Fatalf("trước Replace rỗng, Grants = %+v, cần owner", got)
-		}
-		n, err := repo.ActiveOwners(ctx)
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			t.Fatalf("ActiveOwners trước Replace rỗng = %d, cần 1", n)
-		}
-		return nil
+		nBefore, err = repo.ActiveOwners(ctx)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(gotBefore) != 1 || gotBefore[0].RoleCode != domain.OwnerRole {
+		t.Fatalf("trước Replace rỗng, Grants = %+v, cần owner", gotBefore)
+	}
+	if nBefore != 1 {
+		t.Fatalf("ActiveOwners trước Replace rỗng = %d, cần 1", nBefore)
 	}
 
 	err = u.Do(ctx, func(ctx context.Context) error {
@@ -233,22 +233,20 @@ func TestAssignmentRepoUnknownRole(t *testing.T) {
 	wantKind(t, err, apperr.Validation, "assignment_invalid")
 
 	// Phân công cũ còn nguyên sau lỗi (rollback cả transaction gọi Replace).
+	var gotAfter []domain.Grant
 	err = u.Do(ctx, func(ctx context.Context) error {
-		got, err := repo.Grants(ctx, a.ID())
-		if err != nil {
-			return err
-		}
-		want := []domain.Grant{{
-			Assignment:  domain.Assignment{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}},
-			RoleName:    "Nhân viên kho",
-			Permissions: []string{},
-		}}
-		wantGrants(t, got, want)
-		return nil
+		var err error
+		gotAfter, err = repo.Grants(ctx, a.ID())
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantGrants(t, gotAfter, []domain.Grant{{
+		Assignment:  domain.Assignment{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}},
+		RoleName:    "Nhân viên kho",
+		Permissions: []string{},
+	}})
 }
 
 // TestAssignmentRepoActiveOwners bắt lỗi ActiveOwners đếm cả chủ shop đang

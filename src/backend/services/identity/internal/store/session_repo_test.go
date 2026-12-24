@@ -27,6 +27,7 @@ func TestSessionMethodsRoundTrip(t *testing.T) {
 	_, h1 := domain.NewSecret()
 	_, h2 := domain.NewSecret()
 
+	var methods []string
 	err := u.Do(ctx, func(ctx context.Context) error {
 		if err := accounts.Add(ctx, a); err != nil {
 			return err
@@ -38,13 +39,14 @@ func TestSessionMethodsRoundTrip(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if methods := got.Methods(); !slices.Equal(methods, []string{"pwd"}) {
-			t.Fatalf("phiên mới Methods() = %v, cần [pwd]", methods)
-		}
+		methods = got.Methods()
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(methods, []string{"pwd"}) {
+		t.Fatalf("phiên mới Methods() = %v, cần [pwd]", methods)
 	}
 
 	at := now.Add(time.Minute)
@@ -114,6 +116,7 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var notFoundErr error
 	err = u.Do(ctx, func(ctx context.Context) error {
 		old, used, err := sessions.ForUpdate(ctx, h1)
 		if err != nil || !used {
@@ -139,13 +142,13 @@ func TestSessionRoundTripAndRotate(t *testing.T) {
 		if err != nil || got.RevokedAt() == nil {
 			t.Errorf("sau Save: %+v, %v", got, err)
 		}
-		_, _, err = sessions.ForUpdate(ctx, []byte("khong-co"))
-		wantKind(t, err, apperr.NotFound, "not_found")
+		_, _, notFoundErr = sessions.ForUpdate(ctx, []byte("khong-co"))
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantKind(t, notFoundErr, apperr.NotFound, "not_found")
 
 	// Bảng chỉ chứa băm, không chứa token dạng gốc.
 	var n int

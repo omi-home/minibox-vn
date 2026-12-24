@@ -117,6 +117,7 @@ func TestAccountRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var notFound []error
 	err = u.Do(ctx, func(ctx context.Context) error {
 		gt, err := repo.ActivationForUpdate(ctx, tok.TokenHash())
 		if err != nil || gt.UsedAt() == nil {
@@ -126,13 +127,16 @@ func TestAccountRoundTrip(t *testing.T) {
 			return err
 		}
 		_, err = repo.ActivationForUpdate(ctx, tok.TokenHash())
-		wantKind(t, err, apperr.NotFound, "not_found")
+		notFound = append(notFound, err)
 		_, err = repo.ByID(ctx, uuid.NewV7())
-		wantKind(t, err, apperr.NotFound, "not_found")
+		notFound = append(notFound, err)
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, nfErr := range notFound {
+		wantKind(t, nfErr, apperr.NotFound, "not_found")
 	}
 }
 
@@ -181,10 +185,12 @@ func TestAccountDuplicateEmailConflict(t *testing.T) {
 	pool, u := setup(t)
 	repo := store.NewAccountRepo(pool)
 	ctx := context.Background()
-	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, newAccount(t, "Dup@X.vn")) }); err != nil {
+	dup := newAccount(t, "Dup@X.vn")
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, dup) }); err != nil {
 		t.Fatal(err)
 	}
-	err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, newAccount(t, "dup@x.VN")) })
+	dup2 := newAccount(t, "dup@x.VN")
+	err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, dup2) })
 	wantKind(t, err, apperr.Conflict, "conflict")
 }
 

@@ -87,30 +87,33 @@ func TestMFARepoRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var saved *domain.TOTPCredential
+	var notFoundErr error
 	err = u.Do(ctx, func(ctx context.Context) error {
 		got, err := repo.ForUpdate(ctx, a.ID())
 		if err != nil {
 			return err
 		}
-		if !got.Confirmed() {
-			t.Fatal("sau Save phải Confirmed()")
-		}
-		if got.ConfirmedAt() == nil || !got.ConfirmedAt().Equal(now) {
-			t.Errorf("ConfirmedAt = %v, cần %v", got.ConfirmedAt(), now)
-		}
-		if got.LastUsedStep() == nil || *got.LastUsedStep() != now.Unix()/30 {
-			t.Errorf("LastUsedStep = %v, cần %d", got.LastUsedStep(), now.Unix()/30)
-		}
-		if !bytes.Equal(got.Secret(), secret) {
-			t.Errorf("secret sau Save = %x, cần %x", got.Secret(), secret)
-		}
-		_, err = repo.ForUpdate(ctx, uuid.NewV7())
-		wantKind(t, err, apperr.NotFound, "not_found")
+		saved = got
+		_, notFoundErr = repo.ForUpdate(ctx, uuid.NewV7())
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !saved.Confirmed() {
+		t.Fatal("sau Save phải Confirmed()")
+	}
+	if saved.ConfirmedAt() == nil || !saved.ConfirmedAt().Equal(now) {
+		t.Errorf("ConfirmedAt = %v, cần %v", saved.ConfirmedAt(), now)
+	}
+	if saved.LastUsedStep() == nil || *saved.LastUsedStep() != now.Unix()/30 {
+		t.Errorf("LastUsedStep = %v, cần %d", saved.LastUsedStep(), now.Unix()/30)
+	}
+	if !bytes.Equal(saved.Secret(), secret) {
+		t.Errorf("secret sau Save = %x, cần %x", saved.Secret(), secret)
+	}
+	wantKind(t, notFoundErr, apperr.NotFound, "not_found")
 }
 
 // TestMFARepoAddIfAbsentKeepsFirst bắt lỗi AddIfAbsent lần hai ghi đè secret đầu.
@@ -525,20 +528,23 @@ func TestMFARepoDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var notFoundErr error
+	var okAfterDelete bool
 	err = u.Do(ctx, func(ctx context.Context) error {
-		_, err := repo.ForUpdate(ctx, a.ID())
-		wantKind(t, err, apperr.NotFound, "not_found")
-		ok, err := repo.UseRecoveryCode(ctx, a.ID(), hashes[0], now)
+		var err error
+		_, notFoundErr = repo.ForUpdate(ctx, a.ID())
+		okAfterDelete, err = repo.UseRecoveryCode(ctx, a.ID(), hashes[0], now)
 		if err != nil {
 			return fmt.Errorf("UseRecoveryCode sau Delete: %w", err)
-		}
-		if ok {
-			t.Error("mã khôi phục sau Delete phải trả false")
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantKind(t, notFoundErr, apperr.NotFound, "not_found")
+	if okAfterDelete {
+		t.Error("mã khôi phục sau Delete phải trả false")
 	}
 
 	for table := range map[string]bool{"totp_credential": true, "recovery_code": true} {
@@ -614,20 +620,23 @@ func TestMFARepoDeleteWaitingForCredentialHolder(t *testing.T) {
 		t.Fatal("Delete không kết thúc sau khi transaction giữ khóa commit")
 	}
 
+	var notFoundErr2 error
+	var okAfterDelete2 bool
 	err = u.Do(ctx, func(ctx context.Context) error {
-		_, err := repo.ForUpdate(ctx, a.ID())
-		wantKind(t, err, apperr.NotFound, "not_found")
-		ok, err := repo.UseRecoveryCode(ctx, a.ID(), hashes[0], now)
+		var err error
+		_, notFoundErr2 = repo.ForUpdate(ctx, a.ID())
+		okAfterDelete2, err = repo.UseRecoveryCode(ctx, a.ID(), hashes[0], now)
 		if err != nil {
 			return fmt.Errorf("UseRecoveryCode sau Delete: %w", err)
-		}
-		if ok {
-			t.Error("mã khôi phục vừa tạo trước khi Delete phải trả false")
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantKind(t, notFoundErr2, apperr.NotFound, "not_found")
+	if okAfterDelete2 {
+		t.Error("mã khôi phục vừa tạo trước khi Delete phải trả false")
 	}
 
 	for table := range map[string]bool{"totp_credential": true, "recovery_code": true} {
