@@ -80,6 +80,12 @@ func startLocalCluster() (*cluster, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Hết giờ chờ kết nối thì không xóa dir ở đây: script sh xóa sau khi dừng
+	// postgres, nên lỗi chờ giữ lại ở waitErr riêng để defer không xét tới.
+	waitErr := waitPostgresReady(server, dir)
+	if waitErr != nil {
+		return nil, waitErr
+	}
 	return &cluster{server: server, binDir: binDir}, nil
 }
 
@@ -94,7 +100,7 @@ func initClusterDir(binDir, dir string) error {
 	return nil
 }
 
-// runPostgres khởi chạy postgres trong dir và chờ kết nối được.
+// runPostgres khởi chạy postgres trong dir.
 func runPostgres(binDir, dir string) (*url.URL, error) {
 	logFile, err := os.Create(filepath.Join(dir, "postgres.log"))
 	if err != nil {
@@ -127,9 +133,6 @@ func runPostgres(binDir, dir string) (*url.URL, error) {
 		User:     url.User("postgres"),
 		Path:     "/postgres",
 		RawQuery: url.Values{"host": {dir}, "port": {"5432"}}.Encode(),
-	}
-	if err := waitPostgresReady(server, dir); err != nil {
-		return nil, err
 	}
 	return server, nil
 }
