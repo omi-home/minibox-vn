@@ -147,10 +147,7 @@ func TestValidateAssignmentsTooManyCodes(t *testing.T) {
 	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
 		{RoleCode: "warehouse", Warehouses: warehouseCodes(51)},
 	}))
-	farms := make([]string, 51)
-	for i := range farms {
-		farms[i] = fmt.Sprintf("farm-%02d", i)
-	}
+	farms := farmCodes(51)
 	mustAssignmentInvalid(t, domain.ValidateAssignments([]domain.Assignment{
 		{RoleCode: "production", Farms: farms},
 	}))
