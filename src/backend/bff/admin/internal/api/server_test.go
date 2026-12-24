@@ -42,6 +42,7 @@ type fakeIdentity struct {
 }
 
 func newFakeIdentity(t *testing.T) *fakeIdentity {
+	t.Helper()
 	f := &fakeIdentity{t: t, calls: map[string]int{}, routes: map[string]func(http.ResponseWriter, *http.Request){
 		"POST /auth/login":   tokenPairHandler(accessTok, refreshTok),
 		"POST /auth/refresh": tokenPairHandler("AT-new", "RT-new"),

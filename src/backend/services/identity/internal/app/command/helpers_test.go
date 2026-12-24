@@ -91,6 +91,7 @@ func wantErr(t *testing.T, err error, kind apperr.Kind, code string) {
 
 // wantEnrollCode là tên cũ của wantErr, giữ làm alias cho các test MFA ngoài phạm vi gom.
 func wantEnrollCode(t *testing.T, err error, kind apperr.Kind, code string) {
+	t.Helper()
 	wantErr(t, err, kind, code)
 }
 

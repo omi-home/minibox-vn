@@ -33,7 +33,7 @@ func TestMapErr(t *testing.T) {
 		if want == nil {
 			want = c.in
 		}
-		if got != want {
+		if !errors.Is(got, want) {
 			t.Errorf("%s: mapErr = %v, muốn %v", c.name, got, want)
 		}
 	}
@@ -90,7 +90,8 @@ func TestTextPtr(t *testing.T) {
 }
 
 func TestNewIDIsUnique(t *testing.T) {
-	if newID() == newID() {
+	a, b := newID(), newID()
+	if a == b {
 		t.Error("newID trả trùng")
 	}
 }

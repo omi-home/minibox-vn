@@ -70,6 +70,7 @@ func remoteVerifier(srv *jwksServer, clk *fakeClock) *Verifier {
 }
 
 func signAt(t *testing.T, key *ecdsa.PrivateKey, iss string, now time.Time) string {
+	t.Helper()
 	c := claimsAt(now)
 	c["iss"] = iss
 	return sign(t, key, KeyID(&key.PublicKey), c)

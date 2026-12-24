@@ -116,7 +116,11 @@ func (db *DB) bootstrap(t *testing.T) {
 	if _, err := lock.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(bootstrapLock)); err != nil {
 		t.Fatalf("pgtest: lấy khóa bootstrap: %v", err)
 	}
-	defer lock.Exec(ctx, "SELECT pg_advisory_unlock($1)", int64(bootstrapLock))
+	defer func() {
+		if _, err := lock.Exec(ctx, "SELECT pg_advisory_unlock($1)", int64(bootstrapLock)); err != nil {
+			t.Errorf("pgtest: nhả khóa bootstrap: %v", err)
+		}
+	}()
 
 	conn, err := pgx.Connect(ctx, db.AdminURL())
 	if err != nil {

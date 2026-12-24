@@ -373,6 +373,7 @@ func TestConfirmMFARejectsUnusableSession(t *testing.T) {
 	cases := map[string]func(t *testing.T, e *confirmEnv, a *domain.Account, token string) string{
 		"token lạ": func(*testing.T, *confirmEnv, *domain.Account, string) string { return "khong-co" },
 		"token đã dùng": func(t *testing.T, e *confirmEnv, _ *domain.Account, token string) string {
+			t.Helper()
 			refresh := command.NewRefresh(e.u, e.accounts, e.sessions, e.issuer, e.clock, store.NewAssignmentRepo())
 			if _, err := refresh.Handle(ctx, token); err != nil {
 				t.Fatal(err)
@@ -380,6 +381,7 @@ func TestConfirmMFARejectsUnusableSession(t *testing.T) {
 			return token
 		},
 		"phiên đã thu hồi": func(t *testing.T, e *confirmEnv, _ *domain.Account, token string) string {
+			t.Helper()
 			if err := command.NewLogout(e.u, e.sessions, e.clock).Handle(ctx, token); err != nil {
 				t.Fatal(err)
 			}
@@ -390,6 +392,7 @@ func TestConfirmMFARejectsUnusableSession(t *testing.T) {
 			return token
 		},
 		"tài khoản bị khóa": func(t *testing.T, e *confirmEnv, a *domain.Account, token string) string {
+			t.Helper()
 			if _, err := e.pool.Exec(ctx, `UPDATE account SET status = 'locked' WHERE id = $1`, a.ID()); err != nil {
 				t.Fatal(err)
 			}

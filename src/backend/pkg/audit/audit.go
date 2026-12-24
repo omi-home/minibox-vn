@@ -57,7 +57,7 @@ type Writer struct{}
 // Before và After nil được ghi thành mảng rỗng để khớp cột text[] NOT NULL.
 func (Writer) Write(ctx context.Context, e Entry) error {
 	actorID := pgtype.UUID{}
-	actorName := pgtype.Text{}
+	var actorName pgtype.Text
 	if e.Actor != nil {
 		actorID = pgtype.UUID{Bytes: [16]byte(e.Actor.ID), Valid: true}
 		actorName = pgtype.Text{String: e.Actor.Name, Valid: e.Actor.Name != ""}

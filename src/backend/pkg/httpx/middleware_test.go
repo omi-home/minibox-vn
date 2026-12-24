@@ -3,6 +3,8 @@ package httpx
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +19,36 @@ func TestRecoverHidesPanic(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 500 || strings.Contains(rec.Body.String(), "xyz") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// recoveryOrPanic chạy h và trả panic, nếu có.
+func recoveryOrPanic(h http.Handler) (resp *httptest.ResponseRecorder, recovered any) {
+	rec := httptest.NewRecorder()
+	defer func() { recovered = recover() }()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	return rec, nil
+}
+
+func TestRecoverRethrowsWrappedAbortHandler(t *testing.T) {
+	h := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(fmt.Errorf("bọc: %w", http.ErrAbortHandler))
+	}))
+	_, v := recoveryOrPanic(h)
+	err, ok := v.(error)
+	if !ok || !errors.Is(err, http.ErrAbortHandler) {
+		t.Fatalf("panic bọc ErrAbortHandler phải ném tiếp, nhận %v", v)
+	}
+}
+
+func TestRecoverStringPanicIs500(t *testing.T) {
+	h := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	rec, v := recoveryOrPanic(h)
+	if v != nil {
+		t.Fatalf("panic chuỗi phải thành 500, không ném tiếp %v", v)
+	}
+	if rec.Code != 500 {
+		t.Fatalf("code = %d, muốn 500", rec.Code)
 	}
 }
 
@@ -89,7 +121,9 @@ func TestRecoverAbortsWhenAlreadyWritten(t *testing.T) {
 	}))
 	rec := httptest.NewRecorder()
 	defer func() {
-		if v := recover(); v != http.ErrAbortHandler {
+		v := recover()
+		err, ok := v.(error)
+		if !ok || !errors.Is(err, http.ErrAbortHandler) {
 			t.Fatalf("recover = %v, want http.ErrAbortHandler", v)
 		}
 		if strings.Contains(rec.Body.String(), "internal_error") {
@@ -111,7 +145,9 @@ func TestRequestLogAbortedPanic(t *testing.T) {
 	}))
 	func() {
 		defer func() {
-			if v := recover(); v != http.ErrAbortHandler {
+			v := recover()
+			err, ok := v.(error)
+			if !ok || !errors.Is(err, http.ErrAbortHandler) {
 				t.Fatalf("panic phải được ném tiếp, recover = %v", v)
 			}
 		}()
