@@ -294,6 +294,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Danh sách nhật ký đã lọc và phân trang; cần phiên đã qua MFA và quyền identity.audit.read ở phạm vi toàn hệ thống. */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -412,6 +429,33 @@ export interface components {
             version: number;
             /** @description Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục. */
             permissions: string[];
+        };
+        AuditList: {
+            /** @description Các dòng nhật ký của trang hiện tại theo thứ tự mới nhất trước. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description Tổng số dòng khớp bộ lọc ở mọi trang. */
+            total: number;
+            /** @description Số dòng tối đa mỗi trang. */
+            pageSize: number;
+        };
+        AuditEntry: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Thời điểm ghi nhật ký.
+             */
+            at: string;
+            /** @description Tên người thực hiện; vắng mặt khi không có người thực hiện. */
+            actorName?: string;
+            /** @description Mã thao tác, ví dụ `staff_locked`. */
+            action: string;
+            /** @description Tên đối tượng bị tác động tại thời điểm ghi. */
+            targetName: string;
+            /** @description Các giá trị trước khi đổi. */
+            before: string[];
+            /** @description Các giá trị sau khi đổi. */
+            after: string[];
         };
         Session: {
             /** @enum {string} */
@@ -1398,6 +1442,68 @@ export interface operations {
             };
             /** @description Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listAudit: {
+        parameters: {
+            query?: {
+                /** @description Số trang bắt đầu từ 1; mỗi trang có `pageSize` cố định là 20. Trang vượt cuối trả danh sách rỗng nhưng `total` vẫn đúng. */
+                page?: number;
+                /** @description Chỉ lấy dòng do tài khoản này thực hiện. */
+                actorId?: string;
+                /** @description Chỉ lấy dòng có tài khoản này là người thực hiện hoặc đối tượng bị tác động. */
+                subjectId?: string;
+                /** @description Chỉ lấy dòng có mã thao tác này, ví dụ `staff_locked`. */
+                action?: string;
+                /** @description Mốc thời gian bắt đầu, tính cả mốc; định dạng RFC 3339. */
+                from?: string;
+                /** @description Mốc thời gian kết thúc, không tính mốc; định dạng RFC 3339. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Một trang nhật ký kèm tổng số dòng khớp bộ lọc. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditList"];
+                };
+            };
+            /** @description Tham số truy vấn sai (`invalid_request`), ví dụ `page` nhỏ hơn 1, `actorId` không phải UUID hoặc `from`/`to` sai định dạng. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
