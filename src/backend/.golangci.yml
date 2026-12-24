@@ -43,10 +43,6 @@ linters:
     rules:
       - linters: [funlen]
         path: _test\.go$
-      # testwait.Until dùng tham số tên t thay vì tb; đổi tên ở helper dùng chung
-      # nằm ngoài phạm vi task bật lint, nên loại riêng chỗ này cho tới khi đổi.
-      - linters: [thelper]
-        path: internal/testwait/testwait\.go$
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

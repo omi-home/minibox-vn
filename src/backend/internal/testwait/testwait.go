@@ -24,9 +24,9 @@ func Poll(timeout, every time.Duration, done func() bool) bool {
 
 // Until chờ tới khi done đúng, mỗi 5ms hỏi một lần; hết timeout thì báo
 // Fatalf với what.
-func Until(t testing.TB, timeout time.Duration, what string, done func() bool) {
-	t.Helper()
+func Until(tb testing.TB, timeout time.Duration, what string, done func() bool) {
+	tb.Helper()
 	if !Poll(timeout, 5*time.Millisecond, done) {
-		t.Fatalf("hết %s mà chưa thấy: %s", timeout, what)
+		tb.Fatalf("hết %s mà chưa thấy: %s", timeout, what)
 	}
 }

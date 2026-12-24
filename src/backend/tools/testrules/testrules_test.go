@@ -21,11 +21,30 @@ var fatalMethods = map[string]bool{
 	"Skip": true, "Skipf": true, "SkipNow": true,
 }
 
+// isFatalCall báo cáo lời gọi expr có dừng goroutine của test không: phương
+// thức Fatal-family trên bất kỳ đối tượng nào, hoặc testwait.Until (gọi
+// Fatalf khi hết giờ) nhận diện qua tên package để phân biệt với time.Until.
+func isFatalCall(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if fatalMethods[sel.Sel.Name] {
+		return true
+	}
+	if sel.Sel.Name != "Until" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "testwait"
+}
+
 // offendersInPackage gom mọi khai báo hàm và phương thức của cả package rồi
-// tính một lần tập tên "có gọi Fatal": trực tiếp gọi phương thức Fatal-family
-// trên bất kỳ đối tượng nào, gọi một điểm offender (tên trần hoặc selector
-// .Method), hoặc gọi hàm chuyển tiếp closure vào Do. Việc gom cả package trước
-// khi tính điểm bất động giúp thấy chuỗi helper đi qua nhiều file.
+// tính một lần tập tên "có gọi Fatal": trực tiếp gọi Fatal-family (kể cả
+// testwait.Until) trên bất kỳ đối tượng nào, gọi một điểm offender (tên trần
+// hoặc selector .Method), hoặc gọi hàm chuyển tiếp closure vào Do. Việc gom
+// cả package trước khi tính điểm bất động giúp thấy chuỗi helper đi qua
+// nhiều file.
 func offendersInPackage(files map[string]*ast.File) map[string]bool {
 	calls := map[string]map[string]bool{}
 	direct := map[string]bool{}
@@ -44,7 +63,7 @@ func offendersInPackage(files map[string]*ast.File) map[string]bool {
 				}
 				switch f := call.Fun.(type) {
 				case *ast.SelectorExpr:
-					if fatalMethods[f.Sel.Name] {
+					if isFatalCall(call.Fun) {
 						direct[name] = true
 					}
 					called[f.Sel.Name] = true
@@ -170,8 +189,9 @@ func forwardsToDo(files map[string]*ast.File) map[string]bool {
 	return forwarders
 }
 
-// fatalInClosure báo cáo các lời gọi Fatal-family (trực tiếp hoặc qua điểm
-// offender) bên trong thân closure lit, kèm dòng của lời gọi.
+// fatalInClosure báo cáo các lời gọi Fatal-family và testwait.Until (trực
+// tiếp hoặc qua điểm offender) bên trong thân closure lit, kèm dòng của lời
+// gọi.
 func fatalInClosure(lit *ast.FuncLit, fset *token.FileSet, offenders map[string]bool) []int {
 	var lines []int
 	ast.Inspect(lit.Body, func(inner ast.Node) bool {
@@ -182,7 +202,7 @@ func fatalInClosure(lit *ast.FuncLit, fset *token.FileSet, offenders map[string]
 		pos := fset.Position(c.Pos())
 		switch fun := c.Fun.(type) {
 		case *ast.SelectorExpr:
-			if fatalMethods[fun.Sel.Name] || offenders[fun.Sel.Name] {
+			if isFatalCall(c.Fun) || offenders[fun.Sel.Name] {
 				lines = append(lines, pos.Line)
 			}
 		case *ast.Ident:
@@ -272,7 +292,8 @@ func scanOne(src string) ([]string, error) {
 // TestScanSourceSamples kiểm tra mẫu quét trên các đoạn nhỏ: gọi thẳng, gọi
 // qua helper một và hai tầng, gọi sau khi Do trả về (không báo),
 // sync.Once.Do (không báo), chuỗi helper qua hai file, closure truyền cho
-// hàm chuyển tiếp (báo) và hàm không chuyển tiếp (không báo).
+// hàm chuyển tiếp (báo) và hàm không chuyển tiếp (không báo), testwait.Until
+// gọi thẳng và qua helper (báo) và time.Until (không báo).
 func TestScanSourceSamples(t *testing.T) {
 	single := []struct {
 		name string
@@ -516,6 +537,43 @@ func TestX(t *testing.T) {
 	})
 }`,
 			want: []string{"sample_test.go:14"},
+		},
+		{
+			name: "gọi thẳng testwait.Until trong closure",
+			src: `package store_test
+import ("context"; "testing"; "time"; "minibox/internal/testwait")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		testwait.Until(t, time.Second, "x", func() bool { return true })
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi testwait.Until qua helper cùng package",
+			src: `package store_test
+import ("context"; "testing"; "time"; "minibox/internal/testwait")
+func waitReady(t *testing.T) { testwait.Until(t, time.Second, "x", func() bool { return true }) }
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		waitReady(t)
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:6"},
+		},
+		{
+			name: "time.Until trong closure không báo",
+			src: `package store_test
+import ("context"; "testing"; "time")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		_ = time.Until(time.Now())
+		return nil
+	})
+}`,
+			want: nil,
 		},
 	}
 	for _, tc := range single {
