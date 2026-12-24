@@ -13,7 +13,7 @@ export function api(): AdminClient {
 /**
  * Câu tiếng Việt của một lỗi API, theo mã lỗi trong Problem.
  *
- * @param error - Lỗi từ client (`{ data, error, response }`) hoặc lỗi mạng; không có mã lỗi thì trả câu chung.
+ * @param error - Trường `error` của kết quả client (Problem), hoặc lỗi mạng; không có mã lỗi thì trả câu chung.
  * @param response - Response của lần gọi lỗi; chỉ dùng khi mã lỗi là `too_many_attempts` để đọc `Retry-After`.
  * @returns Câu trong `messages.errors` theo mã lỗi, hoặc câu hệ thống tạm thời gián đoạn khi mã lạ hay mất mạng.
  */
@@ -39,5 +39,5 @@ function waitMinutes(response?: Response): number | undefined {
   const raw = response?.headers.get("Retry-After");
   const seconds = raw === null || raw === undefined ? Number.NaN : Number(raw);
   if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-  return Math.max(1, Math.ceil(seconds / 60));
+  return Math.ceil(seconds / 60);
 }

@@ -74,6 +74,20 @@ test("invalid_credentials giữ câu cũ của màn đăng nhập", () => {
   expect(errorText({ code: "invalid_credentials" })).toBe("Email hoặc mật khẩu không đúng.");
 });
 
+test("mã dùng chung cho nhiều thao tác giữ câu đúng cho mọi thao tác", () => {
+  expect(messages.errors.mfa_code_invalid).toBe("Mã không đúng hoặc đã dùng. Hãy nhập mã khác.");
+  expect(messages.errors.privilege_exceeded).toBe(
+    "Thao tác này vượt quá quyền của bạn. Hãy nhờ người có quyền cao hơn thực hiện.",
+  );
+  expect(messages.errors.conflict).toBe("Dữ liệu đã bị thay đổi. Hãy tải lại trang rồi thử lại.");
+  expect(messages.errors.last_owner).toBe(
+    "Không thể bỏ chủ shop cuối cùng còn hoạt động. Hãy giao vai trò Chủ shop cho người khác trước.",
+  );
+  expect(messages.errors.account_state_invalid).toBe(
+    "Trạng thái tài khoản không cho phép thao tác này. Hãy tải lại trang rồi thử lại.",
+  );
+});
+
 test("mọi mã lỗi mới của plan đều có câu riêng và không dùng gạch dài", () => {
   expect(Object.keys(messages.errors).sort()).toEqual([...KNOWN_CODES, "too_many_attempts"].sort());
   for (const value of Object.values(messages.errors)) {
@@ -108,6 +122,8 @@ test("too_many_attempts làm tròn phút chờ lên; thiếu header thì chờ �
 
 test("mã lạ trả câu hệ thống tạm thời gián đoạn", () => {
   expect(errorText({ code: "ma_loi_la" })).toBe(UNAVAILABLE);
+  expect(errorText({ code: "toString" })).toBe(UNAVAILABLE);
+  expect(errorText({ code: "constructor" })).toBe(UNAVAILABLE);
 });
 
 test("mất mạng và giá trị lạ trả câu hệ thống tạm thời gián đoạn", () => {
