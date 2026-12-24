@@ -161,6 +161,24 @@ func TestEnrollMFAAlreadyConfirmedIsRejected(t *testing.T) {
 	if !errors.Is(err, domain.ErrMFAAlreadyEnabled) {
 		t.Fatalf("err = %v, muốn domain.ErrMFAAlreadyEnabled", err)
 	}
+	// Credential đã xác nhận phải giữ nguyên sau lần enroll bị từ chối.
+	var stored *domain.TOTPCredential
+	if err := e.u.Do(ctx, func(ctx context.Context) error {
+		var err error
+		stored, err = e.mfa.ForUpdate(ctx, a.ID())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stored == nil || !stored.Confirmed() {
+		t.Fatalf("credential sau enroll bị từ chối = %+v, muốn vẫn đã xác nhận", stored)
+	}
+	if !bytes.Equal(stored.Secret(), secret) {
+		t.Fatal("secret của credential đã đổi sau enroll bị từ chối")
+	}
+	if stored.ConfirmedAt() == nil || !stored.ConfirmedAt().Equal(e.clock.Now()) {
+		t.Fatalf("ConfirmedAt = %v, muốn %v", stored.ConfirmedAt(), e.clock.Now())
+	}
 }
 
 func TestEnrollMFAAccountCannotSignInIsRejected(t *testing.T) {
