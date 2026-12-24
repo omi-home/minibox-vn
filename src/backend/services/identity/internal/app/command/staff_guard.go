@@ -9,6 +9,11 @@ import (
 	"minibox/services/identity/internal/domain"
 )
 
+// errUnauthorized báo thiếu người thực hiện trong ctx hoặc tài khoản không
+// tồn tại / không đăng nhập được. Cùng Detail với tầng xác thực access token
+// để client không phân biệt được.
+var errUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
+
 // ensureCoversRoles kiểm người thực hiện trong ctx có đủ mọi quyền của các vai trò giao cho theo assignments.
 // assignments được tra cứu trong danh mục roles; mã vai trò không có trả domain.ErrAssignmentInvalid.
 // Người thực hiện là currentuser trong ctx; thiếu một quyền toàn hệ thống của vai trò được giao thì trả
@@ -16,7 +21,7 @@ import (
 func ensureCoversRoles(ctx context.Context, roles app.RoleRepository, assignments []domain.Assignment) error {
 	u, ok := currentuser.From(ctx)
 	if !ok {
-		return apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
+		return errUnauthorized
 	}
 	if len(assignments) == 0 {
 		return nil
@@ -47,7 +52,7 @@ func ensureCoversRoles(ctx context.Context, roles app.RoleRepository, assignment
 func ensureCoversGrants(ctx context.Context, grants []domain.Grant) error {
 	u, ok := currentuser.From(ctx)
 	if !ok {
-		return apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
+		return errUnauthorized
 	}
 	for _, g := range grants {
 		if !domain.Covers(u.Permissions, g.Permissions) {

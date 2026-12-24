@@ -7,14 +7,9 @@ import (
 
 	"uuid"
 
-	"minibox/pkg/apperr"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/domain"
 )
-
-// errEnrollUnauthorized báo tài khoản không tồn tại hoặc không đăng nhập được.
-// Cùng Detail với tầng xác thực access token để client không phân biệt được.
-var errEnrollUnauthorized = apperr.New(apperr.Unauthorized, "unauthorized", "Access token thiếu hoặc không hợp lệ.")
 
 // EnrollMFAOutput là secret và URI otpauth để đăng ký ứng dụng xác thực.
 type EnrollMFAOutput struct {
@@ -47,13 +42,13 @@ func (e *EnrollMFA) Handle(ctx context.Context, accountID uuid.UUID) (EnrollMFAO
 	err := e.tx.Do(ctx, func(ctx context.Context) error {
 		acc, err := e.accounts.ForUpdate(ctx, accountID)
 		if isNotFound(err) {
-			return errEnrollUnauthorized
+			return errUnauthorized
 		}
 		if err != nil {
 			return err
 		}
 		if !acc.CanSignIn() {
-			return errEnrollUnauthorized
+			return errUnauthorized
 		}
 		now := e.clock.Now()
 		cred := domain.NewTOTPCredential(uuid.NewV7(), accountID, domain.NewTOTPSecret(), now)
