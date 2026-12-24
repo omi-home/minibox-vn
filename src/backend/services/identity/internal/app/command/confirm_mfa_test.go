@@ -408,6 +408,9 @@ func TestConfirmMFARejectsUnusableSession(t *testing.T) {
 			_, err := e.confirm.Handle(ctx, command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)})
 			wantSessionExpired(t, err)
 			e.wantUntouched(t, a.ID())
+			if n := e.mfaFailed(t, a); n != 0 {
+				t.Fatalf("phiên không dùng được không được ghi mfa_failed, nhận %d", n)
+			}
 			if n := e.failures(t, a.ID()); n != 0 {
 				t.Fatalf("phiên không dùng được không được đếm lần thử, bộ đếm = %d", n)
 			}
@@ -423,6 +426,9 @@ func TestConfirmMFAWithoutEnrolmentIsRejected(t *testing.T) {
 	_, err := e.confirm.Handle(context.Background(), command.ConfirmMFAInput{RefreshToken: token, Code: "123456"})
 	wantEnrollCode(t, err, apperr.Conflict, "mfa_not_enabled")
 	e.wantUntouched(t, a.ID())
+	if n := e.mfaFailed(t, a, "123456"); n != 0 {
+		t.Fatalf("chưa đăng ký không được ghi mfa_failed, nhận %d", n)
+	}
 }
 
 // TestConfirmMFAAuditorFailureRollsBackCounter ghi nhật ký lỗi làm rollback
