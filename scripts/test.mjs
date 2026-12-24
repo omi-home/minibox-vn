@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GROUPS } from "./lib/groups.mjs";
+import { goLint } from "./lib/goLint.mjs";
 import { run, assertRan } from "./lib/run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,7 +18,7 @@ function hasGo(dir) {
 async function goTests() {
   const cwd = at("src", "backend");
   if (!hasGo(cwd)) return null;
-  if ((await run("go", ["vet", "./..."], { cwd })) !== 0) return 1;
+  if ((await goLint(cwd)) !== 0) return 1;
   let count = 0;
   let buf = "";
   const feed = (line) => {

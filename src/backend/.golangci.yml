@@ -1,0 +1,52 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - errorlint
+    - ineffassign
+    - unused
+    - forbidigo
+    - funlen
+    - thelper
+    - nolintlint
+  settings:
+    staticcheck:
+      checks: ["SA*"]
+    errcheck:
+      exclude-functions:
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (*sql.DB).Close
+        - (*sql.Conn).Close
+        - (*github.com/jackc/pgx/v5.Conn).Close
+    forbidigo:
+      forbid:
+        - pattern: ^time\.Sleep$
+      analyze-types: true
+    funlen:
+      lines: 60
+      statements: -1
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    rules:
+      - linters: [funlen]
+        path: _test\.go$
+      # testwait.Until dùng tham số tên t thay vì tb; đổi tên ở helper dùng chung
+      # nằm ngoài phạm vi task bật lint, nên loại riêng chỗ này cho tới khi đổi.
+      - linters: [thelper]
+        path: internal/testwait/testwait\.go$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

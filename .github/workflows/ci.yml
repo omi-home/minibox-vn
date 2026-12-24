@@ -107,6 +107,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-client-18
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - name: Install golangci-lint 2.16.0
+        run: |
+          archive=golangci-lint-2.16.0-linux-amd64.tar.gz
+          curl -fsSL -o "/tmp/$archive" \
+            "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/$archive"
+          echo "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  /tmp/$archive" \
+            | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/golangci-lint"
+          tar -xzf "/tmp/$archive" -C "$RUNNER_TEMP/golangci-lint" --strip-components=1
+          echo "$RUNNER_TEMP/golangci-lint" >> "$GITHUB_PATH"
       - run: node scripts/test.mjs go
 
   frontend:
