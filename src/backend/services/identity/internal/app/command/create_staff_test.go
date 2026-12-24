@@ -25,11 +25,10 @@ var staffNow = time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
 // người thực hiện thật trong DB để audit_log thỏa khóa ngoại actor_account_id.
 type staffEnv struct {
 	*env
-	auditor      app.Auditor
-	createStaff  *command.CreateStaff
-	ownerID      uuid.UUID
-	managerID    uuid.UUID
-	spareOwnerID uuid.UUID
+	auditor     app.Auditor
+	createStaff *command.CreateStaff
+	ownerID     uuid.UUID
+	managerID   uuid.UUID
 }
 
 func newStaffEnv(t *testing.T) *staffEnv {
@@ -37,28 +36,25 @@ func newStaffEnv(t *testing.T) *staffEnv {
 	e := setup(t)
 	s := &staffEnv{env: e, auditor: audit.Writer{}}
 	s.createStaff = command.NewCreateStaff(e.tx, e.accounts, store.NewRoleRepo(), e.assignments, s.auditor, e.clock)
-	s.ownerID = s.addActor(t, "owner@minibox.vn", "Người Thực Hiện", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: domain.OwnerRole}})
+	s.ownerID = s.addActor(t, "owner@minibox.vn", "Người Thực Hiện", []domain.Assignment{{RoleCode: domain.OwnerRole}})
 	// Người quản lý không phải chủ shop: vai trò warehouse có phạm vi trong DB, quyền chỉ ở context.
-	s.managerID = s.addActor(t, "manager@minibox.vn", "Người Quản Lý", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}}})
+	s.managerID = s.addActor(t, "manager@minibox.vn", "Người Quản Lý", []domain.Assignment{{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}}})
 	// Chủ shop dự bị: giữ đúng hai chủ shop active trong env để các test khóa/gỡ chủ shop
 	// bằng ownerCtx không vướng last_owner, trong khi manager ở trên không phải chủ shop.
-	s.spareOwnerID = s.addActor(t, "owner-phu@minibox.vn", "Chủ Shop Phụ", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: domain.OwnerRole}})
+	s.addActor(t, "owner-phu@minibox.vn", "Chủ Shop Phụ", []domain.Assignment{{RoleCode: domain.OwnerRole}})
 	return s
 }
 
 // addActor thêm một tài khoản nhân viên active vào DB và trả id.
-func (s *staffEnv) addActor(t *testing.T, email, display string, status domain.AccountStatus, hash string, assignments []domain.Assignment) uuid.UUID {
+func (s *staffEnv) addActor(t *testing.T, email, display string, assignments []domain.Assignment) uuid.UUID {
 	t.Helper()
 	id := uuid.NewV7()
-	acc := domain.RestoreAccount(id, domain.KindStaff, email, email, nil, display, hash, status, 1, staffNow, staffNow)
+	acc := domain.RestoreAccount(id, domain.KindStaff, email, email, nil, display, "dummy-hash", domain.StatusActive, 1, staffNow, staffNow)
 	if err := s.tx.Do(context.Background(), func(ctx context.Context) error {
 		if err := s.accounts.Add(ctx, acc); err != nil {
 			return err
 		}
-		if len(assignments) > 0 {
-			return s.assignments.Replace(ctx, id, assignments, staffNow)
-		}
-		return nil
+		return s.assignments.Replace(ctx, id, assignments, staffNow)
 	}); err != nil {
 		t.Fatalf("tạo actor %s: %v", email, err)
 	}
