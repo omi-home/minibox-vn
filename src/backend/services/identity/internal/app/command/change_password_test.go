@@ -515,7 +515,7 @@ func TestChangePasswordTokenRotatedBetweenPhases(t *testing.T) {
 	})
 	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
 	if got := e.byID(t, s.AccountID()); got.PasswordHash() != oldHash {
-		t.Fatal("token đã xoáy vẫn đổi mật khẩu")
+		t.Fatal("token đã xoay vẫn đổi mật khẩu")
 	}
 	var n int
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'password_changed'`).Scan(&n); err != nil {
