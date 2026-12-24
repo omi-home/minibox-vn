@@ -150,8 +150,8 @@ func (l *Login) verifyPassword(ctx context.Context, acc *domain.Account, passwor
 
 // openSessionWithRetry mở phiên mới qua openSession; nếu mật khẩu đổi trong
 // lúc Verify thì kiểm tra lại một lần với hash mới rồi thử lại, đổi lần hai
-// thì từ chối đếm thêm lần thử sai. Trả token, hash cuối cùng đã đối chiếu và
-// cờ cần băm lại.
+// thì đếm thêm một lần thử sai theo IP rồi từ chối. Trả token, hash cuối cùng
+// đã đối chiếu và cờ cần băm lại.
 func (l *Login) openSessionWithRetry(ctx context.Context, in LoginInput, acc *domain.Account, hash string, needsRehash bool, now time.Time) (app.Tokens, string, bool, error) {
 	session := domain.NewSession(uuid.NewV7(), acc.ID(), l.clock.Now())
 	refresh, refreshHash := domain.NewSecret()
