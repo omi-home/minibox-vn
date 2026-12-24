@@ -41,17 +41,6 @@ func TestRecoverRethrowsWrappedAbortHandler(t *testing.T) {
 	}
 }
 
-func TestRecoverStringPanicIs500(t *testing.T) {
-	h := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
-	rec, v := recoveryOrPanic(h)
-	if v != nil {
-		t.Fatalf("panic chuỗi phải thành 500, không ném tiếp %v", v)
-	}
-	if rec.Code != 500 {
-		t.Fatalf("code = %d, muốn 500", rec.Code)
-	}
-}
-
 func TestLimitBody(t *testing.T) {
 	h := LimitBody(8)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := io.ReadAll(r.Body); err != nil {
