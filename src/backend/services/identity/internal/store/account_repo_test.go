@@ -212,6 +212,8 @@ func TestLockOwnerCreationBlocksSecondTx(t *testing.T) {
 		})
 	}()
 	<-held
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	acquired := make(chan error, 1)
 	go func() {
 		acquired <- u.Do(ctx, func(ctx context.Context) error { return repo.LockOwnerCreation(ctx) })
@@ -221,7 +223,7 @@ func TestLockOwnerCreationBlocksSecondTx(t *testing.T) {
 		t.Fatalf("transaction thứ hai không được chờ: %v", err)
 	case <-time.After(500 * time.Millisecond):
 	}
-	close(release)
+	free()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

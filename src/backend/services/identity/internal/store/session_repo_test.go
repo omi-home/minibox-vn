@@ -190,6 +190,8 @@ func TestSessionForUpdateBlocksSecondTx(t *testing.T) {
 		})
 	}()
 	<-held
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	second := make(chan error, 1)
 	go func() {
 		second <- u.Do(ctx, func(ctx context.Context) error {
@@ -202,7 +204,7 @@ func TestSessionForUpdateBlocksSecondTx(t *testing.T) {
 		t.Fatalf("transaction thứ hai không được chờ: %v", err)
 	case <-time.After(500 * time.Millisecond):
 	}
-	close(release)
+	free()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
