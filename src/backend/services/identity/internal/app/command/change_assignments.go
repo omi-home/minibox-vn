@@ -88,7 +88,7 @@ func (c *ChangeAssignments) Handle(ctx context.Context, in ChangeAssignmentsInpu
 			}
 		}
 		// Tăng version tài khoản bằng khóa lạc quan để chặn ghi đè: Update so khớp
-		// version trong SQL. Touch chỉ đặt lại updated_at để version có hiệu lực.
+		// version trong SQL. Touch chỉ đặt lại updated_at; version do Update tăng.
 		acc.Touch(now)
 		if err := c.accounts.Update(ctx, acc); err != nil {
 			return err
