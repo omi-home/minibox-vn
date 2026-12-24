@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -90,6 +91,16 @@ func TestTooManyAttempts(t *testing.T) {
 	}
 	if ae.Detail == "" {
 		t.Fatal("Detail không được rỗng")
+	}
+	if !errors.Is(err, domain.ErrTooManyAttempts) {
+		t.Fatalf("errors.Is(TooManyAttempts, ErrTooManyAttempts) = false, err = %v", err)
+	}
+	if errors.Is(err, domain.ErrSessionExpired) {
+		t.Fatalf("errors.Is(TooManyAttempts, ErrSessionExpired) = true, phải false")
+	}
+	// Bọc lỗi quanh TooManyAttempts vẫn match sentinel.
+	if !errors.Is(errors.Join(errors.New("gốc"), err), domain.ErrTooManyAttempts) {
+		t.Fatalf("errors.Is với lỗi bọc quanh TooManyAttempts phải true")
 	}
 	// RetryAfter bằng đúng wait nhận vào; wait 0 thì không có gợi ý chờ.
 	if ae := mustAppErr(t, domain.TooManyAttempts(0)); ae.RetryAfter != 0 {
