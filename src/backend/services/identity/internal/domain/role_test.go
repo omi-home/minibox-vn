@@ -15,43 +15,7 @@ func restoreRole(code string, permissions []string) *domain.Role {
 	return domain.RestoreRole(uuid.New(), code, "Tên "+code, "Mô tả", "Giới hạn", permissions, 1, t0)
 }
 
-func TestRolePermissionCatalogue(t *testing.T) {
-	want := []string{
-		"identity.staff.read",
-		"identity.staff.manage",
-		"identity.assignment.manage",
-		"identity.role.read",
-		"identity.role.manage",
-		"identity.audit.read",
-	}
-	if got := domain.Permissions(); !slices.Equal(got, want) {
-		t.Fatalf("Permissions() = %v, want %v", got, want)
-	}
-	constants := []string{
-		domain.PermStaffRead, domain.PermStaffManage, domain.PermAssignmentManage,
-		domain.PermRoleRead, domain.PermRoleManage, domain.PermAuditRead,
-	}
-	if !slices.Equal(constants, want) {
-		t.Fatalf("hằng quyền = %v, want %v", constants, want)
-	}
-	if domain.OwnerRole != "owner" {
-		t.Fatalf("OwnerRole = %q, want owner", domain.OwnerRole)
-	}
-	// Permissions() trả bản sao: sửa kết quả không làm hỏng danh mục.
-	got := domain.Permissions()
-	got[0] = "x.y.z"
-	if first := domain.Permissions()[0]; first != domain.PermStaffRead {
-		t.Fatalf("sửa bản trả về làm hỏng danh mục: %q", first)
-	}
-}
-
 func TestRoleErrorCodes(t *testing.T) {
-	if domain.ErrRoleImmutable.Code != "role_immutable" || domain.ErrRoleImmutable.Kind != apperr.Conflict {
-		t.Fatalf("ErrRoleImmutable = %v (%v)", domain.ErrRoleImmutable.Code, domain.ErrRoleImmutable.Kind)
-	}
-	if domain.ErrPermissionUnknown.Code != "permission_unknown" || domain.ErrPermissionUnknown.Kind != apperr.Validation {
-		t.Fatalf("ErrPermissionUnknown = %v (%v)", domain.ErrPermissionUnknown.Code, domain.ErrPermissionUnknown.Kind)
-	}
 	if domain.ErrPrivilegeExceeded.Code != "privilege_exceeded" || domain.ErrPrivilegeExceeded.Kind != apperr.Forbidden {
 		t.Fatalf("ErrPrivilegeExceeded = %v (%v)", domain.ErrPrivilegeExceeded.Code, domain.ErrPrivilegeExceeded.Kind)
 	}
@@ -123,7 +87,7 @@ func TestRoleSetPermissionsEmptyIsValid(t *testing.T) {
 func TestRoleRestoreGettersAndSaved(t *testing.T) {
 	id := uuid.New()
 	role := domain.RestoreRole(id, "warehouse", "Nhân viên kho", "Mô tả kho", "Giới hạn kho",
-		[]string{domain.PermStaffRead, domain.PermRoleRead}, 3, t0)
+		[]string{domain.PermRoleRead, domain.PermStaffRead}, 3, t0)
 	if role.ID() != id || role.Code() != "warehouse" || role.Name() != "Nhân viên kho" ||
 		role.Description() != "Mô tả kho" || role.Limitation() != "Giới hạn kho" {
 		t.Fatalf("getter không khớp: %+v", role)

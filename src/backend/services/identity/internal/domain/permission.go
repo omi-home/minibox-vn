@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // Mã quyền của vai trò nhân viên; vai trò Chủ shop luôn có mọi quyền.
 const (
 	// PermStaffRead là quyền đọc thông tin nhân viên.
@@ -32,25 +34,12 @@ func Permissions() []string {
 
 // permissionRank trả hạng của mã quyền trong danh mục, -1 khi mã lạ.
 func permissionRank(code string) int {
-	for i, p := range permissions {
-		if p == code {
-			return i
-		}
-	}
-	return -1
+	return slices.Index(permissions, code)
 }
 
 // orderPermissions sắp xếp mã quyền theo danh mục.
 func orderPermissions(codes []string) []string {
-	rank := make(map[string]int, len(permissions))
-	for i, p := range permissions {
-		rank[p] = i
-	}
-	out := append([]string(nil), codes...)
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && rank[out[j]] < rank[out[j-1]]; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	out := slices.Clone(codes)
+	slices.SortFunc(out, func(a, b string) int { return permissionRank(a) - permissionRank(b) })
 	return out
 }
