@@ -243,6 +243,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Danh sách vai trò; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống. */
+        get: operations["listRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/roles/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chi tiết một vai trò kèm người giữ; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống. */
+        get: operations["getRole"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/roles/{code}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. */
+        put: operations["changeRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -329,6 +380,38 @@ export interface components {
             version: number;
             /** @description Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công. */
             assignments: components["schemas"]["AssignmentInput"][];
+        };
+        RoleList: {
+            items: components["schemas"]["Role"][];
+        };
+        Role: {
+            code: string;
+            name: string;
+            description: string;
+            limitation: string;
+            /** @description Tập mã quyền hiện tại, đã sắp theo danh mục. */
+            permissions: string[];
+            /** @description Số phân công đang giữ vai trò. */
+            holderCount: number;
+            /** @description Số phiên bản để khóa lạc quan khi sửa quyền. */
+            version: number;
+            /** @description Người đang giữ vai trò kèm phạm vi đã giao; ở danh sách luôn rỗng. */
+            holders: components["schemas"]["RoleHolder"][];
+        };
+        RoleHolder: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+            /** @description Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            farms: string[];
+            /** @description Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng. */
+            warehouses: string[];
+        };
+        ChangeRoleRequest: {
+            /** @description Version vai trò đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`. */
+            version: number;
+            /** @description Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục. */
+            permissions: string[];
         };
         Session: {
             /** @enum {string} */
@@ -1153,6 +1236,166 @@ export interface operations {
                 };
             };
             /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            413: components["responses"]["RequestTooLarge"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Danh sách vai trò. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleList"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Thông tin vai trò kèm người giữ. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có vai trò với mã này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Đã thay tập quyền của vai trò. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Yêu cầu không hợp lệ (`invalid_request`) hoặc mã quyền ngoài danh mục (`permission_unknown`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi quyền vượt quyền của mình (`privilege_exceeded`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Không có vai trò với mã này (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -549,6 +549,123 @@ paths:
           $ref: "#/components/responses/RequestTooLarge"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /api/roles:
+    get:
+      operationId: listRoles
+      summary: Danh sách vai trò; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống.
+      responses:
+        "200":
+          description: Danh sách vai trò.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleList"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/roles/{code}:
+    get:
+      operationId: getRole
+      summary: Chi tiết một vai trò kèm người giữ; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9_-]+$"
+      responses:
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "200":
+          description: Thông tin vai trò kèm người giữ.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có vai trò với mã này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/roles/{code}/permissions:
+    put:
+      operationId: changeRole
+      summary: Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9_-]+$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeRoleRequest"
+      responses:
+        "204":
+          description: Đã thay tập quyền của vai trò.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`) hoặc mã quyền ngoài danh mục (`permission_unknown`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi quyền vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có vai trò với mã này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   responses:
     InvalidRequest:
@@ -763,6 +880,74 @@ components:
           description: Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công.
           items:
             $ref: "#/components/schemas/AssignmentInput"
+    RoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+    Role:
+      type: object
+      required: [code, name, description, limitation, permissions, holderCount, version, holders]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        limitation:
+          type: string
+        permissions:
+          type: array
+          description: Tập mã quyền hiện tại, đã sắp theo danh mục.
+          items:
+            type: string
+        holderCount:
+          type: integer
+          description: Số phân công đang giữ vai trò.
+        version:
+          type: integer
+          description: Số phiên bản để khóa lạc quan khi sửa quyền.
+        holders:
+          type: array
+          description: Người đang giữ vai trò kèm phạm vi đã giao; ở danh sách luôn rỗng.
+          items:
+            $ref: "#/components/schemas/RoleHolder"
+    RoleHolder:
+      type: object
+      required: [id, displayName, farms, warehouses]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+    ChangeRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [version, permissions]
+      properties:
+        version:
+          type: integer
+          description: Version vai trò đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+        permissions:
+          type: array
+          description: Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục.
+          items:
+            type: string
     Session:
       type: object
       required: [state]
