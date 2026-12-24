@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { messages } from "@/shared/messages";
 import { LoginForm } from "./LoginForm";
 
 const router = { replace: vi.fn(), refresh: vi.fn() };
@@ -82,4 +83,41 @@ test("activated hiện dòng báo đã đặt mật khẩu", () => {
   const alert = screen.getByText("Đã đặt mật khẩu. Hãy đăng nhập.").closest('[role="status"]');
   expect(alert).toBeTruthy();
   expect(alert?.className).toContain("success");
+});
+
+test("429 hiện Alert tạm dừng kèm thời gian chờ và khóa nút gửi cho tới hết thời gian", async () => {
+  vi.useFakeTimers();
+  try {
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        { code: "too_many_attempts" },
+        { status: 429, headers: { "content-type": "application/problem+json", "Retry-After": "61" } },
+      ),
+    );
+    render(<LoginForm />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+    await act(async () => {});
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Tạm dừng đăng nhập");
+    expect(alert.textContent).toContain("Thử lại sau 2 phút.");
+    const submit = screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(router.replace).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(submit.disabled).toBe(true);
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(submit.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("câu dẫn và chân panel nhắc bước hai lớp và ghi nhật ký", () => {
+  expect(messages.auth.loginDescription).toBe(
+    "Dùng tài khoản nhân viên Minibox. Bước sau cần mã xác thực hai lớp.",
+  );
+  expect(messages.auth.notice).toContain("Mỗi lần đăng nhập và thao tác nhạy cảm đều được ghi nhật ký.");
 });
