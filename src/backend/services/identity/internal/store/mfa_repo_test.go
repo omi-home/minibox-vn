@@ -330,8 +330,10 @@ func TestMFARepoRecoveryCodeConcurrentUse(t *testing.T) {
 		})
 		second <- ok
 	}()
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	waitForLockWaiter(t, pool)
-	close(release)
+	free()
 
 	select {
 	case ok := <-first:

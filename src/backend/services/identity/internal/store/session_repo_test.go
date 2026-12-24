@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -266,8 +267,10 @@ func TestSessionForUpdateWaiterSeesRotatedToken(t *testing.T) {
 		})
 		second <- r
 	}()
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	waitForLockWaiter(t, pool)
-	close(release)
+	free()
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
