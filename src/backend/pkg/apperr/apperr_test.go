@@ -32,6 +32,33 @@ func TestErrorString(t *testing.T) {
 	}
 }
 
+func TestIsByCode(t *testing.T) {
+	base := apperr.New(apperr.TooManyRequests, "too_many_attempts", "thử lại sau")
+	sameCodeOtherWait := &apperr.Error{Code: "too_many_attempts", Kind: apperr.TooManyRequests, Detail: "khác", RetryAfter: 90 * time.Second}
+	otherCode := apperr.New(apperr.Unauthorized, "session_expired", "hết phiên")
+
+	if !errors.Is(sameCodeOtherWait, base) {
+		t.Fatal("cùng Code nhưng khác RetryAfter/Detail phải errors.Is đúng")
+	}
+	if !errors.Is(base, base) {
+		t.Fatal("cùng instance phải errors.Is đúng")
+	}
+	// Bọc %w vẫn match theo Code.
+	wrapped := fmt.Errorf("lớp ngoài: %w", sameCodeOtherWait)
+	if !errors.Is(wrapped, base) {
+		t.Fatal("bọc %w quanh lỗi cùng Code phải errors.Is đúng")
+	}
+	if errors.Is(otherCode, base) || errors.Is(base, otherCode) {
+		t.Fatal("khác Code phải errors.Is sai")
+	}
+	if errors.Is(base, errors.New("too_many_attempts")) {
+		t.Fatal("target không phải *apperr.Error phải errors.Is sai")
+	}
+	if errors.Is(errors.New("x"), base) {
+		t.Fatal("lỗi thường so với target *apperr.Error phải sai")
+	}
+}
+
 func TestErrorRetryAfterField(t *testing.T) {
 	e := &apperr.Error{Code: "too_many_attempts", Kind: apperr.TooManyRequests, RetryAfter: 61 * time.Second}
 	if e.RetryAfter != 61*time.Second || e.Kind != apperr.TooManyRequests {

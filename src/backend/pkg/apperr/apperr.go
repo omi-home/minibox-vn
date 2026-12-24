@@ -45,8 +45,9 @@ func New(kind Kind, code, detail string) *Error {
 	return &Error{Code: code, Kind: kind, Detail: detail}
 }
 
-// Is cho biết lỗi có cùng mã với target không; so theo Code để bản sao mang
-// Retry-After vẫn match sentinel gốc (errors.Is(err, ErrTooManyAttempts)).
+// Is cho biết lỗi có cùng mã với target không; so theo Code để các bản sao
+// của cùng một lỗi nghiệp vụ (khác RetryAfter hay Detail) vẫn match nhau qua
+// errors.Is.
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
 	if !ok {
