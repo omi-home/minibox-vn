@@ -596,18 +596,17 @@ func TestChangeAssignmentsConcurrentRemoveLastOwnerKeepsOne(t *testing.T) {
 		t.Fatalf("thành công %d, last_owner %d; muốn 1 và 1", ok, lastOwner)
 	}
 
+	var n int
 	err := e.tx.Do(context.Background(), func(ctx context.Context) error {
-		n, err := e.assignments.ActiveOwners(ctx)
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			t.Fatalf("ActiveOwners = %d, muốn 1", n)
-		}
-		return nil
+		var err error
+		n, err = e.assignments.ActiveOwners(ctx)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("ActiveOwners = %d, muốn 1", n)
 	}
 	if rows := e.auditRows(t); len(rows) != 1 || rows[0].Action != app.ActionAssignmentChanged {
 		t.Fatalf("audit rows = %+v, muốn 1 assignment_changed", rows)
