@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"uuid"
@@ -34,18 +35,12 @@ func (r *Role) SetPermissions(codes []string, now time.Time) error {
 	if r.code == OwnerRole {
 		return ErrRoleImmutable
 	}
-	seen := make(map[string]bool, len(codes))
-	next := make([]string, 0, len(codes))
 	for _, code := range codes {
 		if permissionRank(code) < 0 {
 			return ErrPermissionUnknown
 		}
-		if !seen[code] {
-			seen[code] = true
-			next = append(next, code)
-		}
 	}
-	r.permissions = orderPermissions(next)
+	r.permissions = slices.Compact(orderPermissions(codes))
 	r.updatedAt = now
 	return nil
 }
