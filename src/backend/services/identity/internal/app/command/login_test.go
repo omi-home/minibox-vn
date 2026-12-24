@@ -994,10 +994,7 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Changer giữ dòng tài khoản tới hết transaction, làm thay đổi rồi
-			// chờ cả hai tín hiệu: lockHeld (đã khóa) và cleanup (test đã xác
-			// nhận login đang xếp hàng chờ khóa), rồi mới commit. Nhờ vậy login
-			// bắt buộc đọc dòng sau khi thay đổi commit.
+			// Changer giữ khóa dòng tài khoản, làm thay đổi rồi chờ commitGate mới commit.
 			lockHeld := make(chan struct{})
 			commitGate := make(chan struct{})
 			var commitOnce sync.Once
@@ -1018,11 +1015,13 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 					return nil
 				})
 			}()
-			<-lockHeld
+			select {
+			case <-lockHeld:
+			case err := <-changeDone:
+				t.Fatalf("transaction đổi mật khẩu/thay đổi lỗi trước khi khóa: %v", err)
+			}
 
-			// Verify đạt chạy ngay sau khi login vào; hook báo cho test và mở cho
-			// login được đi tiếp vào transaction mở phiên lặp hai lần (hook chỉ
-			// chặn tối đa một lần qua sync.Once).
+			// Hook báo khi Verify thành công lần đầu, không chặn login.
 			loginAtForUpdate := make(chan struct{})
 			verifying := &hookedVerifyHasher{afterVerify: func() { close(loginAtForUpdate) }}
 			login, err := command.NewLogin(ctx, e.u, accounts, sessions, verifying,
@@ -1039,12 +1038,13 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 				loginDone <- terr
 			}()
 
-			// Login đã qua Verify thì phải đang chờ khóa dòng tài khoản trong
-			// transaction mở phiên. Khi login chưa khóa dòng (mã cũ), nó hoàn
-			// thành ngay và để lại phiên mới; waitAccountLockWaiter sẽ hết hạn
-			// và test FAIL đúng mục đích Step 2, có kèm số phiên thực tế.
-			<-loginAtForUpdate
-			e.waitAccountLockWaiter(t)
+			// Login đã qua Verify phải đang chờ khóa dòng tài khoản trong transaction mở phiên.
+			select {
+			case <-loginAtForUpdate:
+			case err := <-loginDone:
+				t.Fatalf("Login lỗi trước khi vào transaction mở phiên: %v", err)
+			}
+			waitLockWaiter(t, e.pool)
 			select {
 			case err := <-loginDone:
 				t.Fatalf("Login không được hoàn thành khi đang chờ khóa dòng tài khoản: %v", err)
@@ -1127,25 +1127,4 @@ func (h *hookedVerifyHasher) Verify(ctx context.Context, hash, password string) 
 		h.once.Do(h.afterVerify)
 	}
 	return ok, rehash, err
-}
-
-// waitAccountLockWaiter chờ đến khi có một kết nối của database đang chờ khóa
-// hàng trên dòng account; deadline 10s, poll 10ms, giống waitLockWaiter trong
-// enroll_mfa_test.go (bản của sessionEnv vì pool ở đây là app pool).
-func (e *sessionEnv) waitAccountLockWaiter(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("không có transaction nào chờ khóa dòng tài khoản")
 }

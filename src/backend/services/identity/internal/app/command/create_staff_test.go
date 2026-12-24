@@ -2,9 +2,11 @@ package command_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"uuid"
 
@@ -23,10 +25,11 @@ var staffNow = time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
 // người thực hiện thật trong DB để audit_log thỏa khóa ngoại actor_account_id.
 type staffEnv struct {
 	*env
-	auditor     app.Auditor
-	createStaff *command.CreateStaff
-	ownerID     uuid.UUID
-	managerID   uuid.UUID
+	auditor      app.Auditor
+	createStaff  *command.CreateStaff
+	ownerID      uuid.UUID
+	managerID    uuid.UUID
+	spareOwnerID uuid.UUID
 }
 
 func newStaffEnv(t *testing.T) *staffEnv {
@@ -34,32 +37,32 @@ func newStaffEnv(t *testing.T) *staffEnv {
 	e := setup(t)
 	s := &staffEnv{env: e, auditor: audit.Writer{}}
 	s.createStaff = command.NewCreateStaff(e.tx, e.accounts, store.NewRoleRepo(), e.assignments, s.auditor, e.clock)
-	s.addActor(t, "owner@minibox.vn", "Người Thực Hiện", domain.StatusActive, "dummy-hash", &s.ownerID)
-	// Người quản lý không phải chủ shop: chỉ có quyền tạo nhân viên.
-	s.addManagerActor(t, &s.managerID)
+	s.ownerID = s.addActor(t, "owner@minibox.vn", "Người Thực Hiện", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: domain.OwnerRole}})
+	// Người quản lý không phải chủ shop: vai trò warehouse có phạm vi trong DB, quyền chỉ ở context.
+	s.managerID = s.addActor(t, "manager@minibox.vn", "Người Quản Lý", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}}})
+	// Chủ shop dự bị: giữ đúng hai chủ shop active trong env để các test khóa/gỡ chủ shop
+	// bằng ownerCtx không vướng last_owner, trong khi manager ở trên không phải chủ shop.
+	s.spareOwnerID = s.addActor(t, "owner-phu@minibox.vn", "Chủ Shop Phụ", domain.StatusActive, "dummy-hash", []domain.Assignment{{RoleCode: domain.OwnerRole}})
 	return s
 }
 
-// addActor thêm một tài khoản nhân viên active vào DB và ghi id vào out.
-func (s *staffEnv) addActor(t *testing.T, email, display string, status domain.AccountStatus, hash string, out *uuid.UUID) {
+// addActor thêm một tài khoản nhân viên active vào DB và trả id.
+func (s *staffEnv) addActor(t *testing.T, email, display string, status domain.AccountStatus, hash string, assignments []domain.Assignment) uuid.UUID {
 	t.Helper()
-	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
 	id := uuid.NewV7()
-	acc := domain.RestoreAccount(id, domain.KindStaff, email, email, nil, display, hash, status, 1, now, now)
+	acc := domain.RestoreAccount(id, domain.KindStaff, email, email, nil, display, hash, status, 1, staffNow, staffNow)
 	if err := s.tx.Do(context.Background(), func(ctx context.Context) error {
 		if err := s.accounts.Add(ctx, acc); err != nil {
 			return err
 		}
-		return s.assignments.Replace(ctx, id, []domain.Assignment{{RoleCode: domain.OwnerRole}}, now)
+		if len(assignments) > 0 {
+			return s.assignments.Replace(ctx, id, assignments, staffNow)
+		}
+		return nil
 	}); err != nil {
 		t.Fatalf("tạo actor %s: %v", email, err)
 	}
-	*out = id
-}
-
-func (s *staffEnv) addManagerActor(t *testing.T, out *uuid.UUID) {
-	t.Helper()
-	s.addActor(t, "manager@minibox.vn", "Người Quản Lý", domain.StatusActive, "dummy-hash", out)
+	return id
 }
 
 // actorCtx trả context mang người thực hiện có các quyền toàn hệ thống cho trước,
@@ -127,18 +130,6 @@ func (s *staffEnv) auditRows(t *testing.T) []auditRow {
 	return out
 }
 
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func TestCreateStaffCreatesPendingStaffWithAssignmentsTokenAndAudit(t *testing.T) {
 	s := newStaffEnv(t)
 	ctx := s.ownerCtx()
@@ -198,8 +189,11 @@ func TestCreateStaffCreatesPendingStaffWithAssignmentsTokenAndAudit(t *testing.T
 	r := rows[0]
 	want := []string{"Nhân viên kho: kho-hn, kho-hcm"}
 	if r.Action != app.ActionStaffCreated || r.TargetKind != "account" || r.TargetID != out.ID ||
-		r.TargetName != "Nguyễn Văn An" || len(r.Before) != 0 || !equalStrings(r.After, want) {
+		r.TargetName != "Nguyễn Văn An" || len(r.Before) != 0 || !slices.Equal(r.After, want) {
 		t.Fatalf("audit row = %+v, muốn staff_created target %s after %v", r, out.ID, want)
+	}
+	if r.ActorID == nil || *r.ActorID != s.ownerID {
+		t.Fatalf("ActorID = %v, muốn %s", r.ActorID, s.ownerID)
 	}
 	for _, v := range append(append([]string{}, r.Before...), r.After...) {
 		if strings.Contains(v, out.ActivationToken) {
@@ -223,31 +217,13 @@ func TestCreateStaffDuplicateEmailDifferentCaseIsTaken(t *testing.T) {
 		DisplayName: "Người Hai", Email: "TRUNG@minibox.vn", Assignments: warehouseAssignments(),
 	})
 	wantCode(t, err, "email_taken")
-	var ae *apperr.Error
-	if code, kind, ok := apperrOf(err); !ok || code != "email_taken" || kind != apperr.Conflict {
-		t.Fatalf("err = %v, muốn Conflict email_taken (code %q kind %v ok %v)", err, code, kind, ok)
-	}
-	_ = ae
+	wantErr(t, err, apperr.Conflict, "email_taken")
 	if n := s.countByEmailNorm(t, "trung@minibox.vn"); n != 1 {
 		t.Fatalf("số tài khoản email chuẩn hóa trung = %d, muốn 1 (không tạo trùng)", n)
 	}
 	if rows := s.auditRows(t); len(rows) != 1 {
 		t.Fatalf("audit rows = %d, muốn chỉ 1 staff_created đầu", len(rows))
 	}
-}
-
-func apperrOf(err error) (string, apperr.Kind, bool) {
-	for err != nil {
-		if e, ok := err.(*apperr.Error); ok {
-			return e.Code, e.Kind, true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return "", 0, false
-		}
-		err = u.Unwrap()
-	}
-	return "", 0, false
 }
 
 func TestCreateStaffDisplayNameInvalid(t *testing.T) {
@@ -266,13 +242,38 @@ func TestCreateStaffDisplayNameInvalid(t *testing.T) {
 				DisplayName: tc.disp, Email: "ten@minibox.vn", Assignments: warehouseAssignments(),
 			})
 			wantCode(t, err, "display_name_invalid")
-			if code, kind, ok := apperrOf(err); !ok || code != "display_name_invalid" || kind != apperr.Validation {
-				t.Fatalf("err = %v, muốn Validation display_name_invalid (code %q kind %v ok %v)", err, code, kind, ok)
-			}
+			wantErr(t, err, apperr.Validation, "display_name_invalid")
 			if n := s.countByEmailNorm(t, "ten@minibox.vn"); n != 0 {
 				t.Fatalf("tài khoản được tạo dù tên không hợp lệ: %d", n)
 			}
 		})
+	}
+}
+
+// Tên đúng 100 ký tự tiếng Việt nhiều byte phải tạo thành công: giới hạn đếm theo ký tự, không theo byte.
+func TestCreateStaffDisplayName100RunesAccepted(t *testing.T) {
+	s := newStaffEnv(t)
+	name := strings.Repeat("Á", 100)
+	if utf8.RuneCountInString(name) != 100 || len(name) <= 100 {
+		t.Fatalf("tên mẫu = %d ký tự, %d byte; muốn 100 ký tự nhiều hơn 100 byte", utf8.RuneCountInString(name), len(name))
+	}
+	out, err := s.createStaff.Handle(s.ownerCtx(), command.CreateStaffInput{
+		DisplayName: name, Email: "ten-dai@minibox.vn", Assignments: warehouseAssignments(),
+	})
+	if err != nil {
+		t.Fatalf("Handle tên 100 ký tự tiếng Việt: %v", err)
+	}
+	var acc *domain.Account
+	err = s.tx.Do(context.Background(), func(ctx context.Context) error {
+		var err error
+		acc, err = s.accounts.ByID(ctx, out.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc.DisplayName() != name {
+		t.Fatalf("DisplayName = %q, muốn %q", acc.DisplayName(), name)
 	}
 }
 

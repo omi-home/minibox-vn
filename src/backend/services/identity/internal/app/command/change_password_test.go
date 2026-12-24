@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"uuid"
@@ -131,15 +130,6 @@ func (e *changePWEnv) passwordFailures(t *testing.T, emailNormalized string) int
 	return n
 }
 
-// wantCode kiểm err là lỗi nghiệp vụ có kind và code cho trước.
-func wantChangePWCode(t *testing.T, err error, kind apperr.Kind, code string) {
-	t.Helper()
-	var ae *apperr.Error
-	if !errors.As(err, &ae) || ae.Kind != kind || ae.Code != code {
-		t.Fatalf("cần lỗi kind=%d code=%s, nhận %v", kind, code, err)
-	}
-}
-
 // TestChangePasswordSuccessChangesPasswordRevokesOthersKeepsCurrent kiểm đúng đường đi
 // thành công: mật khẩu mới đăng nhập được, phiên khác bị thu hồi, phiên hiện tại còn,
 // ghi password_changed và lưu hash mới; bộ đếm bị Reset.
@@ -258,7 +248,7 @@ func TestChangePasswordWrongCurrentIsCountedInSharedCounter(t *testing.T) {
 		Current:      "sai-mat-khau-2026",
 		New:          changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.Validation, "current_password_invalid")
+	wantErr(t, err, apperr.Validation, "current_password_invalid")
 
 	// Đếm chung bộ đếm mật khẩu của tài khoản: khóa bằng PasswordSubject(email chuẩn hóa).
 	if n := e.passwordFailures(t, email); n != 1 {
@@ -293,7 +283,7 @@ func TestChangePasswordWrongCurrentIsCountedInSharedCounter(t *testing.T) {
 	err = e.change.Handle(ctx, command.ChangePasswordInput{
 		AccountID: accID, RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.TooManyRequests, "too_many_attempts")
+	wantErr(t, err, apperr.TooManyRequests, "too_many_attempts")
 	if verErr := e.pool.QueryRow(ctx, `SELECT count(*) FROM account WHERE id = $1 AND password_hash = $2`, accID, oldHash).Scan(&n); verErr != nil {
 		t.Fatal(verErr)
 	}
@@ -324,7 +314,7 @@ func TestChangePasswordWeakNewReturnsCheckPasswordError(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: accID, RefreshToken: token, Current: changeOldPassword, New: tc.newPassword,
 		})
-		wantChangePWCode(t, err, apperr.Validation, tc.want)
+		wantErr(t, err, apperr.Validation, tc.want)
 	}
 
 	// Không gì bị đổi: hash cũ, bộ đếm rỗng, phiên còn, không dòng audit.
@@ -360,13 +350,13 @@ func TestChangePasswordOtherAccountsTokenIsSessionExpired(t *testing.T) {
 	err := e.change.Handle(ctx, command.ChangePasswordInput{
 		AccountID: sessA.AccountID(), RefreshToken: tokenB, Current: changeOldPassword, New: changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	wantErr(t, err, apperr.Unauthorized, "session_expired")
 
 	// Token lạ cũng session_expired.
 	err = e.change.Handle(ctx, command.ChangePasswordInput{
 		AccountID: sessA.AccountID(), RefreshToken: "khong-co-token-nay", Current: changeOldPassword, New: changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	wantErr(t, err, apperr.Unauthorized, "session_expired")
 
 	// Không đổi hash của A hay B.
 	for accID, want := range map[uuid.UUID]string{sessA.AccountID(): hashA, sessB.AccountID(): hashB} {
@@ -405,7 +395,7 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 		})
-		wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+		wantErr(t, err, apperr.Unauthorized, "session_expired")
 	})
 
 	t.Run("phiên đã thu hồi (logout)", func(t *testing.T) {
@@ -418,7 +408,7 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 		})
-		wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+		wantErr(t, err, apperr.Unauthorized, "session_expired")
 	})
 
 	t.Run("phiên nghỉ quá lâu", func(t *testing.T) {
@@ -429,7 +419,7 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 		})
-		wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+		wantErr(t, err, apperr.Unauthorized, "session_expired")
 	})
 
 	t.Run("tài khoản bị khóa", func(t *testing.T) {
@@ -442,7 +432,7 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 		})
-		wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+		wantErr(t, err, apperr.Unauthorized, "session_expired")
 	})
 
 	t.Run("AccountID không tồn tại", func(t *testing.T) {
@@ -453,7 +443,7 @@ func TestChangePasswordUnusableSessionIsSessionExpired(t *testing.T) {
 		err := e.change.Handle(ctx, command.ChangePasswordInput{
 			AccountID: uuid.NewV7(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 		})
-		wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+		wantErr(t, err, apperr.Unauthorized, "session_expired")
 		if e.revoked(t, s) {
 			t.Fatal("AccountID lạ không được thu hồi phiên")
 		}
@@ -480,7 +470,7 @@ func TestChangePasswordSessionRevokedBetweenPhases(t *testing.T) {
 	err := e.changeWithHasher(hooked).Handle(ctx, command.ChangePasswordInput{
 		AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	wantErr(t, err, apperr.Unauthorized, "session_expired")
 	if got := e.byID(t, s.AccountID()); got.PasswordHash() != oldHash {
 		t.Fatal("phiên bị thu hồi vẫn đổi mật khẩu")
 	}
@@ -513,7 +503,7 @@ func TestChangePasswordTokenRotatedBetweenPhases(t *testing.T) {
 	err := e.changeWithHasher(hooked).Handle(ctx, command.ChangePasswordInput{
 		AccountID: s.AccountID(), RefreshToken: token, Current: changeOldPassword, New: changeNewPassword,
 	})
-	wantChangePWCode(t, err, apperr.Unauthorized, "session_expired")
+	wantErr(t, err, apperr.Unauthorized, "session_expired")
 	if got := e.byID(t, s.AccountID()); got.PasswordHash() != oldHash {
 		t.Fatal("token đã xoay vẫn đổi mật khẩu")
 	}

@@ -5,63 +5,38 @@ import (
 	"context"
 	"encoding/base32"
 	"errors"
-	"io/fs"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"uuid"
 
-	"minibox/internal/pgtest"
 	"minibox/pkg/apperr"
-	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
-	"minibox/services/identity/database"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
 )
 
-// enrollEnv gom các phụ thuộc thật của EnrollMFA trên một database đã migrate,
-// dùng pool của role identity_app như wiring thật.
+// enrollEnv gom các phụ thuộc thật của EnrollMFA trên setup(t), thêm cipher, MFARepo và EnrollMFA.
 type enrollEnv struct {
-	pool     *pgxpool.Pool
-	u        *uow.UnitOfWork
-	accounts *store.AccountRepo
-	mfa      *store.MFARepo
-	clock    *fakeClock
-	enroll   *command.EnrollMFA
+	*env
+	u      *uow.UnitOfWork
+	mfa    *store.MFARepo
+	enroll *command.EnrollMFA
 }
 
 func newEnrollEnv(t *testing.T) *enrollEnv {
 	t.Helper()
-	ctx := context.Background()
-	db := pgtest.New(t)
-	scripts, err := fs.Sub(database.Scripts, "scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", scripts); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	pool, err := pgxpool.New(ctx, db.AppURL("identity"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	u := uow.New(pool)
-	clock := &fakeClock{now: time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)}
+	e := setup(t)
 	cipher, err := store.NewSecretCipher(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts := store.NewAccountRepo(pool)
 	mfaRepo := store.NewMFARepo(cipher)
 	return &enrollEnv{
-		pool: pool, u: u, accounts: accounts, mfa: mfaRepo, clock: clock,
-		enroll: command.NewEnrollMFA(u, accounts, mfaRepo, clock),
+		env: e, u: e.tx, mfa: mfaRepo,
+		enroll: command.NewEnrollMFA(e.tx, e.accounts, mfaRepo, e.clock),
 	}
 }
 
@@ -80,14 +55,6 @@ func (e *enrollEnv) addAccount(t *testing.T, status domain.AccountStatus, passwo
 		t.Fatal(err)
 	}
 	return a
-}
-
-func wantEnrollCode(t *testing.T, err error, kind apperr.Kind, code string) {
-	t.Helper()
-	var ae *apperr.Error
-	if !errors.As(err, &ae) || ae.Kind != kind || ae.Code != code {
-		t.Fatalf("cần lỗi kind=%d code=%s, nhận %v", kind, code, err)
-	}
 }
 
 // decodeSecret giải Base32 không đệm của EnrollMFAOutput.Secret.
@@ -180,7 +147,7 @@ func TestEnrollMFAAlreadyConfirmedIsRejected(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Xác nhận bằng mã đúng ở thời điểm fixedClock.
+	// Xác nhận bằng mã đúng ở thời điểm e.clock.
 	if err := cred.Confirm(domain.TOTPCode(secret, e.clock.Now().Unix()/30), e.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -191,11 +158,8 @@ func TestEnrollMFAAlreadyConfirmedIsRejected(t *testing.T) {
 	}
 
 	_, err := e.enroll.Handle(ctx, a.ID())
-	wantEnrollCode(t, err, apperr.Conflict, "mfa_already_enabled")
-	// Lỗi phải là đúng domain.ErrMFAAlreadyEnabled, không phải một Conflict tự chế.
-	var ae *apperr.Error
-	if errors.As(err, &ae) && ae.Code == "mfa_already_enabled" && ae.Detail != domain.ErrMFAAlreadyEnabled.Detail {
-		t.Fatalf("Detail = %q, muốn %q", ae.Detail, domain.ErrMFAAlreadyEnabled.Detail)
+	if !errors.Is(err, domain.ErrMFAAlreadyEnabled) {
+		t.Fatalf("err = %v, muốn domain.ErrMFAAlreadyEnabled", err)
 	}
 }
 
@@ -216,7 +180,7 @@ func TestEnrollMFAAccountCannotSignInIsRejected(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := e.addAccount(t, tc.status, tc.hash)
 			_, err := e.enroll.Handle(ctx, a.ID())
-			wantEnrollCode(t, err, apperr.Unauthorized, "unauthorized")
+			wantErr(t, err, apperr.Unauthorized, "unauthorized")
 			// Không được tạo credential cho tài khoản không đăng nhập được.
 			err = e.u.Do(ctx, func(ctx context.Context) error {
 				_, err := e.mfa.ForUpdate(ctx, a.ID())
@@ -231,7 +195,7 @@ func TestEnrollMFAAccountCannotSignInIsRejected(t *testing.T) {
 
 	// Tài khoản không tồn tại cũng unauthorized, như Me.
 	_, err := e.enroll.Handle(ctx, uuid.NewV7())
-	wantEnrollCode(t, err, apperr.Unauthorized, "unauthorized")
+	wantErr(t, err, apperr.Unauthorized, "unauthorized")
 }
 
 // TestEnrollMFAResetWhileWaitingLock kiểm F-57: enroll chờ khóa dòng tài khoản,
@@ -276,7 +240,7 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 		_, err := e.enroll.Handle(ctx, a.ID())
 		enrollDone <- err
 	}()
-	e.waitLockWaiter(t)
+	waitLockWaiter(t, e.pool)
 	select {
 	case err := <-enrollDone:
 		t.Fatalf("Enroll không được hoàn thành khi đang chờ khóa dòng: %v", err)
@@ -288,7 +252,7 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 	}
 	select {
 	case err := <-enrollDone:
-		wantEnrollCode(t, err, apperr.Unauthorized, "unauthorized")
+		wantErr(t, err, apperr.Unauthorized, "unauthorized")
 	case <-time.After(10 * time.Second):
 		t.Fatal("Enroll không kết thúc sau khi khóa được thả")
 	}
@@ -302,24 +266,4 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 	if !errors.As(err, &ae) || ae.Kind != apperr.NotFound {
 		t.Fatalf("credential phải không tồn tại, nhận %v", err)
 	}
-}
-
-// waitLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng,
-// như waitForLockWaiter trong store/session_repo_test.go.
-func (e *enrollEnv) waitLockWaiter(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("không có transaction enforce nào chờ khóa")
 }
