@@ -11,10 +11,11 @@ import (
 	"minibox/services/identity/internal/domain"
 )
 
-// AttemptSubject là đối tượng đếm lần thử sai: Key là khóa đã băm lưu vào
+// AttemptSubject là đối tượng đếm lần thử sai: Key là khóa lưu vào
 // attempt_limit, Threshold là số lần sai liên tiếp thì khóa tạm.
 type AttemptSubject struct {
-	// Key là khóa đối tượng dạng "<loại>:<băm>"; bảng không chứa email hay IP
+	// Key là khóa đối tượng dạng "<loại>:<giá trị>": giá trị là băm cho mật
+	// khẩu và địa chỉ, là id tài khoản cho MFA; bảng không chứa email hay IP
 	// dạng gốc.
 	Key string
 	// Threshold là ngưỡng khóa tạm trong cửa sổ một giờ.
