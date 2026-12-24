@@ -31,28 +31,18 @@ const waitSeconds = (response: Response): number => {
 export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
   const router = useRouter();
   const [error, setError] = useState<string>();
-  const [lockout, setLockout] = useState<string>();
-  const [locked, setLocked] = useState(false);
-  const [lockedUntil, setLockedUntil] = useState(0);
+  const [lockout, setLockout] = useState<{ text: string; until: number }>();
+  const locked = lockout !== undefined;
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const password = useRef<HTMLInputElement>(null);
 
   // Khóa gửi tự mở khi hết thời gian chờ của lần 429 gần nhất.
   useEffect(() => {
-    if (!locked) return;
-    const remaining = lockedUntil - Date.now();
-    const unlock = () => {
-      setLocked(false);
-      setLockout(undefined);
-    };
-    if (remaining <= 0) {
-      unlock();
-      return;
-    }
-    const timer = setTimeout(unlock, remaining);
+    if (!lockout) return;
+    const timer = setTimeout(() => setLockout(undefined), Math.max(0, lockout.until - Date.now()));
     return () => clearTimeout(timer);
-  }, [locked, lockedUntil]);
+  }, [lockout]);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -63,7 +53,6 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
     setLockout(undefined);
     const form = new FormData(e.currentTarget);
     let failure: string | undefined;
-    let lockoutText: string | undefined;
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -77,9 +66,7 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
       }
       const problem = (await res.json().catch(() => ({}))) as { code?: string };
       if (res.status === 429 && problem.code === TOO_MANY_ATTEMPTS) {
-        lockoutText = errorText(problem, res);
-        setLockedUntil(Date.now() + waitSeconds(res) * 1000);
-        setLocked(true);
+        setLockout({ text: errorText(problem, res), until: Date.now() + waitSeconds(res) * 1000 });
       } else {
         failure = res.status === 401 && problem.code === INVALID_CREDENTIALS ? messages.auth.invalidCredentials : messages.auth.unavailable;
       }
@@ -88,13 +75,7 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
     }
     sending.current = false;
     setBusy(false);
-    if (lockoutText !== undefined) {
-      setError(undefined);
-      setLockout(lockoutText);
-      setLocked(true);
-    } else {
-      setError(failure);
-    }
+    setError(failure);
     if (password.current) {
       password.current.value = "";
       password.current.focus();
@@ -104,9 +85,9 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
   return (
     <form onSubmit={submit} className="space-y-5">
       {activated && <Alert tone="success" title={messages.auth.activated} />}
-      {locked && lockout && (
+      {lockout && (
         <Alert tone="warning" title={messages.auth.loginLockedTitle}>
-          {lockout}
+          {lockout.text}
         </Alert>
       )}
       <Input label={messages.auth.email} name="identifier" type="email" autoComplete="username" autoFocus required />

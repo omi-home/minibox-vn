@@ -101,15 +101,46 @@ test("429 hiện Alert tạm dừng kèm thời gian chờ và khóa nút gửi 
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("Tạm dừng đăng nhập");
     expect(alert.textContent).toContain("Thử lại sau 2 phút.");
-    const submit = screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
+    const submitButton = screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement;
+    expect(submitButton.disabled).toBe(true);
     expect(router.replace).not.toHaveBeenCalled();
 
+    const form = submitButton.closest("form")!;
+    fireEvent.submit(form);
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(submitButton.disabled).toBe(true);
+
     act(() => vi.advanceTimersByTime(60_000));
-    expect(submit.disabled).toBe(true);
+    expect(submitButton.disabled).toBe(true);
 
     act(() => vi.advanceTimersByTime(1_000));
-    expect(submit.disabled).toBe(false);
+    expect(submitButton.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("429 không có Retry-After: khóa một phút, câu chờ ít phút, mở lại sau 60 giây", async () => {
+  vi.useFakeTimers();
+  try {
+    fetchMock.mockResolvedValueOnce(problem(429, "too_many_attempts"));
+    render(<LoginForm />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+    await act(async () => {});
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Tạm dừng đăng nhập");
+    expect(alert.textContent).toContain("Thử lại sau ít phút.");
+    const submitButton = screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement;
+    expect(submitButton.disabled).toBe(true);
+    expect(router.replace).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(submitButton.disabled).toBe(true);
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(submitButton.disabled).toBe(false);
   } finally {
     vi.useRealTimers();
   }
