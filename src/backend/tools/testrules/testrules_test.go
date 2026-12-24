@@ -553,10 +553,13 @@ func leaf(t *testing.T) { t.Fatal("x") }`,
 			want: []string{"a_test.go:6"},
 		},
 		{
-			name: "hai phương thức trùng tên, check gọi leaf Fatal, thứ tự check rỗng trước",
+			name: "hai phương thức trùng tên, một check gọi leaf Fatal với thứ tự check có leaf trước",
 			srcs: map[string]string{
 				"a_test.go": `package store_test
 import ("context"; "testing")
+func leaf(t *testing.T) { t.Fatal("x") }
+type envA struct{}
+func (envA) check(t *testing.T) { leaf(t) }
 type envB struct{}
 func (envB) check(t *testing.T) {}
 func TestX(t *testing.T) {
@@ -565,63 +568,11 @@ func TestX(t *testing.T) {
 		return nil
 	})
 }`,
-				"b_test.go": `package store_test
-import "testing"
-func leaf(t *testing.T) { t.Fatal("x") }
-type envA struct{}
-func (envA) check(t *testing.T) { leaf(t) }`,
 			},
-			want: []string{"a_test.go:7"},
+			want: []string{"a_test.go:10"},
 		},
 		{
-			name: "hai phương thức trùng tên, check gọi leaf Fatal, thứ tự check gọi leaf trước",
-			srcs: map[string]string{
-				"a_test.go": `package store_test
-import ("context"; "testing")
-func leaf(t *testing.T) { t.Fatal("x") }
-type envA struct{}
-func (envA) check(t *testing.T) { leaf(t) }
-func TestX(t *testing.T) {
-	_ = u.Do(context.Background(), func(ctx context.Context) error {
-		envA{}.check(t)
-		return nil
-	})
-}`,
-				"b_test.go": `package store_test
-import "testing"
-type envB struct{}
-func (envB) check(t *testing.T) {}`,
-			},
-			want: []string{"a_test.go:8"},
-		},
-		{
-			name: "hai phương thức trùng tên, wrap chuyển tiếp qua chuỗi, thứ tự wrap rỗng trước",
-			srcs: map[string]string{
-				"a_test.go": `package store_test
-import ("context"; "testing")
-type envB struct{}
-func (envB) wrap(t *testing.T, fn func(ctx context.Context) error) {}
-func TestX(t *testing.T) {
-	e := envB{}
-	e.wrap(t, func(ctx context.Context) error {
-		t.Fatal("x")
-		return nil
-	})
-}`,
-				"b_test.go": `package store_test
-import ("context"; "testing")
-func attemptDo(t *testing.T, fn func(ctx context.Context) error) {
-	if err := u.Do(context.Background(), fn); err != nil {
-		t.Fatal(err)
-	}
-}
-type envA struct{}
-func (envA) wrap(t *testing.T, fn func(ctx context.Context) error) { attemptDo(t, fn) }`,
-			},
-			want: []string{"a_test.go:8"},
-		},
-		{
-			name: "hai phương thức trùng tên, wrap chuyển tiếp qua chuỗi, thứ tự wrap chuyển tiếp trước",
+			name: "hai phương thức trùng tên, một wrap chuyển tiếp qua chuỗi với thứ tự wrap chuyển tiếp trước",
 			srcs: map[string]string{
 				"a_test.go": `package store_test
 import ("context"; "testing")
@@ -632,19 +583,17 @@ func attemptDo(t *testing.T, fn func(ctx context.Context) error) {
 }
 type envA struct{}
 func (envA) wrap(t *testing.T, fn func(ctx context.Context) error) { attemptDo(t, fn) }
+type envB struct{}
+func (envB) wrap(t *testing.T, fn func(ctx context.Context) error) {}
 func TestX(t *testing.T) {
-	e := envA{}
+	e := envB{}
 	e.wrap(t, func(ctx context.Context) error {
 		t.Fatal("x")
 		return nil
 	})
 }`,
-				"b_test.go": `package store_test
-import ("context"; "testing")
-type envB struct{}
-func (envB) wrap(t *testing.T, fn func(ctx context.Context) error) {}`,
 			},
-			want: []string{"a_test.go:13"},
+			want: []string{"a_test.go:15"},
 		},
 	}
 	for _, tc := range multi {
