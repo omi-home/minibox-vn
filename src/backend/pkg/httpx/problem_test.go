@@ -90,6 +90,18 @@ func TestWriteProblemRetryAfter(t *testing.T) {
 	}
 }
 
+func TestWriteProblemUnknownKindRetryAfterHidden(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := &apperr.Error{Code: "too_many_attempts", Kind: apperr.Kind(99), Detail: "chi tiết nội bộ", RetryAfter: 61 * time.Second}
+	WriteProblem(rec, httptest.NewRequest("GET", "/", nil), err)
+	if rec.Code != 500 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if _, ok := rec.Header()["Retry-After"]; ok {
+		t.Fatal("Kind lạ phải thành 500 không có header Retry-After")
+	}
+}
+
 func TestWriteProblemNoRetryAfterForOtherErrors(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WriteProblem(rec, httptest.NewRequest("GET", "/", nil), apperr.New(apperr.Conflict, "dup", "trùng"))

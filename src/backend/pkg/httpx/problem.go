@@ -52,23 +52,19 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, err error) {
 	p := problem{Status: http.StatusInternalServerError, Code: "internal_error"}
 	var ae *apperr.Error
 	var mbe *http.MaxBytesError
-	var retry time.Duration
 	switch {
 	case errors.As(err, &ae):
 		if s := statusOf(ae.Kind); s != http.StatusInternalServerError {
 			p.Status, p.Code, p.Detail = s, ae.Code, ae.Detail
-		}
-		if ae.RetryAfter > 0 {
-			retry = ae.RetryAfter
+			if ae.RetryAfter > 0 {
+				w.Header().Set("Retry-After", strconv.FormatInt(int64((ae.RetryAfter+time.Second-1)/time.Second), 10))
+			}
 		}
 	case errors.As(err, &mbe):
 		p.Status, p.Code = http.StatusRequestEntityTooLarge, "request_too_large"
 	}
 	p.Type = "urn:minibox:error:" + p.Code
 	p.Title = http.StatusText(p.Status)
-	if retry > 0 {
-		w.Header().Set("Retry-After", strconv.FormatInt(int64((retry+time.Second-1)/time.Second), 10))
-	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p)
