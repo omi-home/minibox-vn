@@ -14,45 +14,52 @@ import (
 	"testing"
 )
 
-// fatalMethods là các phương thức của testing.TB dừng parser của test hiện tại:
+// fatalMethods là các phương thức của testing.TB dừng goroutine của test hiện tại:
 // gọi chúng trong transaction bỏ qua rollback và có thể treo pool.Close.
 var fatalMethods = map[string]bool{
 	"Fatal": true, "Fatalf": true, "FailNow": true,
 	"Skip": true, "Skipf": true, "SkipNow": true,
 }
 
-// offendersIn trả về tập tên hàm cùng package "có gọi Fatal": trực tiếp gọi
-// phương thức Fatal-family trên bất kỳ đối tượng nào, hoặc gọi một hàm
-// offender khác. Tính tới điểm bất động (fixpoint) nên không cần biết tên
-// biến t và qua được nhiều tầng helper.
-func offendersIn(file *ast.File) map[string]bool {
-	direct := map[string]bool{}
+// offendersInPackage gom mọi khai báo hàm và phương thức của cả package rồi
+// tính một lần tập tên "có gọi Fatal": trực tiếp gọi phương thức Fatal-family
+// trên bất kỳ đối tượng nào, gọi một điểm offender (tên trần hoặc selector
+// .Method), hoặc gọi hàm chuyển tiếp closure vào Do. Việc gom cả package trước
+// khi tính điểm bất động giúp thấy chuỗi helper đi qua nhiều file.
+func offendersInPackage(files map[string]*ast.File) map[string]bool {
 	calls := map[string]map[string]bool{}
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		if fn.Recv != nil {
-			continue // chỉ hàm tự do cùng package; method không tra được bằng tên trần
-		}
-		called := map[string]bool{}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+	direct := map[string]bool{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
 			}
-			switch f := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				if fatalMethods[f.Sel.Name] {
-					direct[fn.Name.Name] = true
+			name := fn.Name.Name
+			called := map[string]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
 				}
-			case *ast.Ident:
-				called[f.Name] = true
+				switch f := call.Fun.(type) {
+				case *ast.SelectorExpr:
+					if fatalMethods[f.Sel.Name] {
+						direct[name] = true
+					}
+					called[f.Sel.Name] = true
+				case *ast.Ident:
+					called[f.Name] = true
+				}
+				return true
+			})
+			if prev, exists := calls[name]; exists {
+				for callee := range prev {
+					called[callee] = true
+				}
 			}
-			return true
-		})
-		calls[fn.Name.Name] = called
+			calls[name] = called
+		}
 	}
 	offenders := map[string]bool{}
 	for name := range direct {
@@ -76,58 +83,157 @@ func offendersIn(file *ast.File) map[string]bool {
 	return offenders
 }
 
-// scanSource quét một nguồn (một package, có thể gồm nhiều file đã parse sẵn
-// qua files) tìm lời gọi Fatal-family trong thân của closure truyền vào
-// phương thức Do hai tham số. Trả về danh sách "file:dòng" đã sắp xếp.
-// Nhận danh sách file để quét được cả package nhiều file: offenders tính
-// theo tên hàm trong toàn package.
-func scanSource(fset *token.FileSet, files map[string]*ast.File) []string {
-	// Gộp offenders của mọi file trong package.
-	allOffenders := map[string]bool{}
-	for _, f := range files {
-		for name := range offendersIn(f) {
-			allOffenders[name] = true
+// forwardsToDo trả về tập tên hàm cùng package chuyển tham số hàm của nó vào
+// một lời gọi Do hai tham số (ví dụ attemptDo), kể cả qua hàm chuyển tiếp
+// khác: nếu g truyền fn của nó vào attemptDo và attemptDo chuyển vào Do thì
+// g cũng chuyển tiếp. Lặp tới điểm bất động.
+func forwardsToDo(files map[string]*ast.File) map[string]bool {
+	// edges: tên hàm -> tập tên hàm con mà nó gọi với một tham số là tham số
+	// hàm của chính nó.
+	edges := map[string]map[string]bool{}
+	forwarders := map[string]bool{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			name := fn.Name.Name
+			params := map[string]bool{}
+			if fn.Type.Params != nil {
+				for _, field := range fn.Type.Params.List {
+					if _, isFunc := field.Type.(*ast.FuncType); isFunc {
+						for _, ident := range field.Names {
+							params[ident.Name] = true
+						}
+					}
+				}
+			}
+			calledWithParam := map[string]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				// Direct: ?.Do(ctx, param)
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" && len(call.Args) == 2 {
+					if id, ok := call.Args[1].(*ast.Ident); ok && params[id.Name] {
+						forwarders[name] = true
+					}
+					return true
+				}
+				// Indirect: helper(..., param, ...)
+				var callee string
+				switch f := call.Fun.(type) {
+				case *ast.Ident:
+					callee = f.Name
+				case *ast.SelectorExpr:
+					callee = f.Sel.Name
+				}
+				if callee == "" {
+					return true
+				}
+				for _, arg := range call.Args {
+					if id, ok := arg.(*ast.Ident); ok && params[id.Name] {
+						calledWithParam[callee] = true
+						break
+					}
+				}
+				return true
+			})
+			edges[name] = calledWithParam
 		}
 	}
+	for changed := true; changed; {
+		changed = false
+		for name, callees := range edges {
+			if forwarders[name] {
+				continue
+			}
+			for callee := range callees {
+				if forwarders[callee] {
+					forwarders[name] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return forwarders
+}
+
+// fatalInClosure báo cáo các lời gọi Fatal-family (trực tiếp hoặc qua điểm
+// offender) bên trong thân closure lit, kèm dòng của lời gọi.
+func fatalInClosure(lit *ast.FuncLit, fset *token.FileSet, offenders map[string]bool) []int {
+	var lines []int
+	ast.Inspect(lit.Body, func(inner ast.Node) bool {
+		c, ok := inner.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		pos := fset.Position(c.Pos())
+		switch fun := c.Fun.(type) {
+		case *ast.SelectorExpr:
+			if fatalMethods[fun.Sel.Name] || offenders[fun.Sel.Name] {
+				lines = append(lines, pos.Line)
+			}
+		case *ast.Ident:
+			if offenders[fun.Name] {
+				lines = append(lines, pos.Line)
+			}
+		}
+		return true
+	})
+	return lines
+}
+
+// scanSource quét một package (nhiều file đã parse) tìm lời gọi Fatal-family
+// trong thân của closure truyền vào phương thức Do hai tham số, hoặc truyền
+// cho hàm cùng package chuyển tham số đó vào Do. Trả về "file:dòng" đã sắp xếp.
+func scanSource(fset *token.FileSet, files map[string]*ast.File) []string {
+	offenders := offendersInPackage(files)
+	forwarders := forwardsToDo(files)
 	var hits []string
-	var fname string
-	for path, f := range files {
-		fname = path
+	// Sắp xếp đường dẫn file để kết quả xác định.
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, path := range paths {
+		f := files[path]
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Do" || len(call.Args) != 2 {
-				return true
-			}
-			lit, ok := call.Args[1].(*ast.FuncLit)
-			if !ok {
-				return true
-			}
-			// sync.Once.Do nhận một tham số rút gọn; Do hai tham số là UnitOfWork.Do.
-			if isOnceDo(sel) {
-				return true
-			}
-			ast.Inspect(lit.Body, func(inner ast.Node) bool {
-				c, ok := inner.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				pos := fset.Position(c.Pos())
-				switch fun := c.Fun.(type) {
-				case *ast.SelectorExpr:
-					if fatalMethods[fun.Sel.Name] {
-						hits = append(hits, fmt.Sprintf("%s:%d", fname, pos.Line))
-					}
-				case *ast.Ident:
-					if allOffenders[fun.Name] {
-						hits = append(hits, fmt.Sprintf("%s:%d", fname, pos.Line))
+			// Mẫu 1: ?.Do(_, funcLit)
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" && len(call.Args) == 2 {
+				if lit, ok := call.Args[1].(*ast.FuncLit); ok {
+					for _, line := range fatalInClosure(lit, fset, offenders) {
+						hits = append(hits, fmt.Sprintf("%s:%d", path, line))
 					}
 				}
 				return true
-			})
+			}
+			// Mẫu 2: helper(..., funcLit, ...) với helper chuyển tiếp vào Do.
+			var callee string
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				callee = fun.Name
+			case *ast.SelectorExpr:
+				callee = fun.Sel.Name
+			}
+			if callee == "" || !forwarders[callee] {
+				return true
+			}
+			for _, arg := range call.Args {
+				if lit, ok := arg.(*ast.FuncLit); ok {
+					for _, line := range fatalInClosure(lit, fset, offenders) {
+						hits = append(hits, fmt.Sprintf("%s:%d", path, line))
+					}
+				}
+			}
 			return true
 		})
 	}
@@ -135,36 +241,32 @@ func scanSource(fset *token.FileSet, files map[string]*ast.File) []string {
 	return hits
 }
 
-// isOnceDo cho biết selector có dạng sync.Once (hoặc *sync.Once) không: khi đó
-// lời gọi là once.Do(fn) một tham số, không phải transaction. Do hai tham số
-// dạng x.Do(ctx, fn) không rơi vào đây vì Once.Do chỉ có một tham số, nhưng
-// giữ tường minh theo yêu cầu mẫu: once.Do không báo.
-func isOnceDo(sel *ast.SelectorExpr) bool {
-	// once.Do(...) có một tham số ở mọi vị trí hợp lệ của Once.Do; tường minh
-	// qua nhận diện tên biến "once" không đáng tin. Nhận diện qua kiểu cú pháp
-	// của đối tượng nhận: nếu X là SelectorExpr với truy cập .once hoặc tên
-	// "once" thì bỏ qua. Trường hợp còn lại (u.Do) vẫn quét.
-	if id, ok := sel.X.(*ast.Ident); ok && id.Name == "once" {
-		return true
-	}
-	return false
-}
-
-// scanOne quét một đoạn nguồn đơn lẻ (mẫu nhỏ trong test), trả về các vị trí.
-func scanOne(src string) ([]string, error) {
+// scanSources quét các đoạn nguồn của một package (mỗi đoạn một file đặt tên
+// theo khóa của bản đồ), dùng cho các mẫu nhỏ gộp nhiều file.
+func scanSources(srcs map[string]string) ([]string, error) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "sample_test.go", src, 0)
-	if err != nil {
-		return nil, err
+	files := map[string]*ast.File{}
+	for name, src := range srcs {
+		f, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			return nil, err
+		}
+		files[name] = f
 	}
-	return scanSource(fset, map[string]*ast.File{"sample_test.go": f}), nil
+	return scanSource(fset, files), nil
 }
 
-// TestNoFatalInsideTransaction kiểm tra mẫu quét trên các đoạn nhỏ: gọi thẳng,
-// gọi qua helper một và hai tầng, gọi sau khi Do trả về (không báo),
-// sync.Once.Do (không báo).
+// scanOne quét một đoạn nguồn đơn lẻ (mẫu nhỏ một file).
+func scanOne(src string) ([]string, error) {
+	return scanSources(map[string]string{"sample_test.go": src})
+}
+
+// TestScanSourceSamples kiểm tra mẫu quét trên các đoạn nhỏ: gọi thẳng, gọi
+// qua helper một và hai tầng, gọi sau khi Do trả về (không báo),
+// sync.Once.Do (không báo), chuỗi helper qua hai file, closure truyền cho
+// hàm chuyển tiếp (báo) và hàm không chuyển tiếp (không báo).
 func TestScanSourceSamples(t *testing.T) {
-	cases := []struct {
+	single := []struct {
 		name string
 		src  string
 		want []string
@@ -176,6 +278,66 @@ import ("context"; "testing")
 func TestX(t *testing.T) {
 	_ = u.Do(context.Background(), func(ctx context.Context) error {
 		t.Fatal("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi thẳng Fatalf trong closure",
+			src: `package store_test
+import ("context"; "testing")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		t.Fatalf("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi thẳng FailNow trong closure",
+			src: `package store_test
+import ("context"; "testing")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		t.FailNow()
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi thẳng Skip trong closure",
+			src: `package store_test
+import ("context"; "testing")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		t.Skip("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi thẳng Skipf trong closure",
+			src: `package store_test
+import ("context"; "testing")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		t.Skipf("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:5"},
+		},
+		{
+			name: "gọi thẳng SkipNow trong closure",
+			src: `package store_test
+import ("context"; "testing")
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		t.SkipNow()
 		return nil
 	})
 }`,
@@ -209,6 +371,72 @@ func TestX(t *testing.T) {
 			want: []string{"sample_test.go:7"},
 		},
 		{
+			name: "gọi qua phương thức có Fatal",
+			src: `package store_test
+import ("context"; "testing")
+type helper struct{}
+func (helper) check(t *testing.T) { t.Fatal("x") }
+func TestX(t *testing.T) {
+	_ = u.Do(context.Background(), func(ctx context.Context) error {
+		helper{}.check(t)
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:7"},
+		},
+		{
+			name: "closure truyền cho hàm chuyển tiếp vào Do báo",
+			src: `package store_test
+import ("context"; "testing")
+func attemptDo(t *testing.T, fn func(ctx context.Context) error) {
+	t.Helper()
+	if err := u.Do(context.Background(), fn); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestX(t *testing.T) {
+	attemptDo(t, func(ctx context.Context) error {
+		t.Fatal("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:11"},
+		},
+		{
+			name: "closure truyền cho hàm không chuyển tiếp không báo",
+			src: `package store_test
+import ("context"; "testing")
+func runOnly(t *testing.T, fn func(ctx context.Context) error) {
+	_ = fn(context.Background())
+}
+func TestX(t *testing.T) {
+	runOnly(t, func(ctx context.Context) error {
+		t.Fatal("x")
+		return nil
+	})
+}`,
+			want: nil,
+		},
+		{
+			name: "closure truyền cho hàm chuyển tiếp chuỗi báo",
+			src: `package store_test
+import ("context"; "testing")
+func attemptDo(t *testing.T, fn func(ctx context.Context) error) {
+	t.Helper()
+	if err := u.Do(context.Background(), fn); err != nil {
+		t.Fatal(err)
+	}
+}
+func wrap(t *testing.T, fn func(ctx context.Context) error) { attemptDo(t, fn) }
+func TestX(t *testing.T) {
+	wrap(t, func(ctx context.Context) error {
+		t.Fatal("x")
+		return nil
+	})
+}`,
+			want: []string{"sample_test.go:12"},
+		},
+		{
 			name: "gọi sau khi Do trả về không báo",
 			src: `package store_test
 import ("context"; "testing")
@@ -240,22 +468,45 @@ func TestX(t *testing.T) {
 }`,
 			want: nil,
 		},
+	}
+	for _, tc := range single {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := scanOne(tc.src)
+			if err != nil {
+				t.Fatalf("parse mẫu: %v", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("scan = %v, muốn %v", got, tc.want)
+			}
+		})
+	}
+	multi := []struct {
+		name string
+		srcs map[string]string
+		want []string
+	}{
 		{
-			name: "SkipNow trong closure báo",
-			src: `package store_test
+			name: "chuỗi helper qua hai file",
+			srcs: map[string]string{
+				"a_test.go": `package store_test
 import ("context"; "testing")
+func mid(t *testing.T) { leaf(t) }
 func TestX(t *testing.T) {
 	_ = u.Do(context.Background(), func(ctx context.Context) error {
-		t.SkipNow()
+		mid(t)
 		return nil
 	})
 }`,
-			want: []string{"sample_test.go:5"},
+				"b_test.go": `package store_test
+import "testing"
+func leaf(t *testing.T) { t.Fatal("x") }`,
+			},
+			want: []string{"a_test.go:6"},
 		},
 	}
-	for _, tc := range cases {
+	for _, tc := range multi {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := scanOne(tc.src)
+			got, err := scanSources(tc.srcs)
 			if err != nil {
 				t.Fatalf("parse mẫu: %v", err)
 			}

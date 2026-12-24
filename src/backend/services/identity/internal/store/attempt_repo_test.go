@@ -91,10 +91,12 @@ func TestAttemptCheckAndLock(t *testing.T) {
 	})
 	failNTimes(t, u, lim, now, 5, subj)
 	// Đạt ngưỡng 5: bị khóa, RetryAfter ≤ 1 phút.
+	var checkErr error
 	attemptDo(t, u, func(ctx context.Context) error {
-		wantTooMany(t, lim.Check(ctx, now, subj), time.Minute)
+		checkErr = lim.Check(ctx, now, subj)
 		return nil
 	})
+	wantTooMany(t, checkErr, time.Minute)
 	// Hết hạn khóa: Check đạt dù vẫn trong cửa sổ một giờ.
 	attemptDo(t, u, func(ctx context.Context) error {
 		if err := lim.Check(ctx, now.Add(2*time.Minute), subj); err != nil {
@@ -123,10 +125,12 @@ func TestAttemptWindowResetsCount(t *testing.T) {
 		return nil
 	})
 	failNTimes(t, u, lim, later, 4, subj)
+	var checkErr2 error
 	attemptDo(t, u, func(ctx context.Context) error {
-		wantTooMany(t, lim.Check(ctx, later, subj), time.Minute)
+		checkErr2 = lim.Check(ctx, later, subj)
 		return nil
 	})
+	wantTooMany(t, checkErr2, time.Minute)
 }
 
 func TestAttemptParallelFail(t *testing.T) {
@@ -161,10 +165,12 @@ func TestAttemptParallelFail(t *testing.T) {
 	if got := đếmFailure(t, pool, subj.Key); got != 10 {
 		t.Fatalf("failure_count song song = %d, cần 10", got)
 	}
+	var checkErr3 error
 	attemptDo(t, u, func(ctx context.Context) error {
-		wantTooMany(t, lim.Check(ctx, now, subj), 15*time.Minute)
+		checkErr3 = lim.Check(ctx, now, subj)
 		return nil
 	})
+	wantTooMany(t, checkErr3, 15*time.Minute)
 	// 10 lần sai với ngưỡng 5: 1m→2m→4m→8m→15m, vượt 8 phút còn 15 phút nên
 	// tại mốc +9 phút vẫn còn khóa; khóa 5 lần đầu chỉ 1 phút thì đã hết.
 	attemptDo(t, u, func(ctx context.Context) error {
@@ -185,14 +191,16 @@ func TestAttemptSubjectKindsSeparate(t *testing.T) {
 	ip := "203.0.113.9"
 
 	failNTimes(t, u, lim, now, 5, app.PasswordSubject(ip))
+	var checkErr4 error
 	attemptDo(t, u, func(ctx context.Context) error {
 		if err := lim.Check(ctx, now, app.AddressSubject(ip)); err != nil {
 			t.Errorf("AddressSubject cùng chuỗi không được kế thừa khóa mật khẩu: %v", err)
 			return err
 		}
-		wantTooMany(t, lim.Check(ctx, now, app.PasswordSubject(ip)), time.Minute)
+		checkErr4 = lim.Check(ctx, now, app.PasswordSubject(ip))
 		return nil
 	})
+	wantTooMany(t, checkErr4, time.Minute)
 	// updated_at của dòng bị khóa phải bằng thời điểm Fail truyền vào.
 	var updated time.Time
 	if err := pool.QueryRow(ctx, `SELECT updated_at FROM attempt_limit WHERE subject = $1`, app.PasswordSubject(ip).Key).Scan(&updated); err != nil {
@@ -210,12 +218,17 @@ func TestAttemptReset(t *testing.T) {
 	subj := app.PasswordSubject("reset@minibox.vn")
 
 	failNTimes(t, u, lim, now, 5, subj)
+	var resetErr error
 	attemptDo(t, u, func(ctx context.Context) error {
-		if err := lim.Reset(ctx, subj); err != nil {
-			t.Fatal(err)
+		resetErr = lim.Reset(ctx, subj)
+		if resetErr != nil {
+			return resetErr
 		}
 		return lim.Check(ctx, now, subj)
 	})
+	if resetErr != nil {
+		t.Fatal(resetErr)
+	}
 	// Sau Reset đếm lại từ đầu: 4 lần chưa khóa.
 	failNTimes(t, u, lim, now, 4, subj)
 	attemptDo(t, u, func(ctx context.Context) error {
@@ -244,10 +257,12 @@ func TestAttemptReserve(t *testing.T) {
 	if n := đếmFailure(t, pool, subj.Key); n != 5 {
 		t.Fatalf("sau 5 lần thử đếm %d, muốn 5", n)
 	}
+	var reserveErr error
 	attemptDo(t, u, func(ctx context.Context) error {
-		wantTooMany(t, lim.Reserve(ctx, now, subj), time.Minute)
+		reserveErr = lim.Reserve(ctx, now, subj)
 		return nil
 	})
+	wantTooMany(t, reserveErr, time.Minute)
 	if n := đếmFailure(t, pool, subj.Key); n != 5 {
 		t.Fatalf("Reserve khi đang khóa đếm %d, muốn 5", n)
 	}
