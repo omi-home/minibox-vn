@@ -23,18 +23,17 @@ func TestRecoverHidesPanic(t *testing.T) {
 }
 
 // recoveryOrPanic chạy h và trả panic, nếu có.
-func recoveryOrPanic(h http.Handler) (resp *httptest.ResponseRecorder, recovered any) {
-	rec := httptest.NewRecorder()
-	defer func() { recovered = recover() }()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	return rec, nil
+func recoveryOrPanic(h http.Handler) (v any) {
+	defer func() { v = recover() }()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	return nil
 }
 
 func TestRecoverRethrowsWrappedAbortHandler(t *testing.T) {
 	h := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(fmt.Errorf("bọc: %w", http.ErrAbortHandler))
 	}))
-	_, v := recoveryOrPanic(h)
+	v := recoveryOrPanic(h)
 	err, ok := v.(error)
 	if !ok || !errors.Is(err, http.ErrAbortHandler) {
 		t.Fatalf("panic bọc ErrAbortHandler phải ném tiếp, nhận %v", v)
