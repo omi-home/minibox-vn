@@ -160,27 +160,18 @@ func (e *env) waitLockWaiters(t *testing.T, n int, finished <-chan struct{}) {
 		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks
 			WHERE locktype = 'advisory' AND NOT granted
 			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting); err != nil {
-			t.Errorf("%v", err)
-			return true
+			t.Fatal(err)
 		}
 		if waiting == n {
 			return true
 		}
 		select {
 		case <-finished:
-			return true
+			t.Fatal("use case đã chạy xong mà không chờ khóa tạo chủ shop")
 		default:
 		}
 		return false
 	})
-	if waiting == n {
-		return
-	}
-	select {
-	case <-finished:
-		t.Fatal("use case đã chạy xong mà không chờ khóa tạo chủ shop")
-	default:
-	}
 	if !stop {
 		t.Fatalf("chờ %d transaction xếp hàng ở khóa, đang có %d", n, waiting)
 	}
