@@ -41,7 +41,7 @@ func TestRecoveryCodesHashMatchesNormalized(t *testing.T) {
 }
 
 func TestNormalizeRecoveryCode(t *testing.T) {
-	for _, raw := range []string{" 7kq2m9xd ", "7KQ2-M9XD", "7kq2 m9xd", "7kq2-m9xd"} {
+	for _, raw := range []string{" 7kq2m9xd ", "7KQ2-M9XD", "7kq2 m9xd", "7kq2-m9xd", "7KQ2\tM9XD", "7KQ2\u00a0M9XD", "7KQ2\u202fM9XD"} {
 		got, ok := domain.NormalizeRecoveryCode(raw)
 		if !ok || got != "7KQ2-M9XD" {
 			t.Fatalf("NormalizeRecoveryCode(%q) = %q, %v; muốn 7KQ2-M9XD", raw, got, ok)

@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/rand"
 	"strings"
+	"unicode"
 )
 
 // recoveryAlphabet có 32 ký tự, bỏ 0, 1, I, O để tránh nhầm lẫn khi đọc. 256 chia hết cho 32 nên lấy byte & 31 không lệch phân bố.
@@ -37,8 +38,8 @@ func NewRecoveryCodes() (plain []string, hashes [][]byte) {
 // NormalizeRecoveryCode đưa mã người dùng nhập về dạng XXXX-XXXX in hoa; bỏ khoảng trắng và gạch ngang, trả false nếu không đủ 8 ký tự thuộc bảng mã.
 func NormalizeRecoveryCode(raw string) (string, bool) {
 	var sb strings.Builder
-	for _, r := range strings.ToUpper(strings.TrimSpace(raw)) {
-		if r == ' ' || r == '-' {
+	for _, r := range strings.ToUpper(raw) {
+		if unicode.IsSpace(r) || r == '-' {
 			continue
 		}
 		if !strings.ContainsRune(recoveryAlphabet, r) {
