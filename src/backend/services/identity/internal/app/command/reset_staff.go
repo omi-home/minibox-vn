@@ -87,21 +87,8 @@ func (r *ResetStaff) Handle(ctx context.Context, id uuid.UUID) (ResetStaffOutput
 			return err
 		}
 		now := r.clock.Now()
-		// Chủ shop đang hoạt động duy nhất: cấp lại link đưa tài khoản về pending
-		// nên không còn chủ shop đang hoạt động nào. Kiểm ở đây, trong lúc còn giữ
-		// khóa tạo chủ shop; ActiveOwners cũng chỉ đếm chủ shop active nên tài
-		// khoản pending/locked đã không được tính.
-		if domain.IsOwner(grants) && acc.Status() == domain.StatusActive {
-			// ActiveOwners vẫn đếm chính tài khoản này lúc đọc nên tối thiểu
-			// là 1; chủ shop duy nhất nghĩa là không còn chủ shop nào khác,
-			// tức tổng số đếm được là đúng 1.
-			n, err := r.assignments.ActiveOwners(ctx)
-			if err != nil {
-				return err
-			}
-			if n <= 1 {
-				return domain.ErrLastOwner
-			}
+		if err := r.ensureNotLastOwner(ctx, acc, grants); err != nil {
+			return err
 		}
 		if err := r.accounts.DeleteActivations(ctx, acc.ID()); err != nil {
 			return err
@@ -136,4 +123,24 @@ func (r *ResetStaff) Handle(ctx context.Context, id uuid.UUID) (ResetStaffOutput
 		return ResetStaffOutput{}, err
 	}
 	return ResetStaffOutput{ActivationToken: plainToken}, nil
+}
+
+// ensureNotLastOwner chặn cấp lại link cho chủ shop đang hoạt động duy nhất
+// còn lại: reset đưa tài khoản về pending nên sẽ không còn chủ shop đang hoạt
+// động nào. Kiểm trong lúc còn giữ khóa tạo chủ shop, cùng thứ tự khóa với
+// Handle; ActiveOwners chỉ đếm chủ shop active nên tài khoản pending/locked
+// đã không được tính, và vẫn đếm chính tài khoản này lúc đọc nên tối thiểu là
+// 1.
+func (r *ResetStaff) ensureNotLastOwner(ctx context.Context, acc *domain.Account, grants []domain.Grant) error {
+	if !domain.IsOwner(grants) || acc.Status() != domain.StatusActive {
+		return nil
+	}
+	n, err := r.assignments.ActiveOwners(ctx)
+	if err != nil {
+		return err
+	}
+	if n <= 1 {
+		return domain.ErrLastOwner
+	}
+	return nil
 }
