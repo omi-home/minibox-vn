@@ -218,17 +218,12 @@ func TestAttemptReset(t *testing.T) {
 	subj := app.PasswordSubject("reset@minibox.vn")
 
 	failNTimes(t, u, lim, now, 5, subj)
-	var resetErr error
 	attemptDo(t, u, func(ctx context.Context) error {
-		resetErr = lim.Reset(ctx, subj)
-		if resetErr != nil {
-			return resetErr
+		if err := lim.Reset(ctx, subj); err != nil {
+			return err
 		}
 		return lim.Check(ctx, now, subj)
 	})
-	if resetErr != nil {
-		t.Fatal(resetErr)
-	}
 	// Sau Reset đếm lại từ đầu: 4 lần chưa khóa.
 	failNTimes(t, u, lim, now, 4, subj)
 	attemptDo(t, u, func(ctx context.Context) error {
