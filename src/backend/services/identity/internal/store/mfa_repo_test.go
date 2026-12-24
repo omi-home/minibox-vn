@@ -605,8 +605,10 @@ func TestMFARepoDeleteWaitingForCredentialHolder(t *testing.T) {
 	go func() {
 		deleted <- u.Do(ctx, func(ctx context.Context) error { return repo.Delete(ctx, a.ID()) })
 	}()
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	waitForLockWaiter(t, pool)
-	close(release)
+	free()
 
 	if err := <-first; err != nil {
 		t.Fatal(err)
