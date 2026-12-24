@@ -26,9 +26,23 @@ func TestCreateOwnerCreatesPendingStaff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Kind() != domain.KindStaff || a.Status() != domain.StatusPending || a.DisplayName() != "Chủ shop" ||
-		a.Email() != "Chu@Minibox.VN" || a.PasswordHash() != "" {
-		t.Fatalf("tài khoản = %+v", a)
+	if a.Kind() != domain.KindStaff {
+		t.Fatalf("Kind = %s, muốn staff", a.Kind())
+	}
+	if a.Status() != domain.StatusPending {
+		t.Fatalf("Status = %s, muốn pending", a.Status())
+	}
+	if a.DisplayName() != "Chủ shop" {
+		t.Fatalf("DisplayName = %q, muốn Chủ shop", a.DisplayName())
+	}
+	if a.Email() != "Chu@Minibox.VN" {
+		t.Fatalf("Email = %q, muốn Chu@Minibox.VN", a.Email())
+	}
+	if a.EmailNormalized() != "chu@minibox.vn" {
+		t.Fatalf("EmailNormalized = %q, muốn chu@minibox.vn", a.EmailNormalized())
+	}
+	if a.PasswordHash() != "" {
+		t.Fatalf("PasswordHash = %q, muốn rỗng khi chưa kích hoạt", a.PasswordHash())
 	}
 	e.wantOwnerGrant(t, "chu@minibox.vn")
 }
@@ -37,6 +51,9 @@ func TestCreateOwnerRejectsInvalidEmail(t *testing.T) {
 	e := setup(t)
 	_, err := e.create.Handle(context.Background(), command.CreateOwnerInput{Email: "khong-co-a-cong", DisplayName: "X"})
 	wantCode(t, err, "email_invalid")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Validation {
+		t.Fatalf("email_invalid phải là Validation, nhận %v", err)
+	}
 	if n := e.countStaff(t); n != 0 {
 		t.Fatalf("staff = %d, muốn 0", n)
 	}
@@ -68,8 +85,22 @@ func TestCreateOwnerOtherEmailIsRejected(t *testing.T) {
 	e.createOwner(t, "chu@minibox.vn")
 	_, err := e.create.Handle(context.Background(), command.CreateOwnerInput{Email: "khac@minibox.vn", DisplayName: "Khác"})
 	wantCode(t, err, "owner_exists")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Conflict {
+		t.Fatalf("owner_exists phải là Conflict, nhận %v", err)
+	}
 	if n := e.countStaff(t); n != 1 {
 		t.Fatalf("staff = %d, muốn 1", n)
+	}
+	var a *domain.Account
+	if err := e.tx.Do(context.Background(), func(ctx context.Context) error {
+		var err error
+		a, err = e.accounts.ByIdentifier(ctx, "chu@minibox.vn")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Email() != "chu@minibox.vn" || a.Status() != domain.StatusPending {
+		t.Fatalf("chủ shop đầu = email %q status %s, muốn giữ nguyên khi từ chối email khác", a.Email(), a.Status())
 	}
 }
 
@@ -82,6 +113,26 @@ func TestCreateOwnerAfterActivationIsRejected(t *testing.T) {
 	}
 	_, err := e.create.Handle(ctx, command.CreateOwnerInput{Email: "chu@minibox.vn", DisplayName: "Chủ shop"})
 	wantCode(t, err, "owner_exists")
+	if _, kind, ok := apperrOf(err); !ok || kind != apperr.Conflict {
+		t.Fatalf("owner_exists sau kích hoạt phải là Conflict, nhận %v", err)
+	}
+	if n := e.countStaff(t); n != 1 {
+		t.Fatalf("staff = %d, muốn 1 (không tạo trùng sau kích hoạt)", n)
+	}
+	var a *domain.Account
+	if err := e.tx.Do(ctx, func(ctx context.Context) error {
+		var err error
+		a, err = e.accounts.ByIdentifier(ctx, "chu@minibox.vn")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Status() != domain.StatusActive {
+		t.Fatalf("Status = %s, muốn vẫn active sau khi từ chối tạo trùng", a.Status())
+	}
+	if a.PasswordHash() == "" {
+		t.Fatal("PasswordHash rỗng sau kích hoạt, muốn giữ mật khẩu đã đặt")
+	}
 }
 
 func TestCreateOwnerConcurrentDifferentEmailsCreatesOne(t *testing.T) {
@@ -104,14 +155,17 @@ func TestCreateOwnerConcurrentDifferentEmailsCreatesOne(t *testing.T) {
 		switch {
 		case err == nil:
 			ok++
-		case errors.As(err, &ae) && ae.Code == "owner_exists":
+		case errors.As(err, &ae) && ae.Code == "owner_exists" && ae.Kind == apperr.Conflict:
 			exists++
 		default:
 			t.Fatalf("lỗi không mong đợi: %v", err)
 		}
 	}
-	if ok != 1 || exists != 1 {
-		t.Fatalf("thành công %d, owner_exists %d; muốn 1 và 1", ok, exists)
+	if ok != 1 {
+		t.Fatalf("thành công = %d, muốn đúng 1 (owner_exists = %d)", ok, exists)
+	}
+	if exists != 1 {
+		t.Fatalf("owner_exists = %d, muốn đúng 1 (thành công = %d)", exists, ok)
 	}
 	if n := e.countStaff(t); n != 1 {
 		t.Fatalf("staff = %d, muốn 1", n)

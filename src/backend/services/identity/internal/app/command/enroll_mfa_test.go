@@ -76,8 +76,11 @@ func TestEnrollMFATwiceReturnsSameSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enroll lần một: %v", err)
 	}
-	if first.Secret == "" || first.URI == "" {
-		t.Fatalf("Secret/URI rỗng: %+v", first)
+	if first.Secret == "" {
+		t.Fatalf("Secret rỗng: %+v", first)
+	}
+	if first.URI == "" {
+		t.Fatalf("URI rỗng: %+v", first)
 	}
 	secret1 := decodeSecret(t, first.Secret)
 	if len(secret1) != 20 {
@@ -96,6 +99,13 @@ func TestEnrollMFATwiceReturnsSameSecret(t *testing.T) {
 	}
 	if second.URI != first.URI {
 		t.Fatalf("hai lần trả URI khác nhau: %q vs %q", first.URI, second.URI)
+	}
+	secret2 := decodeSecret(t, second.Secret)
+	if len(secret2) != 20 {
+		t.Fatalf("secret lần hai giải được %d byte, muốn 20: %q", len(secret2), second.Secret)
+	}
+	if !bytes.Equal(secret2, secret1) {
+		t.Fatal("secret giải được của hai lần enroll khác nhau")
 	}
 }
 
