@@ -67,6 +67,33 @@ func (c *ChangePassword) Handle(ctx context.Context, in ChangePasswordInput) err
 		return err
 	}
 
+	currentHash, sessionID, accountID, err := c.reserveChangePassword(ctx, in)
+	if err != nil {
+		return err
+	}
+
+	ok, _, err := c.hasher.Verify(ctx, currentHash, in.Current)
+	if err != nil {
+		return fmt.Errorf("change password: kiểm tra mật khẩu hiện tại: %w", err)
+	}
+	if !ok {
+		return ErrCurrentPasswordInvalid
+	}
+
+	newHash, err := c.hasher.Hash(ctx, in.New)
+	if err != nil {
+		return fmt.Errorf("change password: băm mật khẩu mới: %w", err)
+	}
+
+	return c.applyChangePassword(ctx, in, currentHash, newHash, sessionID, accountID)
+}
+
+// reserveChangePassword đọc phiên và tài khoản trong một transaction ngắn:
+// khóa phiên của refresh token, hỏi miền về phiên còn dùng được, kiểm phiên
+// thuộc đúng người thực hiện và tài khoản đăng nhập được, rồi Reserve bộ đếm
+// mật khẩu và trả hash hiện tại kèm id phiên và id tài khoản để pha ghi nhận
+// đối chiếu. Phiên chỉ đổi trên bản trong bộ nhớ; không lưu lại.
+func (c *ChangePassword) reserveChangePassword(ctx context.Context, in ChangePasswordInput) (string, uuid.UUID, uuid.UUID, error) {
 	var (
 		currentHash string
 		sessionID   uuid.UUID
@@ -103,23 +130,15 @@ func (c *ChangePassword) Handle(ctx context.Context, in ChangePasswordInput) err
 		accountID = a.ID()
 		return nil
 	})
-	if err != nil {
-		return err
-	}
+	return currentHash, sessionID, accountID, err
+}
 
-	ok, _, err := c.hasher.Verify(ctx, currentHash, in.Current)
-	if err != nil {
-		return fmt.Errorf("change password: kiểm tra mật khẩu hiện tại: %w", err)
-	}
-	if !ok {
-		return ErrCurrentPasswordInvalid
-	}
-
-	newHash, err := c.hasher.Hash(ctx, in.New)
-	if err != nil {
-		return fmt.Errorf("change password: băm mật khẩu mới: %w", err)
-	}
-
+// applyChangePassword ghi nhận mật khẩu mới trong một transaction: khóa tài
+// khoản trước rồi mới khóa phiên, đọc lại đúng hash và CanSignIn trên bản vừa
+// khóa, kiểm lại used/liveness/AccountID của phiên, rồi Update tài khoản
+// trước, RevokeAll mọi phiên khác, Reset bộ đếm và ghi password_changed cùng
+// transaction.
+func (c *ChangePassword) applyChangePassword(ctx context.Context, in ChangePasswordInput, currentHash, newHash string, sessionID, accountID uuid.UUID) error {
 	return c.tx.Do(ctx, func(ctx context.Context) error {
 		now := c.clock.Now()
 		// Khóa tài khoản trước rồi mới khóa phiên: thứ tự như quản trị và Login.openSession.

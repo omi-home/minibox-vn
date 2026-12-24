@@ -83,27 +83,15 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, err
 	}
 
-	var acc *domain.Account
-	err := l.tx.Do(ctx, func(ctx context.Context) error {
-		a, err := l.accounts.ByIdentifier(ctx, normalizeIdentifier(in.Identifier))
-		if err != nil {
-			return err
-		}
-		acc = a
-		return nil
-	})
-	if err != nil && !isNotFound(err) {
+	acc, err := l.lookupAccount(ctx, in.Identifier)
+	if err != nil {
 		return app.Tokens{}, err
 	}
 
 	// Verify ngoài transaction để không giữ kết nối DB trong lúc băm.
-	hash := l.dummyHash
-	if acc != nil && acc.PasswordHash() != "" {
-		hash = acc.PasswordHash()
-	}
-	ok, needsRehash, err := l.hasher.Verify(ctx, hash, in.Password)
+	ok, hash, needsRehash, err := l.verifyPassword(ctx, acc, in.Password)
 	if err != nil {
-		return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
+		return app.Tokens{}, err
 	}
 	if acc == nil || !ok || !acc.CanSignIn() {
 		var failed *domain.Account
@@ -114,31 +102,9 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 		return app.Tokens{}, domain.ErrInvalidCredentials
 	}
 
-	session := domain.NewSession(uuid.NewV7(), acc.ID(), l.clock.Now())
-	refresh, refreshHash := domain.NewSecret()
-	// Mật khẩu đổi trong lúc Verify thì kiểm tra lại một lần với hash mới; đổi lần hai thì từ chối.
-	var tokens app.Tokens
-	for attempt := 0; ; attempt++ {
-		fresh, issued, err := l.openSession(ctx, acc.ID(), hash, session, refresh, refreshHash)
-		if err != nil {
-			return app.Tokens{}, err
-		}
-		if fresh.PasswordHash() == hash {
-			tokens = issued
-			break
-		}
-		if attempt > 0 {
-			l.fail(ctx, now, in.Address, fresh)
-			return app.Tokens{}, domain.ErrInvalidCredentials
-		}
-		hash = fresh.PasswordHash()
-		if ok, needsRehash, err = l.hasher.Verify(ctx, hash, in.Password); err != nil {
-			return app.Tokens{}, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
-		}
-		if !ok {
-			l.fail(ctx, now, in.Address, fresh)
-			return app.Tokens{}, domain.ErrInvalidCredentials
-		}
+	tokens, hash, needsRehash, err := l.openSessionWithRetry(ctx, in, acc, hash, needsRehash, now)
+	if err != nil {
+		return app.Tokens{}, err
 	}
 
 	l.reset(ctx, accountSubject)
@@ -147,6 +113,71 @@ func (l *Login) Handle(ctx context.Context, in LoginInput) (app.Tokens, error) {
 	}
 
 	return tokens, nil
+}
+
+// lookupAccount đọc tài khoản theo định danh đã chuẩn hóa trong một
+// transaction ngắn riêng; không thấy tài khoản thì trả nil, nil.
+func (l *Login) lookupAccount(ctx context.Context, identifier string) (*domain.Account, error) {
+	var acc *domain.Account
+	err := l.tx.Do(ctx, func(ctx context.Context) error {
+		a, err := l.accounts.ByIdentifier(ctx, normalizeIdentifier(identifier))
+		if err != nil {
+			return err
+		}
+		acc = a
+		return nil
+	})
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	return acc, nil
+}
+
+// verifyPassword so mật khẩu đúng một lần ngoài transaction: tài khoản có
+// mật khẩu thì so với hash thật, còn lại so với hash giả. Trả kết quả so, hash
+// đã dùng và hash có cần băm lại bằng tham số hiện hành không.
+func (l *Login) verifyPassword(ctx context.Context, acc *domain.Account, password string) (bool, string, bool, error) {
+	hash := l.dummyHash
+	if acc != nil && acc.PasswordHash() != "" {
+		hash = acc.PasswordHash()
+	}
+	ok, needsRehash, err := l.hasher.Verify(ctx, hash, password)
+	if err != nil {
+		return false, hash, false, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
+	}
+	return ok, hash, needsRehash, nil
+}
+
+// openSessionWithRetry mở phiên mới qua openSession; nếu mật khẩu đổi trong
+// lúc Verify thì kiểm tra lại một lần với hash mới rồi thử lại, đổi lần hai
+// thì từ chối đếm thêm lần thử sai. Trả token, hash cuối cùng đã đối chiếu và
+// cờ cần băm lại.
+func (l *Login) openSessionWithRetry(ctx context.Context, in LoginInput, acc *domain.Account, hash string, needsRehash bool, now time.Time) (app.Tokens, string, bool, error) {
+	session := domain.NewSession(uuid.NewV7(), acc.ID(), l.clock.Now())
+	refresh, refreshHash := domain.NewSecret()
+	for attempt := 0; ; attempt++ {
+		fresh, issued, err := l.openSession(ctx, acc.ID(), hash, session, refresh, refreshHash)
+		if err != nil {
+			return app.Tokens{}, hash, needsRehash, err
+		}
+		if fresh.PasswordHash() == hash {
+			return issued, hash, needsRehash, nil
+		}
+		if attempt > 0 {
+			l.fail(ctx, now, in.Address, fresh)
+			return app.Tokens{}, hash, needsRehash, domain.ErrInvalidCredentials
+		}
+		hash = fresh.PasswordHash()
+		ok, newNeedsRehash, err := l.hasher.Verify(ctx, hash, in.Password)
+		if err != nil {
+			return app.Tokens{}, hash, needsRehash, fmt.Errorf("login: kiểm tra mật khẩu: %w", err)
+		}
+		needsRehash = newNeedsRehash
+		if !ok {
+			l.fail(ctx, now, in.Address, fresh)
+			return app.Tokens{}, hash, needsRehash, domain.ErrInvalidCredentials
+		}
+	}
 }
 
 // reserve kiểm tra khóa theo IP và đếm trước một lần thử theo tài khoản

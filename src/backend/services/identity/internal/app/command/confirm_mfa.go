@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"time"
 
 	"minibox/pkg/audit"
 	"minibox/services/identity/internal/app"
@@ -68,45 +69,7 @@ func (c *ConfirmMFA) Handle(ctx context.Context, in ConfirmMFAInput) (ConfirmMFA
 		if cred.Confirmed() {
 			return domain.ErrMFAAlreadyEnabled
 		}
-
-		subject := app.MFASubject(a.ID())
-		if err := c.limiter.Reserve(ctx, now, subject); err != nil {
-			return err
-		}
-		if codeErr = cred.Confirm(in.Code, now); codeErr != nil {
-			if err := auditMFAFailed(ctx, c.auditor, a); err != nil {
-				codeErr = nil // lỗi ghi nhật ký thắng mã sai; transaction rollback bên dưới
-				return err
-			}
-			return nil
-		}
-		if err := c.limiter.Reset(ctx, subject); err != nil {
-			return err
-		}
-
-		if err := c.mfa.Save(ctx, cred); err != nil {
-			return err
-		}
-		plain, hashes := domain.NewRecoveryCodes()
-		if err := c.mfa.ReplaceRecoveryCodes(ctx, a.ID(), hashes, now); err != nil {
-			return err
-		}
-		if err := c.sessions.Save(ctx, s); err != nil {
-			return err
-		}
-		// Route công khai nên context không có người dùng: ghi rõ người thực hiện.
-		self := audit.Party{Kind: "account", ID: a.ID(), Name: a.DisplayName()}
-		for _, action := range []string{app.ActionMFAEnrolled, app.ActionLogin} {
-			if err := c.auditor.Write(ctx, audit.Entry{Action: action, Actor: &self, Target: self}); err != nil {
-				return err
-			}
-		}
-		tokens, err := issueTokens(ctx, c.issuer, c.assignments, a, s, in.RefreshToken)
-		if err != nil {
-			return err
-		}
-		out = ConfirmMFAOutput{RecoveryCodes: plain, Tokens: tokens}
-		return nil
+		return c.confirmMFAInTx(ctx, in, now, s, a, cred, &out, &codeErr)
 	})
 	if err != nil {
 		return ConfirmMFAOutput{}, err
@@ -115,4 +78,50 @@ func (c *ConfirmMFA) Handle(ctx context.Context, in ConfirmMFAInput) (ConfirmMFA
 		return ConfirmMFAOutput{}, codeErr
 	}
 	return out, nil
+}
+
+// confirmMFAInTx chạy trong transaction của Handle sau preamble: đếm một lần
+// thử, kiểm mã TOTP đầu tiên và bật MFA thành công thì Reset bộ đếm, lưu
+// credential, thay mã khôi phục, lưu phiên, ghi mfa_enrolled và login rồi
+// cấp token. Mã sai ghi mã vào codeErr và trả nil để bộ đếm được commit; lỗi
+// ghi nhật ký thắng mã sai và làm transaction rollback.
+func (c *ConfirmMFA) confirmMFAInTx(ctx context.Context, in ConfirmMFAInput, now time.Time, s domain.Session, a *domain.Account, cred *domain.TOTPCredential, out *ConfirmMFAOutput, codeErr *error) error {
+	subject := app.MFASubject(a.ID())
+	if err := c.limiter.Reserve(ctx, now, subject); err != nil {
+		return err
+	}
+	if *codeErr = cred.Confirm(in.Code, now); *codeErr != nil {
+		if err := auditMFAFailed(ctx, c.auditor, a); err != nil {
+			*codeErr = nil // lỗi ghi nhật ký thắng mã sai; transaction rollback bên dưới
+			return err
+		}
+		return nil
+	}
+	if err := c.limiter.Reset(ctx, subject); err != nil {
+		return err
+	}
+
+	if err := c.mfa.Save(ctx, cred); err != nil {
+		return err
+	}
+	plain, hashes := domain.NewRecoveryCodes()
+	if err := c.mfa.ReplaceRecoveryCodes(ctx, a.ID(), hashes, now); err != nil {
+		return err
+	}
+	if err := c.sessions.Save(ctx, s); err != nil {
+		return err
+	}
+	// Route công khai nên context không có người dùng: ghi rõ người thực hiện.
+	self := audit.Party{Kind: "account", ID: a.ID(), Name: a.DisplayName()}
+	for _, action := range []string{app.ActionMFAEnrolled, app.ActionLogin} {
+		if err := c.auditor.Write(ctx, audit.Entry{Action: action, Actor: &self, Target: self}); err != nil {
+			return err
+		}
+	}
+	tokens, err := issueTokens(ctx, c.issuer, c.assignments, a, s, in.RefreshToken)
+	if err != nil {
+		return err
+	}
+	*out = ConfirmMFAOutput{RecoveryCodes: plain, Tokens: tokens}
+	return nil
 }
