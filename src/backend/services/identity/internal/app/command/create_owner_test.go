@@ -12,11 +12,6 @@ import (
 	"minibox/services/identity/internal/domain"
 )
 
-// fakeClock là đồng hồ giả, tiến bằng Advance.
-// env gom các phụ thuộc thật trên một database đã migrate.
-// countStaff đếm tài khoản staff bằng kết nối riêng, ngoài mọi transaction của use case.
-// wantOwnerGrant kiểm Grants của chủ shop đúng một phân công owner toàn hệ
-// thống kèm đủ 6 quyền của vai trò Chủ shop, không thừa không thiếu.
 const strongPassword = "ngựa-vằn-ăn-cỏ-2026"
 
 func TestCreateOwnerCreatesPendingStaff(t *testing.T) {

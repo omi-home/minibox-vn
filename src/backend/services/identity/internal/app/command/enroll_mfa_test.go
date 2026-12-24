@@ -18,8 +18,6 @@ import (
 	"minibox/services/identity/internal/store"
 )
 
-// enrollEnv gom các phụ thuộc thật của EnrollMFA trên một database đã migrate,
-// dùng pool của role identity_app như wiring thật.
 // enrollEnv gom các phụ thuộc thật của EnrollMFA trên setup(t), thêm cipher, MFARepo và EnrollMFA.
 type enrollEnv struct {
 	*env
@@ -301,6 +299,3 @@ func TestEnrollMFAResetWhileWaitingLock(t *testing.T) {
 		t.Fatalf("credential phải không tồn tại, nhận %v", err)
 	}
 }
-
-// waitLockWaiter chờ đến khi có một kết nối của database này đang chờ khóa hàng,
-// như waitForLockWaiter trong store/session_repo_test.go.
