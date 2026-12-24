@@ -37,47 +37,84 @@ type script struct {
 // script. Mỗi script chạy trong một transaction; Run giữ advisory lock theo
 // schema nên nhiều Run song song không áp trùng.
 func Run(ctx context.Context, connString, schema string, scripts fs.FS) (applied []string, err error) {
-	pre, err := load(scripts, "pre-deployment")
+	pre, migrations, post, err := loadAll(scripts)
 	if err != nil {
 		return nil, err
 	}
-	migrations, err := load(scripts, "migrations")
+	conn, ident, err := connect(ctx, connString, schema)
 	if err != nil {
 		return nil, err
 	}
-	post, err := load(scripts, "post-deployment")
-	if err != nil {
-		return nil, err
-	}
+	// Đóng kết nối cũng nhả advisory lock của phiên.
+	defer conn.Close(context.WithoutCancel(ctx))
 
+	if err := prepareJournal(ctx, conn, ident, schema); err != nil {
+		return nil, err
+	}
+	journal, err := readJournal(ctx, conn, ident)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := pendingScripts(migrations, journal)
+	if err != nil {
+		return nil, err
+	}
+	return applyScripts(ctx, conn, ident, pre, pending, post)
+}
+
+// loadAll nạp ba thư mục script theo thứ tự pre-deployment, migrations,
+// post-deployment.
+func loadAll(scripts fs.FS) (pre, migrations, post []script, err error) {
+	if pre, err = load(scripts, "pre-deployment"); err != nil {
+		return nil, nil, nil, err
+	}
+	if migrations, err = load(scripts, "migrations"); err != nil {
+		return nil, nil, nil, err
+	}
+	if post, err = load(scripts, "post-deployment"); err != nil {
+		return nil, nil, nil, err
+	}
+	return pre, migrations, post, nil
+}
+
+// connect mở kết nối đặt search_path theo schema và trả định danh schema đã
+// sanitize.
+func connect(ctx context.Context, connString, schema string) (*pgx.Conn, string, error) {
 	cfg, err := pgx.ParseConfig(connString)
 	if err != nil {
-		return nil, fmt.Errorf("migrate: chuỗi kết nối: %w", err)
+		return nil, "", fmt.Errorf("migrate: chuỗi kết nối: %w", err)
 	}
 	ident := pgx.Identifier{schema}.Sanitize()
 	cfg.RuntimeParams["search_path"] = ident
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("migrate: kết nối: %w", err)
+		return nil, "", fmt.Errorf("migrate: kết nối: %w", err)
 	}
-	// Đóng kết nối cũng nhả advisory lock của phiên.
-	defer conn.Close(context.WithoutCancel(ctx))
+	return conn, ident, nil
+}
 
+// prepareJournal lấy advisory lock, tạo bảng journal nếu chưa có và thu hồi
+// quyền của role app trên nó.
+func prepareJournal(ctx context.Context, conn *pgx.Conn, ident, schema string) error {
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, "minibox.migrate."+schema); err != nil {
-		return nil, fmt.Errorf("migrate: lấy khóa: %w", err)
+		return fmt.Errorf("migrate: lấy khóa: %w", err)
 	}
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+ident+`.schema_version (
 		script text PRIMARY KEY,
 		checksum text NOT NULL,
 		applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return nil, fmt.Errorf("migrate: tạo journal: %w", err)
+		return fmt.Errorf("migrate: tạo journal: %w", err)
 	}
 	// Default privileges cấp DML cho <schema>_app trên mọi bảng mới; journal
 	// thì app không được đụng. Chạy cả khi bảng đã có để sửa journal cũ.
 	if _, err := conn.Exec(ctx, `REVOKE ALL ON `+ident+`.schema_version FROM `+pgx.Identifier{schema + "_app"}.Sanitize()); err != nil {
-		return nil, fmt.Errorf("migrate: thu hồi quyền journal: %w", err)
+		return fmt.Errorf("migrate: thu hồi quyền journal: %w", err)
 	}
+	return nil
+}
 
+// readJournal trả checksum đã ghi của từng script.
+func readJournal(ctx context.Context, conn *pgx.Conn, ident string) (map[string]string, error) {
 	rows, err := conn.Query(ctx, `SELECT script, checksum FROM `+ident+`.schema_version`)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: đọc journal: %w", err)
@@ -90,7 +127,12 @@ func Run(ctx context.Context, connString, schema string, scripts fs.FS) (applied
 	}); err != nil {
 		return nil, fmt.Errorf("migrate: đọc journal: %w", err)
 	}
+	return journal, nil
+}
 
+// pendingScripts trả các migration chưa áp và một lỗi nêu tên các script đã
+// áp mà bị sửa.
+func pendingScripts(migrations []script, journal map[string]string) ([]script, error) {
 	var edited []string
 	var pending []script
 	for _, s := range migrations {
@@ -105,7 +147,12 @@ func Run(ctx context.Context, connString, schema string, scripts fs.FS) (applied
 	if len(edited) > 0 {
 		return nil, fmt.Errorf("migrate: script đã áp bị sửa: %s", strings.Join(edited, ", "))
 	}
+	return pending, nil
+}
 
+// applyScripts chạy script pre-deployment, pending (kèm ghi journal) rồi
+// post-deployment; trả tên các migration đã áp trước khi gặp lỗi.
+func applyScripts(ctx context.Context, conn *pgx.Conn, ident string, pre, pending, post []script) (applied []string, err error) {
 	for _, s := range pre {
 		if err := apply(ctx, conn, "pre-deployment/"+s.name, s.sql, ""); err != nil {
 			return nil, err
