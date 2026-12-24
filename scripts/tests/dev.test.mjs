@@ -208,7 +208,7 @@ test("compose.yaml khai MFA_ENCRYPTION_KEY cho identity", async () => {
   const lines = compose.split("\n");
   const identityAt = lines.findIndex((l) => /^  identity:/.test(l));
   const secretsAt = lines.findIndex((l, i) => i > identityAt && /^    secrets:/.test(l));
-  const nextServiceAt = lines.findIndex((l, i) => i > secretsAt && /^  [a-z-]+:/.test(l) && !/^    /.test(l));
+  const nextServiceAt = lines.findIndex((l, i) => i > secretsAt && /^  [a-z-]+:/.test(l));
   const identitySecrets = lines.slice(secretsAt, nextServiceAt === -1 ? undefined : nextServiceAt).join("\n");
   assert.match(identitySecrets, /MFA_ENCRYPTION_KEY/);
   assert.match(compose, /^  MFA_ENCRYPTION_KEY:\n    file: \$\{SECRETS_DIR:\?\}\/MFA_ENCRYPTION_KEY$/m);
