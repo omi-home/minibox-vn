@@ -46,9 +46,9 @@ func ensureCoversRoles(ctx context.Context, roles app.RoleRepository, assignment
 	return nil
 }
 
-// ensureCoversGrants kiểm người thực hiện trong ctx có đủ mọi quyền của các grants:
-// mỗi grant phải có mọi quyền của nó ở phạm vi toàn hệ thống ("*") hay không;
-// không đạt thì trả domain.ErrPrivilegeExceeded. Không có người thực hiện trả apperr Unauthorized.
+// ensureCoversGrants kiểm người thực hiện trong ctx: người thực hiện phải có
+// mọi quyền của từng grant ở phạm vi toàn hệ thống ("*"); không đạt thì trả
+// domain.ErrPrivilegeExceeded. Không có người thực hiện trả apperr Unauthorized.
 func ensureCoversGrants(ctx context.Context, grants []domain.Grant) error {
 	u, ok := currentuser.From(ctx)
 	if !ok {
