@@ -994,13 +994,6 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Changer giữ khóa dòng tài khoản tới hết transaction.
-			// Nó làm thay đổi rồi đóng lockHeld để báo đã khóa xong.
-			// Sau đó nó chờ đúng commitGate, không chờ tín hiệu nào khác.
-			// Test chỉ đóng commitGate khi login đã xếp hàng chờ khóa.
-			// Nhờ vậy login bắt buộc đọc dòng sau khi thay đổi commit.
-			// Nếu login không khóa dòng, nó sẽ hoàn thành ngay.
-			// Khi đó select dưới sẽ bắt được loginDone và test dừng.
 			// Changer giữ khóa dòng tài khoản, làm thay đổi rồi chờ commitGate mới commit.
 			lockHeld := make(chan struct{})
 			commitGate := make(chan struct{})
@@ -1029,10 +1022,6 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 			}
 
 			// Hook báo khi Verify thành công lần đầu, không chặn login.
-			// hookedVerifyHasher chạy afterVerify đúng một lần.
-			// Callback chỉ đóng loginAtForUpdate rồi trả về ngay.
-			// Login được đi tiếp vào transaction mở phiên bình thường.
-			// Không có lần chờ thứ hai và không hẹn giờ nào ở đây.
 			loginAtForUpdate := make(chan struct{})
 			verifying := &hookedVerifyHasher{afterVerify: func() { close(loginAtForUpdate) }}
 			login, err := command.NewLogin(ctx, e.u, accounts, sessions, verifying,
@@ -1050,11 +1039,6 @@ func TestLoginRejectsPasswordChangedWhileWaitingForAccountLock(t *testing.T) {
 			}()
 
 			// Login đã qua Verify phải đang chờ khóa dòng tài khoản trong transaction mở phiên.
-			// waitLockWaiter xác nhận có kết nối đang chờ khóa hàng.
-			// Nếu login chưa khóa dòng, nó hoàn thành ngay và để lại phiên mới.
-			// Select ngay dưới bắt trường hợp loginDone đóng sớm.
-			// Khi đó thông báo kèm số phiên thực tế ở cuối test.
-			// Chỉ khi login thật sự chờ khóa mới cho changer commit.
 			select {
 			case <-loginAtForUpdate:
 			case err := <-loginDone:
@@ -1144,8 +1128,3 @@ func (h *hookedVerifyHasher) Verify(ctx context.Context, hash, password string) 
 	}
 	return ok, rehash, err
 }
-
-// waitAccountLockWaiter chờ đến khi có một kết nối của database đang chờ khóa
-// hàng trên dòng account; deadline 10s, poll 10ms, giống waitLockWaiter trong
-// enroll_mfa_test.go (bản của sessionEnv vì pool ở đây là app pool).
-// waitLockWaiter chờ đến khi có một kết nối của database đang chờ khóa hàng.
