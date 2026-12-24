@@ -61,8 +61,7 @@ func (c *ConfirmMFA) Handle(ctx context.Context, in ConfirmMFAInput) (ConfirmMFA
 	var out ConfirmMFAOutput
 	var codeErr error // mã sai: trả sau khi commit để bộ đếm không bị rollback
 	err := c.tx.Do(ctx, func(ctx context.Context) error {
-		now := c.clock.Now()
-		s, a, cred, _, err := lockMFAForSession(ctx, now, in.RefreshToken, c.sessions, c.accounts, c.mfa)
+		s, a, cred, now, _, err := lockMFAForSession(ctx, c.clock, in.RefreshToken, c.sessions, c.accounts, c.mfa)
 		if err != nil {
 			return err
 		}

@@ -53,8 +53,7 @@ func (c *VerifyMFA) Handle(ctx context.Context, in VerifyMFAInput) (app.Tokens, 
 	var tokens app.Tokens
 	valid := false // mã sai: trả lỗi sau khi commit để bộ đếm không bị rollback
 	err := c.tx.Do(ctx, func(ctx context.Context) error {
-		now := c.clock.Now()
-		s, a, cred, stepUp, err := lockMFAForSession(ctx, now, in.RefreshToken, c.sessions, c.accounts, c.mfa)
+		s, a, cred, now, stepUp, err := lockMFAForSession(ctx, c.clock, in.RefreshToken, c.sessions, c.accounts, c.mfa)
 		if err != nil {
 			return err
 		}
