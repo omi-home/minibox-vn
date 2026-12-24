@@ -65,12 +65,11 @@ test("subtest hỏng: output của parent và subtest con đều được in cù
   r.push(ev("output", "p", "TestParent/sub", "    x_test.go:9: sub Đức hỏng\n"));
   r.push(ev("output", "p", "TestParent/sub", "--- FAIL: TestParent/sub (0.00s)\n"));
   r.push(ev("fail", "p", "TestParent/sub"));
-  // parent fail sau con; không có output parent nào ngoài frame
+  // parent fail sau con; parent tự hỏng nên output của nó in khi parent fail.
   r.push(ev("output", "p", "TestParent", "--- FAIL: TestParent (0.00s)\n"));
   r.push(ev("fail", "p", "TestParent"));
   r.push(ev("fail", "p"));
   r.end();
-  // Thứ tự: ngay khi sub fail mới biết, in phần lưu của sub và parent (nếu có).
   assert.ok(text().includes("    x_test.go:9: sub Đức hỏng\n"), text());
   assert.ok(text().includes("--- FAIL: TestParent/sub (0.00s)\n"), text());
   assert.ok(text().includes("--- FAIL: TestParent (0.00s)\n"), text());
@@ -86,7 +85,7 @@ test("subtest hỏng xuất hiện sau output của parent trước đó", () =>
   r.push(ev("fail", "p", "TestParent"));
   r.push(ev("fail", "p"));
   r.end();
-  // Parent chưa fail khi con fail → chỉ con in ngay; parent frame in sau.
+  // Parent chưa fail khi con fail → chỉ con in ngay; parent frame in khi parent fail.
   assert.ok(text().includes("    x_test.go:9: sub hỏng\n"), text());
   assert.ok(text().includes("--- FAIL: TestParent (0.00s)\n"), text());
   assert.equal(r.count, 2);
@@ -224,16 +223,26 @@ test("test hỏng hai lần cùng tên trong cùng package: không trùng output
   assert.equal(r.count, 2);
 });
 
-test("skip không in, không tính sai count", () => {
+test("skip khi gói hỏng: dòng --- SKIP không được in", () => {
   const { r, text } = reader();
   r.push(ev("output", "p", "TestBỏ", "--- SKIP: TestBỏ (0.00s)\n"));
   r.push(ev("skip", "p", "TestBỏ"));
-  r.push(ev("output", "p", undefined, "ok  \tp\t0.001s\n"));
-  r.push(ev("pass", "p"));
+  r.push(ev("output", "p", "TestHỏngKhác", "    x_test.go:4: hỏng Ánh\n"));
+  r.push(ev("fail", "p", "TestHỏngKhác"));
+  r.push(ev("fail", "p"));
   r.end();
-  assert.equal(text(), "");
-  // Hiện test.mjs cũ chỉ đếm pass/fail; skip không đếm.
-  assert.equal(r.count, 0);
+  assert.ok(!text().includes("--- SKIP"), text());
+  assert.ok(text().includes("    x_test.go:4: hỏng Ánh\n"), text());
+  assert.equal(r.count, 1);
+});
+
+test("dòng null đi thẳng ra write như dòng không phải JSON", () => {
+  const { r, text } = reader();
+  r.push("null\n");
+  r.push(ev("output", "p", "TestHỏng", "    x_test.go:1: vẫn hỏng Đức\n"));
+  r.push(ev("fail", "p", "TestHỏng"));
+  r.end();
+  assert.equal(text(), "null\n    x_test.go:1: vẫn hỏng Đức\n");
 });
 
 test("hết test fail vẫn giữ count đúng kể cả khi package fail", () => {

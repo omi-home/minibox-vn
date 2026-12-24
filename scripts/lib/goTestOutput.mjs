@@ -11,8 +11,6 @@ export function createGoTestReader(write) {
   let count = 0;
   // Output đang giữ, khóa theo `${Package}\u0000${Test}` hoặc `${Package}` cho cấp gói.
   const held = new Map();
-  // Test đã fail: output tới muộn (vd frame của test cha sau khi con fail) in thẳng luôn.
-  const failed = new Set();
 
   const hold = (key, out) => {
     if (!held.has(key)) held.set(key, []);
@@ -37,11 +35,15 @@ export function createGoTestReader(write) {
       write(line + "\n");
       return;
     }
+    // JSON hợp lệ nhưng không có Action (vd `null`): đi thẳng như dòng không JSON.
+    if (ev?.Action === undefined) {
+      write(line + "\n");
+      return;
+    }
     if (ev.Action === "output") {
       const out = ev.Output ?? "";
       const key = ev.Test ? ev.Package + "\u0000" + ev.Test : ev.Package;
-      if (ev.Test && failed.has(key)) write(out);
-      else hold(key, out);
+      hold(key, out);
       return;
     }
     if (ev.Action === "build-output") {
@@ -51,14 +53,7 @@ export function createGoTestReader(write) {
     }
     if (ev.Action === "fail" && ev.Test) {
       count++;
-      failed.add(ev.Package + "\u0000" + ev.Test);
       flush(ev.Package + "\u0000" + ev.Test);
-      // Test con hỏng thì test cha cũng hỏng: in luôn phần đang giữ của cha.
-      let t = ev.Test;
-      while (t.includes("/")) {
-        t = t.slice(0, t.lastIndexOf("/"));
-        flush(ev.Package + "\u0000" + t);
-      }
       return;
     }
     if (ev.Action === "fail") {
