@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 
+	"uuid"
+
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store/db"
 )
@@ -22,19 +24,25 @@ func roleFromRow(ctx context.Context, row db.Role) (*domain.Role, error) {
 		perms, int(row.Version), utc(row.UpdatedAt)), nil
 }
 
-// All đọc mọi vai trò theo position tăng dần, kèm tập quyền hiện tại.
+// All đọc mọi vai trò theo position tăng dần, kèm tập quyền hiện tại bằng đúng hai câu SQL.
 func (r *RoleRepo) All(ctx context.Context) ([]*domain.Role, error) {
-	rows, err := queries(ctx).ListRoles(ctx)
+	q := queries(ctx)
+	rows, err := q.ListRoles(ctx)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	perms, err := q.ListAllRolePermissions(ctx)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	byRole := make(map[uuid.UUID][]string, len(rows))
+	for _, p := range perms {
+		byRole[p.RoleID] = append(byRole[p.RoleID], p.PermissionCode)
+	}
 	out := make([]*domain.Role, 0, len(rows))
 	for _, row := range rows {
-		role, err := roleFromRow(ctx, row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, role)
+		out = append(out, domain.RestoreRole(row.ID, row.Code, row.Name, row.Description, row.Limitation,
+			byRole[row.ID], int(row.Version), utc(row.UpdatedAt)))
 	}
 	return out, nil
 }
@@ -53,8 +61,7 @@ func (r *RoleRepo) ForUpdate(ctx context.Context, code string) (*domain.Role, er
 func (r *RoleRepo) Save(ctx context.Context, role *domain.Role) error {
 	q := queries(ctx)
 	n, err := q.UpdateRole(ctx, db.UpdateRoleParams{
-		ID: role.ID(), Name: role.Name(), Description: role.Description(), Limitation: role.Limitation(),
-		UpdatedAt: ts(role.UpdatedAt()), Version: int32(role.Version()),
+		ID: role.ID(), UpdatedAt: ts(role.UpdatedAt()), Version: int32(role.Version()),
 	})
 	if err != nil {
 		return mapErr(err)

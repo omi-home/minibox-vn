@@ -122,18 +122,18 @@ func (q *Queries) MarkRefreshTokenUsed(ctx context.Context, arg MarkRefreshToken
 
 const revokeAllSessions = `-- name: RevokeAllSessions :exec
 UPDATE refresh_session
-SET revoked_at = $3, updated_at = $3
-WHERE account_id = $1 AND revoked_at IS NULL AND ($2 = '' OR id::text <> $2)
+SET revoked_at = $1, updated_at = $1
+WHERE account_id = $2 AND revoked_at IS NULL AND id IS DISTINCT FROM $3::uuid
 `
 
 type RevokeAllSessionsParams struct {
-	AccountID uuid.UUID
-	Column2   interface{}
 	RevokedAt pgtype.Timestamptz
+	AccountID uuid.UUID
+	Except    *uuid.UUID
 }
 
 func (q *Queries) RevokeAllSessions(ctx context.Context, arg RevokeAllSessionsParams) error {
-	_, err := q.db.Exec(ctx, revokeAllSessions, arg.AccountID, arg.Column2, arg.RevokedAt)
+	_, err := q.db.Exec(ctx, revokeAllSessions, arg.RevokedAt, arg.AccountID, arg.Except)
 	return err
 }
 

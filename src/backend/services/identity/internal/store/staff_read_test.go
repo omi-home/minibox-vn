@@ -133,14 +133,6 @@ func getStaff(t *testing.T, u *uow.UnitOfWork, id uuid.UUID) (query.StaffView, e
 	return got, err
 }
 
-// normalizeWant đổi nil thành rỗng để slices.Equal so đúng mã và thứ tự.
-func normalizeWant(v []string) []string {
-	if v == nil {
-		return []string{}
-	}
-	return v
-}
-
 // findStaff tìm một nhân viên theo id trong danh sách.
 func findStaff(t *testing.T, list []query.StaffView, id uuid.UUID) query.StaffView {
 	t.Helper()
@@ -385,12 +377,12 @@ func TestStaffReadAssignments(t *testing.T) {
 		}
 		if got.Farms == nil {
 			t.Errorf("Assignments[%d].Farms nil, muốn rỗng không nil", i)
-		} else if !slices.Equal(got.Farms, normalizeWant(w.farms)) {
+		} else if !slices.Equal(got.Farms, w.farms) {
 			t.Errorf("Assignments[%d].Farms = %v, muốn %v", i, got.Farms, w.farms)
 		}
 		if got.Warehouses == nil {
 			t.Errorf("Assignments[%d].Warehouses nil, muốn rỗng không nil", i)
-		} else if !slices.Equal(got.Warehouses, normalizeWant(w.warehouses)) {
+		} else if !slices.Equal(got.Warehouses, w.warehouses) {
 			t.Errorf("Assignments[%d].Warehouses = %v, muốn %v", i, got.Warehouses, w.warehouses)
 		}
 	}

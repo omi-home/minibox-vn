@@ -6,54 +6,80 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"minibox/pkg/apperr"
+	"minibox/pkg/uow"
 	"minibox/services/identity/internal/domain"
 	"minibox/services/identity/internal/store"
 )
 
 // TestRoleRepoAll bắt lỗi All trả thiếu vai trò, sai thứ tự theo position,
-// hoặc thiếu tập quyền đã seed.
+// trộn quyền giữa các vai trò, hoặc chạy quá hai câu SQL cho 9 vai trò seed (mỗi vai trò một câu).
 func TestRoleRepoAll(t *testing.T) {
-	_, u := setup(t)
+	pool, _ := setup(t)
 	repo := store.NewRoleRepo()
-	ctx := context.Background()
 
-	err := u.Do(ctx, func(ctx context.Context) error {
-		roles, err := repo.All(ctx)
+	// Đếm số truy vấn pgx của chính All, trừ BEGIN/COMMIT của uow.Do bằng một
+	// transaction rỗng làm mốc; kết quả vai trò lấy ra cùng lần chạy này.
+	count := func(run func(ctx context.Context) error) int {
+		counter := &counterTracer{}
+		cfg, err := pgxpool.ParseConfig(mustAppURL(t, pool))
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		wantCodes := []string{"owner", "sales", "production", "warehouse", "qc", "purchasing", "finance", "content", "technical"}
-		if len(roles) != len(wantCodes) {
-			t.Fatalf("số vai trò = %d, cần %d", len(roles), len(wantCodes))
+		cfg.ConnConfig.Tracer = counter
+		traced, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
 		}
-		for i, want := range wantCodes {
-			if roles[i].Code() != want {
-				t.Errorf("vai trò thứ %d = %q, cần %q", i+1, roles[i].Code(), want)
-			}
-			if roles[i].Version() != 1 {
-				t.Errorf("vai trò %s version = %d, cần 1", want, roles[i].Version())
-			}
+		defer traced.Close()
+		if err := uow.New(traced).Do(context.Background(), run); err != nil {
+			t.Fatal(err)
 		}
-		// Chủ shop có đủ 6 quyền; kỹ thuật có 2 quyền seed; các vai trò khác chưa có quyền.
-		if got := roles[0].Permissions(); !slices.Equal(got, domain.Permissions()) {
-			t.Errorf("owner quyền = %v, cần đủ %v", got, domain.Permissions())
-		}
-		if roles[0].Name() != "Chủ shop" || roles[0].Description() == "" || roles[0].Limitation() == "" {
-			t.Errorf("owner thông tin không khớp seed: %+v", roles[0])
-		}
-		if got := roles[8].Permissions(); !slices.Equal(got, []string{domain.PermStaffRead, domain.PermAuditRead}) {
-			t.Errorf("technical quyền = %v, cần [staff.read audit.read]", got)
-		}
-		for _, r := range roles[1:8] {
-			if got := r.Permissions(); len(got) != 0 {
-				t.Errorf("vai trò %s quyền = %v, cần rỗng", r.Code(), got)
-			}
-		}
-		return nil
+		return counter.n
+	}
+	baseline := count(func(context.Context) error { return nil })
+
+	var roles []*domain.Role
+	n := count(func(ctx context.Context) error {
+		var err error
+		roles, err = repo.All(ctx)
+		return err
 	})
-	if err != nil {
-		t.Fatal(err)
+	if got, want := n-baseline, 2; got != want {
+		t.Fatalf("All chạy %d câu SQL, cần đúng %d (mọi vai trò bằng hai câu)", got, want)
+	}
+
+	wantCodes := []string{"owner", "sales", "production", "warehouse", "qc", "purchasing", "finance", "content", "technical"}
+	if len(roles) != len(wantCodes) {
+		t.Fatalf("số vai trò = %d, cần %d", len(roles), len(wantCodes))
+	}
+	for i, want := range wantCodes {
+		if roles[i].Code() != want {
+			t.Errorf("vai trò thứ %d = %q, cần %q", i+1, roles[i].Code(), want)
+		}
+		if roles[i].Version() != 1 {
+			t.Errorf("vai trò %s version = %d, cần 1", want, roles[i].Version())
+		}
+	}
+	// Chủ shop có đủ 6 quyền; kỹ thuật có 2 quyền seed; các vai trò khác chưa có quyền.
+	if got := roles[0].Permissions(); !slices.Equal(got, domain.Permissions()) {
+		t.Errorf("owner quyền = %v, cần đủ %v", got, domain.Permissions())
+	}
+	if roles[0].Name() != "Chủ shop" || roles[0].Description() == "" || roles[0].Limitation() == "" {
+		t.Errorf("owner thông tin không khớp seed: %+v", roles[0])
+	}
+	if got := roles[7].Permissions(); len(got) != 0 {
+		t.Errorf("content quyền = %v, cần rỗng (sai vai trò sẽ lẫn quyền technical)", got)
+	}
+	if got := roles[8].Permissions(); !slices.Equal(got, []string{domain.PermStaffRead, domain.PermAuditRead}) {
+		t.Errorf("technical quyền = %v, cần [staff.read audit.read]", got)
+	}
+	for _, r := range roles[1:8] {
+		if got := r.Permissions(); len(got) != 0 {
+			t.Errorf("vai trò %s quyền = %v, cần rỗng", r.Code(), got)
+		}
 	}
 }
 
@@ -196,12 +222,13 @@ func TestRoleRepoSaveStaleVersion(t *testing.T) {
 func TestRoleRepoForUpdateNotFound(t *testing.T) {
 	_, u := setup(t)
 	repo := store.NewRoleRepo()
+	var gotErr error
 	err := u.Do(context.Background(), func(ctx context.Context) error {
-		_, err := repo.ForUpdate(ctx, "khong-co")
-		wantKind(t, err, apperr.NotFound, "not_found")
+		_, gotErr = repo.ForUpdate(ctx, "khong-co")
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantKind(t, gotErr, apperr.NotFound, "not_found")
 }

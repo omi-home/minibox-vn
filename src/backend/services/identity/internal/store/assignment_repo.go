@@ -32,15 +32,7 @@ func (r *AssignmentRepo) Grants(ctx context.Context, accountID uuid.UUID) ([]dom
 	for _, row := range rows {
 		perms := row.Permissions
 		slices.SortStableFunc(perms, func(a, b string) int {
-			ia, ib := slices.Index(catalogue, a), slices.Index(catalogue, b)
-			switch {
-			case ia < ib:
-				return -1
-			case ia > ib:
-				return 1
-			default:
-				return 0
-			}
+			return slices.Index(catalogue, a) - slices.Index(catalogue, b)
 		})
 		grants = append(grants, domain.Grant{
 			Assignment: domain.Assignment{

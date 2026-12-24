@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -420,6 +421,8 @@ func TestMFARepoEnabled(t *testing.T) {
 
 	// Transaction khác giữ ForUpdate: Enabled vẫn trả lời ngay, không chờ khóa.
 	held, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
 	holderErr := make(chan error, 1)
 	go func() {
 		holderErr <- u.Do(ctx, func(ctx context.Context) error {
@@ -453,7 +456,7 @@ func TestMFARepoEnabled(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Enabled bị chặn bởi ForUpdate của transaction khác")
 	}
-	close(release)
+	free()
 	if err := <-holderErr; err != nil {
 		t.Fatal(err)
 	}
@@ -636,5 +639,29 @@ func TestMFARepoDeleteWaitingForCredentialHolder(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s còn %d dòng sau Delete chờ khóa, cần 0", table, n)
 		}
+	}
+}
+
+// TestSecretCipherOpensLegacyCiphertext bắt lỗi đổi định dạng lưu trữ làm
+// dữ liệu SecretCipher mã hóa bằng cách cũ không đọc được nữa: bản mã cố định
+// bên dưới được tạo bằng nonce thủ công 00..0b, khóa 32 byte toàn 01 và
+// accountID cố định; Open bằng API mới (NewGCMWithRandomNonce) phải khôi phục
+// đúng secret gốc.
+func TestSecretCipherOpensLegacyCiphertext(t *testing.T) {
+	c := mustSecretCipher(t, bytes.Repeat([]byte{1}, 32))
+	accountID := uuid.MustParse("01890a5d-ac96-774b-bcce-b302099a8057")
+	sealed, err := hex.DecodeString("000102030405060708090a0b8a94a61215c83141c75ad6f6135dfd9599fe523ad80ba13f33fc67f0ada84b27d9690bf2")
+	if err != nil {
+		t.Fatalf("hex mã cũ không hợp lệ: %v", err)
+	}
+	got, err := c.Open(sealed, accountID)
+	if err != nil {
+		t.Fatalf("Open bản mã cũ lỗi: %v", err)
+	}
+	if want := []byte("12345678901234567890"); !bytes.Equal(got, want) {
+		t.Fatalf("Open bản mã cũ = %q, cần %q", got, want)
+	}
+	if _, err := c.Open(sealed, uuid.NewV7()); err == nil {
+		t.Fatal("Open bản mã cũ bằng accountID khác phải lỗi")
 	}
 }

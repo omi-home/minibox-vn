@@ -11,6 +11,7 @@ WHERE id = $1 AND version = $9;
 -- name: GetAccountByID :one
 SELECT * FROM account WHERE id = $1;
 
+-- FOR NO KEY UPDATE vẫn chặn Update và ForUpdate khác nhưng không chặn FOR KEY SHARE của kiểm khóa ngoại, tránh deadlock với luồng chèn dòng tham chiếu.
 -- name: GetAccountForUpdate :one
 SELECT * FROM account WHERE id = $1 FOR NO KEY UPDATE;
 

@@ -87,7 +87,7 @@ func (r *AttemptRepo) setLockIfNeeded(ctx context.Context, now time.Time, subjec
 	if d := domain.LockDuration(failures, subject.Threshold); d > 0 {
 		locked := now.Add(d)
 		if err := queries(ctx).SetAttemptLockedUntil(ctx, db.SetAttemptLockedUntilParams{
-			Subject: subject.Key, LockedUntil: ts(locked), UpdatedAt: ts(now),
+			Subject: subject.Key, LockedUntil: ts(locked),
 		}); err != nil {
 			return mapErr(err)
 		}

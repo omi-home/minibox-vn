@@ -94,17 +94,16 @@ func (q *Queries) ReserveAttemptFailure(ctx context.Context, arg ReserveAttemptF
 }
 
 const setAttemptLockedUntil = `-- name: SetAttemptLockedUntil :exec
-UPDATE attempt_limit SET locked_until = $2, updated_at = $3 WHERE subject = $1
+UPDATE attempt_limit SET locked_until = $2 WHERE subject = $1
 `
 
 type SetAttemptLockedUntilParams struct {
 	Subject     string
 	LockedUntil pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
 }
 
 func (q *Queries) SetAttemptLockedUntil(ctx context.Context, arg SetAttemptLockedUntilParams) error {
-	_, err := q.db.Exec(ctx, setAttemptLockedUntil, arg.Subject, arg.LockedUntil, arg.UpdatedAt)
+	_, err := q.db.Exec(ctx, setAttemptLockedUntil, arg.Subject, arg.LockedUntil)
 	return err
 }
 

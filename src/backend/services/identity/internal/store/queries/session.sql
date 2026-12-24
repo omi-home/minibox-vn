@@ -25,5 +25,5 @@ UPDATE refresh_token SET used_at = $2, updated_at = $2 WHERE token_hash = $1;
 
 -- name: RevokeAllSessions :exec
 UPDATE refresh_session
-SET revoked_at = $3, updated_at = $3
-WHERE account_id = $1 AND revoked_at IS NULL AND ($2 = '' OR id::text <> $2);
+SET revoked_at = sqlc.arg('revoked_at'), updated_at = sqlc.arg('revoked_at')
+WHERE account_id = sqlc.arg('account_id') AND revoked_at IS NULL AND id IS DISTINCT FROM sqlc.narg('except')::uuid;

@@ -64,6 +64,35 @@ func (q *Queries) InsertRolePermission(ctx context.Context, arg InsertRolePermis
 	return err
 }
 
+const listAllRolePermissions = `-- name: ListAllRolePermissions :many
+SELECT role_id, permission_code FROM role_permission ORDER BY role_id, permission_code
+`
+
+type ListAllRolePermissionsRow struct {
+	RoleID         uuid.UUID
+	PermissionCode string
+}
+
+func (q *Queries) ListAllRolePermissions(ctx context.Context) ([]ListAllRolePermissionsRow, error) {
+	rows, err := q.db.Query(ctx, listAllRolePermissions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllRolePermissionsRow
+	for rows.Next() {
+		var i ListAllRolePermissionsRow
+		if err := rows.Scan(&i.RoleID, &i.PermissionCode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRolePermissions = `-- name: ListRolePermissions :many
 SELECT permission_code FROM role_permission WHERE role_id = $1 ORDER BY permission_code
 `
@@ -124,28 +153,18 @@ func (q *Queries) ListRoles(ctx context.Context) ([]Role, error) {
 
 const updateRole = `-- name: UpdateRole :execrows
 UPDATE role
-SET name = $2, description = $3, limitation = $4, version = version + 1, updated_at = $5
-WHERE id = $1 AND version = $6
+SET version = version + 1, updated_at = $2
+WHERE id = $1 AND version = $3
 `
 
 type UpdateRoleParams struct {
-	ID          uuid.UUID
-	Name        string
-	Description string
-	Limitation  string
-	UpdatedAt   pgtype.Timestamptz
-	Version     int32
+	ID        uuid.UUID
+	UpdatedAt pgtype.Timestamptz
+	Version   int32
 }
 
 func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateRole,
-		arg.ID,
-		arg.Name,
-		arg.Description,
-		arg.Limitation,
-		arg.UpdatedAt,
-		arg.Version,
-	)
+	result, err := q.db.Exec(ctx, updateRole, arg.ID, arg.UpdatedAt, arg.Version)
 	if err != nil {
 		return 0, err
 	}

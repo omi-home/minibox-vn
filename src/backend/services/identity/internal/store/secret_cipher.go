@@ -5,7 +5,6 @@ import (
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -39,7 +38,7 @@ func NewSecretCipher(key []byte) (*SecretCipher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: tạo bộ mã hóa secret: %w", err)
 	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := cipher.NewGCMWithRandomNonce(block)
 	if err != nil {
 		return nil, fmt.Errorf("store: tạo bộ mã hóa secret: %w", err)
 	}
@@ -52,19 +51,15 @@ func NewSecretCipher(key []byte) (*SecretCipher, error) {
 
 // Seal mã hóa plain bằng nonce ngẫu nhiên đặt ở đầu, AAD là id tài khoản dạng nhị phân.
 func (c *SecretCipher) Seal(plain []byte, accountID uuid.UUID) []byte {
-	nonce := make([]byte, c.gcm.NonceSize())
-	_, _ = rand.Read(nonce) // crypto/rand.Read không bao giờ trả lỗi
-	sealed := c.gcm.Seal(nonce, nonce, plain, accountID[:])
-	return sealed
+	return c.gcm.Seal(nil, nil, plain, accountID[:])
 }
 
 // Open giải mã sealed của accountID; bản hỏng, bị sửa hoặc sai accountID trả ErrSecretCipherSealed.
 func (c *SecretCipher) Open(sealed []byte, accountID uuid.UUID) ([]byte, error) {
-	nonceSize := c.gcm.NonceSize()
-	if len(sealed) < nonceSize {
+	if len(sealed) < c.gcm.NonceSize() {
 		return nil, ErrSecretCipherSealed
 	}
-	plain, err := c.gcm.Open(nil, sealed[:nonceSize], sealed[nonceSize:], accountID[:])
+	plain, err := c.gcm.Open(nil, nil, sealed, accountID[:])
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSecretCipherSealed, err)
 	}

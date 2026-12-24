@@ -71,6 +71,7 @@ const getAccountForUpdate = `-- name: GetAccountForUpdate :one
 SELECT id, kind, email, email_normalized, username, display_name, password_hash, status, version, created_at, updated_at FROM account WHERE id = $1 FOR NO KEY UPDATE
 `
 
+// FOR NO KEY UPDATE vẫn chặn Update và ForUpdate khác nhưng không chặn FOR KEY SHARE của kiểm khóa ngoại, tránh deadlock với luồng chèn dòng tham chiếu.
 func (q *Queries) GetAccountForUpdate(ctx context.Context, id uuid.UUID) (Account, error) {
 	row := q.db.QueryRow(ctx, getAccountForUpdate, id)
 	var i Account

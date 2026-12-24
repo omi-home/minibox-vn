@@ -75,11 +75,7 @@ func (r *SessionRepo) Save(ctx context.Context, s domain.Session) error {
 // RevokeAll thu hồi mọi phiên chưa thu hồi của tài khoản tại now; except (nil thì không giữ phiên nào) được giữ lại.
 // Phiên đã thu hồi giữ thời điểm cũ.
 func (r *SessionRepo) RevokeAll(ctx context.Context, accountID uuid.UUID, except *uuid.UUID, now time.Time) error {
-	excl := ""
-	if except != nil {
-		excl = except.String()
-	}
 	return queries(ctx).RevokeAllSessions(ctx, db.RevokeAllSessionsParams{
-		AccountID: accountID, Column2: excl, RevokedAt: ts(now),
+		AccountID: accountID, Except: except, RevokedAt: ts(now),
 	})
 }
