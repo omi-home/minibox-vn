@@ -612,6 +612,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /api/roles/{code}/permissions:
     put:
       operationId: changeRole
