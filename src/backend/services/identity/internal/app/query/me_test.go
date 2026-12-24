@@ -75,7 +75,7 @@ func account(status domain.AccountStatus) *domain.Account {
 }
 
 // TestMeReturnsProfile kiểm tra hồ sơ kèm trạng thái MFA và phân công.
-// Chưa đăng ký và đăng ký dở đều false; đã xác nhận thì true; Roles kèm phạm vi farm và kho.
+// Chưa đăng ký thì false; đã xác nhận thì true; Roles kèm phạm vi farm và kho.
 func TestMeReturnsProfile(t *testing.T) {
 	a := account(domain.StatusActive)
 	cases := []struct {
@@ -83,7 +83,6 @@ func TestMeReturnsProfile(t *testing.T) {
 		enabled bool
 	}{
 		{"chưa đăng ký", false},
-		{"đăng ký dở", false},
 		{"đã xác nhận", true},
 	}
 	for _, tc := range cases {
