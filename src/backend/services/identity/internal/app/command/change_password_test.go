@@ -218,6 +218,21 @@ func TestChangePasswordSuccessChangesPasswordRevokesOthersKeepsCurrent(t *testin
 	if leak != 0 {
 		t.Fatal("audit chứa mật khẩu mới")
 	}
+	// Dòng audit phải nhắm đúng tài khoản đổi mật khẩu, người thực hiện là chính tài khoản đó.
+	var actorID, targetID string
+	var targetKind, targetName string
+	if err := e.pool.QueryRow(ctx, `SELECT COALESCE(actor_account_id::text,''), target_kind, target_id::text, target_name FROM audit_log WHERE action = 'password_changed'`).Scan(&actorID, &targetKind, &targetID, &targetName); err != nil {
+		t.Fatal(err)
+	}
+	if actorID != idA.String() {
+		t.Fatalf("actor_account_id = %q, muốn %s", actorID, idA)
+	}
+	if targetKind != "account" || targetID != idA.String() {
+		t.Fatalf("target = %s/%s, muốn account/%s", targetKind, targetID, idA)
+	}
+	if targetName != "Tên A" {
+		t.Fatalf("target_name = %q, muốn Tên A", targetName)
+	}
 
 	// Đăng nhập được bằng mật khẩu mới; mật khẩu cũ bị từ chối.
 	if _, err := e.login.Handle(ctx, command.LoginInput{Identifier: emailA, Password: changeNewPassword}); err != nil {
