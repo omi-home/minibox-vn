@@ -168,9 +168,7 @@ func TestEnrollMFAAlreadyConfirmedIsRejected(t *testing.T) {
 	}
 
 	_, err := e.enroll.Handle(ctx, a.ID())
-	if !errors.Is(err, domain.ErrMFAAlreadyEnabled) {
-		t.Fatalf("err = %v, muốn domain.ErrMFAAlreadyEnabled", err)
-	}
+	wantErr(t, err, apperr.Conflict, "mfa_already_enabled")
 	// Credential đã xác nhận phải giữ nguyên sau lần enroll bị từ chối.
 	var stored *domain.TOTPCredential
 	if err := e.u.Do(ctx, func(ctx context.Context) error {
