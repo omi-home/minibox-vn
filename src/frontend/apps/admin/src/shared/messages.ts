@@ -93,6 +93,16 @@ export const messages = {
     setupManualKey: "Không quét được? Nhập khóa bằng tay",
     setupSubmit: "Bật xác thực hai lớp",
     recoveryCodesLabel: "Mã khôi phục",
+    recoveryWarningTitle: "Các mã này chỉ hiện một lần",
+    recoveryWarningBody: "Dùng khi mất điện thoại. Cất ở nơi riêng, không gửi cho ai.",
+    copyCodes: "Sao chép mã",
+    downloadCodes: "Tải về",
+    codesSaved: "Tôi đã lưu các mã này",
+    enterAdmin: "Vào trang quản trị",
+  },
+  copy: {
+    copied: "Đã chép",
+    copyFailed: "Hãy chép bằng tay",
   },
   shell: {
     home: "Trang chủ",

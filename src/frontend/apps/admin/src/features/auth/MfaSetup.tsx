@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeForm } from "./CodeForm";
+import { RecoveryCodes } from "./RecoveryCodes";
 import { api, errorText } from "@/shared/api";
 import { messages } from "@/shared/messages";
 
@@ -54,11 +55,7 @@ export const MfaSetup = () => {
     <div className="space-y-6">
       <Stepper steps={[messages.auth.setupStepScan, messages.auth.setupStepCodes]} current={codes ? 1 : 0} />
       {codes ? (
-        <ul aria-label={messages.auth.recoveryCodesLabel} className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-box bg-surface-sunken p-4 text-center font-mono text-sm shadow-inset">
-          {codes.map((code) => (
-            <li key={code}>{code}</li>
-          ))}
-        </ul>
+        <RecoveryCodes codes={codes} />
       ) : enrollment ? (
         <>
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">

@@ -65,6 +65,7 @@ test("mã đúng thì sang bước 2 và hiện mã khôi phục", async () => {
   expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(CODES);
   expect(screen.queryByRole("img", { name: QR_NAME })).toBeNull();
   expect(screen.getByRole("listitem", { current: "step" }).textContent).toContain("Lưu mã khôi phục");
+  expect(screen.getByRole("button", { name: "Vào trang quản trị" }).getAttribute("disabled")).not.toBeNull();
   expect(paths()).toEqual(["POST /api/auth/mfa/enroll", "POST /api/auth/mfa/confirm"]);
   expect(await requests()[1]!.json()).toEqual({ code: "123456" });
   expect(router.replace).not.toHaveBeenCalled();
