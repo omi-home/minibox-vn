@@ -37,7 +37,7 @@ export function errorText(error: unknown, response?: Response): string {
  */
 function waitMinutes(response?: Response): number | undefined {
   const raw = response?.headers.get("Retry-After");
-  const seconds = raw === null || raw === undefined ? Number.NaN : Number(raw);
+  const seconds = Number(raw);
   if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
   return Math.ceil(seconds / 60);
 }
