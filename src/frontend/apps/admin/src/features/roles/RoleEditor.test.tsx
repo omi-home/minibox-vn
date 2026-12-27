@@ -36,7 +36,7 @@ const role: RoleDetail = {
   version: 4,
   holders: [
     { id: "nv-anh", displayName: "Đỗ Ánh", farms: [], warehouses: ["kho-hn", "kho-hcm"] },
-    { id: "nv-duc", displayName: "Lê Đức", farms: [], warehouses: [] },
+    { id: "nv-duc", displayName: "Lê Đức", farms: ["trai-01"], warehouses: [] },
   ],
 };
 
@@ -70,7 +70,7 @@ test("hiện tên, mô tả, quyền đang có và người đang giữ kèm ph�
   expect(checked()).toEqual(initial);
   expect(screen.getAllByText("Xác thực lại")).toHaveLength(3);
   expect(screen.getByRole("heading", { name: "Đang giữ vai trò này (2)" })).toBeTruthy();
-  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Đỗ Ánhkho-hn, kho-hcm", "Lê ĐứcToàn hệ thống"]);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Đỗ Ánhkho-hn, kho-hcm", "Lê Đứctrai-01"]);
   expect(screen.getByRole("link", { name: "Đỗ Ánh" }).getAttribute("href")).toBe("/staff/nv-anh");
   expect(bar()).toBeNull();
   expect(screen.queryByText("Chủ shop luôn có mọi quyền")).toBeNull();
