@@ -2,21 +2,27 @@
 import { problemCode } from "@minibox/api-clients";
 import { Button, PasswordInput, toast } from "@minibox/ui";
 import { type FormEvent, useState } from "react";
-import { useStepUp } from "@/features/auth/StepUpProvider";
 import { api, errorText } from "@/shared/api";
 import { messages } from "@/shared/messages";
 
 const text = messages.profile;
 
+/** Mã lỗi mật khẩu mới của BFF và câu hiện dưới ô `Mật khẩu mới`. */
+const newPasswordErrors: Record<string, string> = {
+  password_too_short: messages.errors.password_too_short,
+  password_too_long: messages.errors.password_too_long,
+  password_too_common: messages.errors.password_too_common,
+};
+
 /**
  * Form đổi mật khẩu của chính người dùng. Hai mật khẩu mới lệch nhau thì báo ở ô nhập lại và không gửi;
- * mật khẩu hiện tại sai thì báo ở ô đó; lỗi khác hiện bằng toast; thành công thì xóa form và báo bằng toast.
+ * mật khẩu hiện tại sai thì báo ở ô đó; mật khẩu mới không đạt chính sách thì báo ở ô mật khẩu mới;
+ * lỗi khác hoặc mất mạng hiện bằng toast; thành công thì xóa form và báo bằng toast.
  *
  * @returns Form đổi mật khẩu.
  */
 export const PasswordForm = () => {
-  const stepUp = useStepUp();
-  const [error, setError] = useState<{ field: "current" | "again"; text: string }>();
+  const [error, setError] = useState<{ field: "current" | "next" | "again"; text: string }>();
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -32,11 +38,12 @@ export const PasswordForm = () => {
     setBusy(true);
     setError(undefined);
     try {
-      const result = await stepUp(() => api().POST("/api/me/password", { body: { currentPassword, newPassword } }));
-      if (result?.error) {
-        if (problemCode(result.error) === "current_password_invalid") setError({ field: "current", text: errorText(result.error) });
-        else toast({ tone: "danger", title: errorText(result.error, result.response) });
-      } else if (result) {
+      const { error: failure, response } = await api().POST("/api/me/password", { body: { currentPassword, newPassword } });
+      const code = problemCode(failure);
+      if (code === "current_password_invalid") setError({ field: "current", text: messages.errors.current_password_invalid });
+      else if (code && newPasswordErrors[code]) setError({ field: "next", text: newPasswordErrors[code] });
+      else if (failure) toast({ tone: "danger", title: errorText(failure, response) });
+      else {
         form.reset();
         toast({ title: text.changedTitle, description: text.changedDescription });
       }
@@ -62,6 +69,7 @@ export const PasswordForm = () => {
         autoComplete="new-password"
         required
         hint={messages.auth.newPasswordHint}
+        error={error?.field === "next" ? error.text : undefined}
       />
       <PasswordInput
         label={text.confirmPassword}
