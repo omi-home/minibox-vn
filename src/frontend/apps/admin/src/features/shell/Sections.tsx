@@ -1,4 +1,4 @@
-import { KeyIcon, UsersThreeIcon } from "@phosphor-icons/react/ssr";
+import { KeyIcon, ListMagnifyingGlassIcon, UsersThreeIcon } from "@phosphor-icons/react/ssr";
 import type { ReactNode } from "react";
 import { messages } from "@/shared/messages";
 
@@ -20,6 +20,7 @@ export type Section = {
 export const sections: Section[] = [
   { href: "/staff", label: messages.staff.title, description: messages.staff.description, permission: "identity.staff.read", icon: <UsersThreeIcon /> },
   { href: "/roles", label: messages.roles.title, description: messages.roles.homeDescription, permission: "identity.role.read", icon: <KeyIcon /> },
+  { href: "/audit", label: messages.audit.title, description: messages.audit.homeDescription, permission: "identity.audit.read", icon: <ListMagnifyingGlassIcon /> },
 ];
 
 /**
