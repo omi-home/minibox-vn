@@ -1,0 +1,89 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import StaffDetailPage from "./page";
+
+const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init: unknown) => Promise<unknown> }));
+vi.mock("@/shared/bff", () => ({ getSession: async () => state.session, bff: async () => ({ GET: state.get }) }));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect ${to}`);
+  },
+}));
+
+const staff = { id: "id-anh", displayName: "Đỗ Ánh", email: "anh@minibox.test", status: "active", mfaEnabled: true, assignments: [] };
+const activity = [
+  { id: "a2", at: "2026-12-22T10:20:00Z", actorName: "Đức", action: "staff_unlocked" },
+  { id: "a1", at: "2026-12-22T09:20:00Z", actorName: "Đức", action: "staff_locked" },
+];
+const ok = (data: unknown) => ({ data, response: new Response() });
+const failed = (status: number) => ({ response: new Response(null, { status }) });
+
+const get = vi.fn<(path: string, init: unknown) => Promise<unknown>>();
+let staffResult: unknown;
+let auditResult: unknown;
+beforeEach(() => {
+  staffResult = ok(staff);
+  auditResult = ok({ items: activity, total: 2, pageSize: 20 });
+  get.mockImplementation(async (path) => (path === "/api/audit" ? auditResult : staffResult));
+  state.get = get;
+});
+afterEach(() => {
+  cleanup();
+  get.mockReset();
+});
+
+const read = "identity.staff.read";
+const audit = "identity.audit.read";
+const signedIn = (permissions: string[]) => ({ state: "signed_in", user: { permissions } });
+const page = () => StaffDetailPage({ params: Promise.resolve({ id: "id-anh" }) });
+const staffCall = ["/api/staff/{id}", { params: { path: { id: "id-anh" } } }];
+
+test("chưa đăng nhập thì về /login và không đọc gì", async () => {
+  state.session = { state: "anonymous" };
+  await expect(page()).rejects.toThrow("redirect /login");
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("thiếu identity.staff.read: báo thiếu quyền, không đọc gì", async () => {
+  state.session = signedIn([audit]);
+  render(await page());
+  expect(screen.getByRole("heading", { name: "Bạn không có quyền xem trang này" })).toBeTruthy();
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("có identity.audit.read: đọc nhân viên và nhật ký theo subjectId", async () => {
+  state.session = signedIn([read, audit]);
+  render(await page());
+  expect(get.mock.calls).toEqual([staffCall, ["/api/audit", { params: { query: { subjectId: "id-anh" } } }]]);
+  expect(screen.getByRole("heading", { level: 1, name: "Đỗ Ánh" })).toBeTruthy();
+  expect(screen.getByText("Mở khóa tài khoản")).toBeTruthy();
+  expect(screen.getByText("Khóa tài khoản")).toBeTruthy();
+});
+
+test("thiếu identity.audit.read: không đọc nhật ký, ẩn khối", async () => {
+  state.session = signedIn([read]);
+  render(await page());
+  expect(get.mock.calls).toEqual([staffCall]);
+  expect(screen.queryByText("Hoạt động gần đây")).toBeNull();
+});
+
+test.each([404, 400])("id lạ (%i): Không tìm thấy nhân viên, không đọc nhật ký", async (status) => {
+  state.session = signedIn([read, audit]);
+  staffResult = failed(status);
+  render(await page());
+  expect(screen.getByRole("heading", { name: "Không tìm thấy nhân viên" })).toBeTruthy();
+  expect(get.mock.calls).toEqual([staffCall]);
+});
+
+test("BFF lỗi khi đọc nhân viên: ném lỗi", async () => {
+  state.session = signedIn([read, audit]);
+  staffResult = failed(503);
+  await expect(page()).rejects.toThrow("bff-admin trả 503");
+  expect(get.mock.calls).toEqual([staffCall]);
+});
+
+test("BFF lỗi khi đọc nhật ký: ném lỗi", async () => {
+  state.session = signedIn([read, audit]);
+  auditResult = failed(502);
+  await expect(page()).rejects.toThrow("bff-admin trả 502");
+});
