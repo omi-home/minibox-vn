@@ -609,3 +609,87 @@ func TestConfirmMFAWrongCodeWritesOneEntry(t *testing.T) {
 		}
 	}
 }
+
+// holdSessionLock khóa dòng phiên của token trong một transaction khác; khóa
+// được nhả khi gọi release, muộn nhất là lúc test kết thúc.
+func (e *confirmEnv) holdSessionLock(t *testing.T, token string) (release func()) {
+	t.Helper()
+	held, unlock := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- e.u.Do(context.Background(), func(ctx context.Context) error {
+			if _, _, err := e.sessions.ForUpdate(ctx, domain.HashSecret(token)); err != nil {
+				return err
+			}
+			close(held)
+			<-unlock
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("không khóa được phiên: %v", err)
+	}
+	release = sync.OnceFunc(func() {
+		close(unlock)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(release)
+	return release
+}
+
+// mfaRows gộp mọi dòng phiên, MFA, bộ đếm và nhật ký thành một chuỗi để so
+// trước và sau một lần gọi bị từ chối.
+func (e *confirmEnv) mfaRows(t *testing.T) string {
+	t.Helper()
+	var dump string
+	if err := e.pool.QueryRow(context.Background(), `SELECT concat_ws(E'\n',
+		(SELECT string_agg(r::text, E'\n' ORDER BY r::text) FROM refresh_session r),
+		(SELECT string_agg(r::text, E'\n' ORDER BY r::text) FROM totp_credential r),
+		(SELECT string_agg(r::text, E'\n' ORDER BY r::text) FROM recovery_code r),
+		(SELECT string_agg(r::text, E'\n' ORDER BY r::text) FROM attempt_limit r),
+		(SELECT string_agg(r::text, E'\n' ORDER BY r::text) FROM audit_log r))`).Scan(&dump); err != nil {
+		t.Fatal(err)
+	}
+	return dump
+}
+
+// wantExpiredAfterLockWait gọi call khi transaction khác giữ khóa phiên, đẩy
+// đồng hồ qua hạn phiên lúc call đang chờ khóa rồi nhả khóa: call phải trả
+// domain.ErrSessionExpired và không đổi gì.
+func (e *confirmEnv) wantExpiredAfterLockWait(t *testing.T, token string, s domain.Session, call func() error) {
+	t.Helper()
+	before := e.mfaRows(t)
+	release := e.holdSessionLock(t, token)
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	waitLockWaiter(t, e.pool)
+	e.clock.Advance(s.ExpiresAt().Sub(e.clock.Now()) + time.Second)
+	release()
+	select {
+	case err := <-done:
+		if !errors.Is(err, domain.ErrSessionExpired) {
+			t.Fatalf("err = %v, muốn %v", err, domain.ErrSessionExpired)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("lệnh không kết thúc sau khi khóa được nhả")
+	}
+	if after := e.mfaRows(t); after != before {
+		t.Fatalf("dữ liệu bị đổi:\ntrước:\n%s\nsau:\n%s", before, after)
+	}
+}
+
+// TestConfirmMFASessionExpiresWhileWaitingLock giờ được đọc sau khi có khóa
+// phiên, nên phiên hết hạn trong lúc chờ bị từ chối.
+func TestConfirmMFASessionExpiresWhileWaitingLock(t *testing.T) {
+	e := newConfirmEnv(t)
+	_, token, s, secret := e.enrolling(t)
+	in := command.ConfirmMFAInput{RefreshToken: token, Code: e.goodCode(secret)}
+	e.wantExpiredAfterLockWait(t, token, s, func() error {
+		_, err := e.confirm.Handle(context.Background(), in)
+		return err
+	})
+}

@@ -547,3 +547,16 @@ func TestVerifyMFAWrongCodeWritesOneEntry(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyMFASessionExpiresWhileWaitingLock giờ được đọc sau khi có khóa
+// phiên, nên phiên hết hạn trong lúc chờ bị từ chối.
+func TestVerifyMFASessionExpiresWhileWaitingLock(t *testing.T) {
+	e := newVerifyEnv(t)
+	a, secret, _ := e.enrolled(t)
+	token, s := e.openSession(t, a.ID())
+	in := command.VerifyMFAInput{RefreshToken: token, Code: e.goodCode(secret)}
+	e.wantExpiredAfterLockWait(t, token, s, func() error {
+		_, err := e.verify.Handle(context.Background(), in)
+		return err
+	})
+}
