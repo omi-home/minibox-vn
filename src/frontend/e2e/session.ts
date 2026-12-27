@@ -215,6 +215,7 @@ export async function expectCleanAtEveryWidth(page: Page): Promise<void> {
  * @returns Mã HTTP và `code` của Problem (`undefined` khi thành công).
  */
 export async function getApi(page: Page, path: string): Promise<{ status: number; code?: string }> {
+  // fetch trong trang để trình duyệt tự gửi cookie phiên.
   return page.evaluate(async (url) => {
     const res = await fetch(url);
     return { status: res.status, code: ((await res.json()) as { code?: string }).code };
