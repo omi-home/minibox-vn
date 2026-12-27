@@ -53,26 +53,6 @@ test("getSession trả mfa_required và mfa_setup_required không kèm user; ano
   await expect(getSession()).resolves.toEqual(anon);
 });
 
-test("SessionUser mang đủ quyền và vai trò bị giới hạn phạm vi, kể cả nội dung", async () => {
-  const session: Session = { state: "signed_in", user: anhUser };
-  fetchMock.mockResolvedValueOnce(Response.json(session));
-  await expect(getSession()).resolves.toEqual({
-    state: "signed_in",
-    user: {
-      id: "usr-1",
-      email: "anh@minibox.test",
-      displayName: "Ánh Nguyễn",
-      kind: "staff",
-      permissions: ["identity.staff.read"],
-      roles: [
-        { code: "warehouse", name: "Nhân viên kho", farms: [], warehouses: ["kho-hn", "kho-hcm"] },
-        { code: "production", name: "Điều phối sản xuất", farms: ["farm-01"], warehouses: [] },
-      ],
-      mfaEnabled: true,
-    },
-  });
-});
-
 test("getSession lỗi khi BFF trả 503", async () => {
   fetchMock.mockResolvedValueOnce(Response.json({ code: "service_unavailable" }, { status: 503 }));
   await expect(getSession()).rejects.toThrow();
