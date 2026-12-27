@@ -10,6 +10,7 @@ const frameworks = "^(react|react-dom|next)(/|$)";
 const anyFeature = "^@/features/";
 const featureUseCases = "^@/features/[^/]+/use-cases/";
 const featureCalls = "^@/features/[^/]+/(use-cases|api)/";
+const twoUp = "^\\.\\./\\.\\./";
 
 /** Khối luật cấm các file thuộc `files` import đường dẫn khớp `regexes`, kèm câu báo `message`. */
 const layer = (files, regexes, message) => ({
@@ -27,18 +28,18 @@ export default [
   layer(["src/app/**", "src/proxy.ts"], [api], "app/ và proxy.ts không gọi api trực tiếp: đi qua use-cases."),
   layer(
     ["src/features/*/components/**"],
-    [api, featureUseCases],
-    "components lấy dữ liệu qua use-cases của chính tính năng (import tương đối); với tính năng khác chỉ dùng model và components.",
+    [api, featureUseCases, twoUp],
+    "components lấy dữ liệu qua use-cases của chính tính năng (import tương đối); với tính năng khác chỉ dùng model và components. Khác tính năng hoặc shared thì import bằng @/.",
   ),
   layer(
     ["src/features/*/use-cases/**", "src/features/*/api/**"],
-    [components, featureCalls],
-    "use-cases và api không import components, cũng không dùng use-cases hay api của tính năng khác: chỉ dùng model của tính năng đó.",
+    [components, featureCalls, twoUp],
+    "use-cases và api không import components, cũng không dùng use-cases hay api của tính năng khác: chỉ dùng model của tính năng đó. Khác tính năng hoặc shared thì import bằng @/.",
   ),
   layer(
     ["src/features/*/model/**"],
-    [upperLayers, frameworks],
-    "model chỉ chứa kiểu và hàm thuần: phần cần React, Next, api hay giao diện đặt ở use-cases hoặc components.",
+    [upperLayers, frameworks, twoUp],
+    "model chỉ chứa kiểu và hàm thuần: phần cần React, Next, api hay giao diện đặt ở use-cases hoặc components. Khác tính năng hoặc shared thì import bằng @/.",
   ),
   layer(
     ["src/shared/model/**"],
