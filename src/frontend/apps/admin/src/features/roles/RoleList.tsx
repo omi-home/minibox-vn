@@ -1,3 +1,4 @@
+"use client";
 import { DataTable, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import { messages } from "@/shared/messages";
