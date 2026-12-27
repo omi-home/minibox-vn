@@ -79,7 +79,7 @@ test("lưu gửi version và toàn bộ phân công; thành công thì báo, đ�
   mount();
   open();
   save();
-  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Quyền mới có hiệu lực trong 5 phút." }));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã lưu phân công", description: "Quyền mới có hiệu lực trong 5 phút." }));
   expect(await sent()).toEqual({
     method: "PUT",
     path: "/api/staff/nv-anh/assignments",

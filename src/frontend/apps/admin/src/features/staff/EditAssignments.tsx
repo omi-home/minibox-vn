@@ -68,7 +68,7 @@ export const EditAssignments = ({ staff, roles }: { staff: StaffProfile; roles: 
         else toast({ tone: "danger", title: errorText(result.error, result.response) });
         return;
       }
-      toast({ title: text.saved });
+      toast({ title: text.saved, description: text.savedDescription });
       setOpen(false);
       router.refresh();
     } catch {
