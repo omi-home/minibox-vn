@@ -1,8 +1,11 @@
-import { Alert, Box, Button, EmptyState, formatDateTime, PageHeader } from "@minibox/ui";
+import { Alert, Button, EmptyState, formatDateTime, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { actionLabel } from "@/features/audit/model/actions";
+import { Card } from "@/shared/components/Card";
+import { DetailRow } from "@/shared/components/DetailRow";
 import { messages } from "@/shared/model/messages";
+import { scopeText } from "@/shared/model/scopeText";
 import { MfaBadge, StatusBadge } from "./StaffBadges";
 import type { StaffRow } from "./StaffList";
 
@@ -23,25 +26,6 @@ const list = "divide-y divide-border";
 const item = "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm first:pt-0 last:pb-0";
 
 const time = (at: string) => formatDateTime(at, { locale: "vi" });
-
-const Card = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
-  <Box asChild className="space-y-4">
-    <section>
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="font-display text-base font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  </Box>
-);
-
-const Row = ({ term, children }: { term: string; children: ReactNode }) => (
-  <div className="grid gap-1 sm:grid-cols-[11rem_1fr] sm:items-center">
-    <dt className="text-sm text-muted">{term}</dt>
-    <dd className="text-sm font-medium">{children}</dd>
-  </div>
-);
 
 /**
  * Chi tiết một nhân viên: vai trò và phạm vi, hoạt động gần đây, tài khoản.
@@ -89,13 +73,13 @@ export const StaffDetail = ({
             {staff.assignments.length ? (
               <ul className={list}>
                 {staff.assignments.map((a) => {
-                  const scope = [...a.farms, ...a.warehouses].join(", ");
+                  const scoped = a.farms.length + a.warehouses.length > 0;
                   return (
                     <li key={a.roleCode} className={item}>
                       <Link className="font-semibold text-primary underline-offset-4 hover:underline" href={`/roles/${a.roleCode}`}>
                         {a.roleName}
                       </Link>
-                      <span className={scope ? "font-mono text-muted" : "text-muted"}>{scope || messages.assignment.scopeAll}</span>
+                      <span className={scoped ? "font-mono text-muted" : "text-muted"}>{scopeText(a)}</span>
                     </li>
                   );
                 })}
@@ -126,13 +110,13 @@ export const StaffDetail = ({
         </div>
         <Card title={text.account}>
           <dl className="space-y-3">
-            <Row term={messages.staff.statusLabel}>
+            <DetailRow term={messages.staff.statusLabel}>
               <StatusBadge status={staff.status} />
-            </Row>
-            <Row term={text.mfa}>
+            </DetailRow>
+            <DetailRow term={text.mfa}>
               <MfaBadge enabled={staff.mfaEnabled} />
-            </Row>
-            <Row term={messages.staff.columns.lastSignIn}>{staff.lastSignInAt ? time(staff.lastSignInAt) : messages.staff.neverSignedIn}</Row>
+            </DetailRow>
+            <DetailRow term={messages.staff.columns.lastSignIn}>{staff.lastSignInAt ? time(staff.lastSignInAt) : messages.staff.neverSignedIn}</DetailRow>
           </dl>
           {children && <div className="space-y-3 border-t border-border pt-4">{children}</div>}
         </Card>

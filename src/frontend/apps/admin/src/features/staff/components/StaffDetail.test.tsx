@@ -25,6 +25,12 @@ const card = (name: string) => screen.getByRole("heading", { level: 2, name }).c
 const items = (name: string) => within(card(name)).getAllByRole("listitem").map((li) => li.textContent);
 const terms = () => [...card("Tài khoản").querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
 
+test("phạm vi có mã thì dùng font-mono; toàn hệ thống thì không", () => {
+  render(<StaffDetail staff={staff} />);
+  expect(screen.getByText("kho-hn, kho-hcm").className).toContain("font-mono");
+  expect(screen.getByText("Toàn hệ thống").className).not.toContain("font-mono");
+});
+
 test("hiện tên, email, vai trò kèm phạm vi, trạng thái, MFA và lần đăng nhập", () => {
   render(<StaffDetail staff={staff} />);
   expect(screen.getByRole("heading", { level: 1, name: "Đỗ Ánh" })).toBeTruthy();

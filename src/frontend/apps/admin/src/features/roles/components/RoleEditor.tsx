@@ -4,10 +4,12 @@ import { Alert, Badge, Box, Button, Checkbox, PageHeader, toast } from "@minibox
 import { ShieldCheckIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
+import { Card } from "@/shared/components/Card";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
+import { scopeText } from "@/shared/model/scopeText";
 import { permissionGroups } from "../model/permissions";
 import { changeRolePermissions } from "../use-cases/changeRolePermissions";
 import type { RoleRow } from "./RoleList";
@@ -21,15 +23,6 @@ export type RoleDetail = RoleRow & {
 };
 
 const text = messages.roleEditor;
-
-const Card = ({ title, children }: { title: string; children: ReactNode }) => (
-  <Box asChild className="space-y-4">
-    <section>
-      <h2 className="font-display text-base font-semibold">{title}</h2>
-      {children}
-    </section>
-  </Box>
-);
 
 /**
  * Sửa quyền của một vai trò và xem người đang giữ. Có thay đổi thì hiện thanh lưu; lưu gửi `version` đã đọc qua
@@ -135,7 +128,7 @@ export const RoleEditor = ({ role, canEdit }: { role: RoleDetail; canEdit: boole
                   <Link className="font-semibold text-primary underline-offset-4 hover:underline" href={`/staff/${h.id}`}>
                     {h.displayName}
                   </Link>
-                  <span className="text-muted">{[...h.farms, ...h.warehouses].join(", ") || messages.assignment.scopeAll}</span>
+                  <span className="text-muted">{scopeText(h)}</span>
                 </li>
               ))}
             </ul>

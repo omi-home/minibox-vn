@@ -1,7 +1,8 @@
 "use client";
 import { Box, Combobox, DataTable, DateRangePicker, formatDateTime, PageHeader, Pagination, Select, Sheet, SheetContent } from "@minibox/ui";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
+import { DetailRow } from "@/shared/components/DetailRow";
 import { messages } from "@/shared/model/messages";
 import { actionLabel, valueLabel } from "../model/actions";
 
@@ -33,13 +34,6 @@ const actor = (row: AuditRow) => row.actorName ?? text.unknownActor;
 // Lịch làm việc với ngày theo giờ máy, nên đổi qua lại bằng các phần ngày, không qua UTC.
 const toDate = (day: string) => new Date(`${day}T00:00:00`);
 const toDay = (date: Date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-
-const Row = ({ term, children }: { term: string; children: ReactNode }) => (
-  <div className="grid gap-1 sm:grid-cols-[11rem_1fr] sm:items-center">
-    <dt className="text-sm text-muted">{term}</dt>
-    <dd className="text-sm font-medium break-words">{children}</dd>
-  </div>
-);
 
 const Values = ({ title, values, other, mark, tone }: { title: string; values: string[]; other: string[]; mark: string; tone: string }) => (
   <div className="space-y-2">
@@ -148,8 +142,8 @@ export const AuditLog = ({
         {selected && (
           <SheetContent title={actionLabel(selected.action)} description={time(selected.at)}>
             <dl className="space-y-3">
-              <Row term={text.actor}>{actor(selected)}</Row>
-              <Row term={text.target}>{selected.targetName}</Row>
+              <DetailRow term={text.actor}>{actor(selected)}</DetailRow>
+              <DetailRow term={text.target}>{selected.targetName}</DetailRow>
             </dl>
             <Diff {...selected} />
           </SheetContent>
