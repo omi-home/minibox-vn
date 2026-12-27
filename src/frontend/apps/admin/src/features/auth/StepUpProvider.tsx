@@ -3,7 +3,8 @@ import { problemCode } from "@minibox/api-clients";
 import { Dialog, DialogContent } from "@minibox/ui";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { CodeForm } from "./CodeForm";
-import { api, errorText } from "@/shared/api";
+import { api } from "@/shared/api/client";
+import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 
 /** Hàm chạy một lệnh gọi API, xác thực lại và gửi lại một lần khi API đòi step-up. */

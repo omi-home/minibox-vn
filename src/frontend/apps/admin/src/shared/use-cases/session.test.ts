@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { getSession, type Session, type SessionUser } from "./bff";
+import type { Session, SessionUser } from "@/shared/model/session";
+import { getSession } from "./session";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ cookie: "__Host-minibox_admin=old", origin: "https://admin.minibox.test" }) }));
 

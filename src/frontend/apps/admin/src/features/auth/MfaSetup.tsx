@@ -7,7 +7,8 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeForm } from "./CodeForm";
 import { RecoveryCodes } from "./RecoveryCodes";
-import { api, errorText } from "@/shared/api";
+import { api } from "@/shared/api/client";
+import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 
 /**

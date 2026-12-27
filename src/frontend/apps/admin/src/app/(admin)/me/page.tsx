@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Box } from "@minibox/ui";
 import { PasswordForm } from "@/features/profile/PasswordForm";
 import { MfaBadge } from "@/features/staff/StaffBadges";
-import { getSession } from "@/shared/bff";
+import { getSession } from "@/shared/use-cases/session";
 import { messages } from "@/shared/model/messages";
 
 /**

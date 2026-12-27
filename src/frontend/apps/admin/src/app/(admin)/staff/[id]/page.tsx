@@ -4,8 +4,9 @@ import { PageLeaf } from "@/features/shell/PageLeaf";
 import { EditAssignments } from "@/features/staff/EditAssignments";
 import { StaffActions } from "@/features/staff/StaffActions";
 import { StaffDetail } from "@/features/staff/StaffDetail";
-import { can } from "@/shared/access";
-import { bff, getSession } from "@/shared/bff";
+import { can } from "@/shared/model/access";
+import { bff } from "@/shared/api/bff";
+import { getSession } from "@/shared/use-cases/session";
 
 /**
  * Trang Chi tiết nhân viên (`/staff/[id]`): chưa đăng nhập thì về `/login`, thiếu quyền đọc nhân viên thì báo.

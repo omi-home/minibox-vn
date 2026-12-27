@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import MePage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown }));
-vi.mock("@/shared/bff", () => ({ getSession: async () => state.session }));
+vi.mock("@/shared/use-cases/session", () => ({ getSession: async () => state.session }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
     throw new Error(`redirect ${to}`);

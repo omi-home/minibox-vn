@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { AuditLog, type AuditFilter } from "@/features/audit/AuditLog";
 import { Forbidden } from "@/features/shell/Forbidden";
-import { can } from "@/shared/access";
-import { bff, getSession } from "@/shared/bff";
+import { can } from "@/shared/model/access";
+import { bff } from "@/shared/api/bff";
+import { getSession } from "@/shared/use-cases/session";
 
 type Search = Record<string, string | string[] | undefined>;
 

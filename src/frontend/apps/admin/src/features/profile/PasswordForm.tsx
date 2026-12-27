@@ -2,7 +2,8 @@
 import { problemCode } from "@minibox/api-clients";
 import { Button, PasswordInput, toast } from "@minibox/ui";
 import { type FormEvent, useState } from "react";
-import { api, errorText } from "@/shared/api";
+import { api } from "@/shared/api/client";
+import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 
 const text = messages.profile;

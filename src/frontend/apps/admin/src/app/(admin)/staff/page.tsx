@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/Forbidden";
 import { StaffList } from "@/features/staff/StaffList";
-import { can } from "@/shared/access";
-import { bff, getSession } from "@/shared/bff";
+import { can } from "@/shared/model/access";
+import { bff } from "@/shared/api/bff";
+import { getSession } from "@/shared/use-cases/session";
 
 /**
  * Trang Nhân viên (`/staff`): đọc danh sách ở server; chưa đăng nhập thì về `/login`, thiếu quyền đọc thì báo.

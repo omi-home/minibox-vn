@@ -1,6 +1,6 @@
-import { afterEach, expect, test, vi } from "vitest";
-import { api, errorText } from "./api";
-import { messages } from "./model/messages";
+import { expect, test } from "vitest";
+import { errorText } from "./errorText";
+import { messages } from "./messages";
 
 /** Câu chung khi không đọc được mã lỗi hoặc mã lỗi không có câu riêng. */
 const UNAVAILABLE = "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.";
@@ -39,26 +39,6 @@ const KNOWN_CODES = [
 
 /** Mã lỗi dùng câu chung vì chỉ có một cách xử lý là chờ rồi thử lại. */
 const GENERIC_CODES = ["auth_unavailable", "internal_error", "service_unavailable"] as const;
-
-const fetchMock = vi.fn<typeof fetch>();
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  fetchMock.mockReset();
-});
-
-test("api() gọi cùng origin với trang admin", async () => {
-  vi.stubGlobal("fetch", fetchMock);
-  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-  const { response } = await api().POST("/api/auth/login", {
-    body: { identifier: "anh@minibox.vn", password: "mat-khau-du-dai-123" },
-  });
-  expect(response.status).toBe(204);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  const [request] = fetchMock.mock.calls[0]!;
-  expect((request as Request).url).toBe(`${window.location.origin}/api/auth/login`);
-  expect((request as Request).method).toBe("POST");
-});
 
 test("mã đã biết trả câu tiếng Việt tương ứng trong messages.errors", () => {
   for (const code of KNOWN_CODES) {

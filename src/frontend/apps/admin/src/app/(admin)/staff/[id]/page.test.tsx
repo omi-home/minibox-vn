@@ -5,7 +5,8 @@ import { PageLeafContext } from "@/features/shell/PageLeaf";
 import StaffDetailPage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init?: unknown) => Promise<unknown> }));
-vi.mock("@/shared/bff", () => ({ getSession: async () => state.session, bff: async () => ({ GET: state.get }) }));
+vi.mock("@/shared/api/bff", () => ({ bff: async () => ({ GET: state.get }) }));
+vi.mock("@/shared/use-cases/session", () => ({ getSession: async () => state.session }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   redirect: (to: string) => {

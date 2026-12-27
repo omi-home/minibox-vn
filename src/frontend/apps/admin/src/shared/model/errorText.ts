@@ -1,14 +1,5 @@
-import { type AdminClient, createAdminClient, problemCode } from "@minibox/api-clients";
-import { messages } from "./model/messages";
-
-/**
- * Client gọi API từ trình duyệt, cùng origin với trang admin.
- *
- * @returns Client `openapi-fetch` đã gắn kiểu cho mọi đường dẫn của `bff-admin`.
- */
-export function api(): AdminClient {
-  return createAdminClient({ baseUrl: window.location.origin });
-}
+import { problemCode } from "@minibox/api-clients";
+import { messages } from "./messages";
 
 /**
  * Câu tiếng Việt của một lỗi API, theo mã lỗi trong Problem.

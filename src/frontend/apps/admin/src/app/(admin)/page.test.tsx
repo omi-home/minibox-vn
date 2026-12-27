@@ -3,13 +3,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useStepUp } from "@/features/auth/StepUpProvider";
 import { Forbidden } from "@/features/shell/Forbidden";
 import { type Section, sections } from "@/features/shell/Sections";
-import type { Session } from "@/shared/bff";
+import type { Session } from "@/shared/model/session";
 import AdminLayout from "./layout";
 import HomePage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
-vi.mock("@/shared/bff", () => ({ getSession: async () => state.session }));
+vi.mock("@/shared/use-cases/session", () => ({ getSession: async () => state.session }));
 
 // cmdk đo danh sách bằng ResizeObserver, jsdom không có.
 globalThis.ResizeObserver ??= class {

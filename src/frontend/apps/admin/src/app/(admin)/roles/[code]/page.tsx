@@ -4,8 +4,9 @@ import { redirect } from "next/navigation";
 import { RoleEditor } from "@/features/roles/RoleEditor";
 import { Forbidden } from "@/features/shell/Forbidden";
 import { PageLeaf } from "@/features/shell/PageLeaf";
-import { can } from "@/shared/access";
-import { bff, getSession } from "@/shared/bff";
+import { can } from "@/shared/model/access";
+import { bff } from "@/shared/api/bff";
+import { getSession } from "@/shared/use-cases/session";
 import { messages } from "@/shared/model/messages";
 
 /**

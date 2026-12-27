@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import AuditPage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown, results: {} as Record<string, unknown>, get: undefined as unknown as ReturnType<typeof vi.fn> }));
-vi.mock("@/shared/bff", () => ({ getSession: async () => state.session, bff: async () => ({ GET: state.get }) }));
+vi.mock("@/shared/api/bff", () => ({ bff: async () => ({ GET: state.get }) }));
+vi.mock("@/shared/use-cases/session", () => ({ getSession: async () => state.session }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   redirect: (to: string) => {

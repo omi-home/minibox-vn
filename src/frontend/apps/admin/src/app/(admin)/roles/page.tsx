@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/Forbidden";
 import { RoleList } from "@/features/roles/RoleList";
-import { can } from "@/shared/access";
-import { bff, getSession } from "@/shared/bff";
+import { can } from "@/shared/model/access";
+import { bff } from "@/shared/api/bff";
+import { getSession } from "@/shared/use-cases/session";
 
 /**
  * Trang Vai trò (`/roles`): chưa đăng nhập thì về `/login`, thiếu quyền `identity.role.read` thì báo thiếu quyền.

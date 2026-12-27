@@ -1,4 +1,4 @@
-import type { SessionUser } from "./bff";
+import type { SessionUser } from "./session";
 
 /**
  * Người dùng có quyền này ở toàn hệ thống không. Chỉ để ẩn/hiện giao diện; service vẫn tự kiểm quyền.

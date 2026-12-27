@@ -5,7 +5,8 @@ import { Alert, Button, Sheet, SheetContent, SheetTrigger, toast } from "@minibo
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/StepUpProvider";
-import { api, errorText } from "@/shared/api";
+import { api } from "@/shared/api/client";
+import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts, toDrafts } from "./assignments";
