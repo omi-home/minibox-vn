@@ -69,6 +69,13 @@ func newTestRefresher(f *fakeIdentity) *Refresher {
 	return NewRefresher(f, func() time.Time { return refNow })
 }
 
+// refresherCounts trả số khóa và số phiên giữ của r, đọc dưới r.mu vì hàm của time.AfterFunc ghi map dưới khóa đó.
+func refresherCounts(r *Refresher) (locks, kept int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.locks), len(r.kept)
+}
+
 func TestRefresherFreshTokenSkipsIdentity(t *testing.T) {
 	f := &fakeIdentity{respond: okPair}
 	d := staleData()
@@ -159,9 +166,7 @@ func TestRefresherKeptResultIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	testwait.Until(t, 2*time.Second, "kept result bị bỏ", func() bool {
-		r.mu.Lock()
-		left := len(r.kept)
-		r.mu.Unlock()
+		_, left := refresherCounts(r)
 		return left == 0
 	})
 	got, _, err := r.Ensure(context.Background(), staleData())
@@ -631,12 +636,13 @@ func TestKeptSessionHasOwnExpiry(t *testing.T) {
 			}
 			wantCalls(t, f, 1)
 		}
-		if len(r.locks) != 0 || len(r.kept) != 1 {
-			t.Fatalf("còn %d khóa, %d phiên; muốn 0 và 1", len(r.locks), len(r.kept))
+		locks, kept := refresherCounts(r)
+		if locks != 0 || kept != 1 {
+			t.Fatalf("còn %d khóa, %d phiên; muốn 0 và 1", locks, kept)
 		}
 		synctest.Sleep(refreshKeep)
-		if len(r.kept) != 0 {
-			t.Fatalf("còn %d phiên sau hạn giữ", len(r.kept))
+		if _, kept = refresherCounts(r); kept != 0 {
+			t.Fatalf("còn %d phiên sau hạn giữ", kept)
 		}
 	})
 }
@@ -655,21 +661,21 @@ func TestUseLeavesNoLock(t *testing.T) {
 			defer func() { _ = recover() }()
 			_, _, _ = r.Use(t.Context(), staleData(), func(context.Context, Data) (*Data, error) { panic("hỏng") })
 		}()
-		if len(r.locks) != 0 {
-			t.Fatalf("còn %d khóa sau các lệnh", len(r.locks))
+		if locks, _ := refresherCounts(r); locks != 0 {
+			t.Fatalf("còn %d khóa sau các lệnh", locks)
 		}
 		ctx, stop := context.WithCancel(t.Context())
 		goEnsure(ctx, r, staleData())
 		synctest.Wait()
 		stop()
 		synctest.Wait()
-		if len(r.locks) != 1 {
-			t.Fatalf("còn %d khóa khi lần làm mới chung đang chạy, muốn 1", len(r.locks))
+		if locks, _ := refresherCounts(r); locks != 1 {
+			t.Fatalf("còn %d khóa khi lần làm mới chung đang chạy, muốn 1", locks)
 		}
 		close(f.release)
 		synctest.Wait()
-		if len(r.locks) != 0 {
-			t.Fatalf("còn %d khóa sau lần làm mới", len(r.locks))
+		if locks, _ := refresherCounts(r); locks != 0 {
+			t.Fatalf("còn %d khóa sau lần làm mới", locks)
 		}
 	})
 }
