@@ -8,6 +8,8 @@ import type { StaffRow } from "./StaffList";
 
 /** Phần của một nhân viên (`GET /api/staff/{id}`) mà trang chi tiết dùng. */
 export type StaffProfile = Omit<StaffRow, "assignments"> & {
+  /** Version tài khoản; gửi lại khi sửa phân công để phát hiện người khác vừa sửa. */
+  version: number;
   assignments: { roleCode: string; roleName: string; farms: string[]; warehouses: string[] }[];
 };
 
@@ -22,10 +24,13 @@ const item = "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 t
 
 const time = (at: string) => formatDateTime(at, { locale: "vi" });
 
-const Card = ({ title, children }: { title: string; children: ReactNode }) => (
+const Card = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
   <Box asChild className="space-y-4">
     <section>
-      <h2 className="font-display text-base font-semibold">{title}</h2>
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="font-display text-base font-semibold">{title}</h2>
+        {action}
+      </div>
       {children}
     </section>
   </Box>
@@ -42,10 +47,20 @@ const Row = ({ term, children }: { term: string; children: ReactNode }) => (
  * Chi tiết một nhân viên: vai trò và phạm vi, hoạt động gần đây, tài khoản.
  *
  * @param props - `staff` vắng mặt là không tìm thấy; `activity` là nhật ký mới nhất trước, vắng mặt khi không được xem;
- *   `children` là các thao tác tài khoản.
+ *   `rolesAction` là nút sửa phân công, hiện ở đầu thẻ vai trò; `children` là các thao tác tài khoản.
  * @returns Trang chi tiết, hoặc thông báo không tìm thấy.
  */
-export const StaffDetail = ({ staff, activity, children }: { staff?: StaffProfile; activity?: StaffActivity[]; children?: ReactNode }) => {
+export const StaffDetail = ({
+  staff,
+  activity,
+  rolesAction,
+  children,
+}: {
+  staff?: StaffProfile;
+  activity?: StaffActivity[];
+  rolesAction?: ReactNode;
+  children?: ReactNode;
+}) => {
   if (!staff) {
     return (
       <div className={page}>
@@ -70,7 +85,7 @@ export const StaffDetail = ({ staff, activity, children }: { staff?: StaffProfil
       )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="grid gap-6">
-          <Card title={text.roles}>
+          <Card title={text.roles} action={rolesAction}>
             {staff.assignments.length ? (
               <ul className={list}>
                 {staff.assignments.map((a) => {

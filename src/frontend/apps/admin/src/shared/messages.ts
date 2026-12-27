@@ -176,6 +176,18 @@ export const messages = {
       tooMany: "Mỗi nhân viên có tối đa 50 trang trại và kho.",
     },
   },
+  assignmentEdit: {
+    edit: "Sửa",
+    title: "Sửa phân công",
+    save: "Lưu phân công",
+    cancel: "Hủy",
+    saved: "Quyền mới có hiệu lực trong 5 phút.",
+    ownerTitle: "Không gỡ được vai trò Chủ shop",
+    ownerBody: "Cần ít nhất một chủ shop đang hoạt động, phạm vi toàn hệ thống.",
+    conflictTitle: "Có người vừa sửa phân công này",
+    conflictBody: "Hãy tải lại để xem phân công mới nhất rồi sửa lại.",
+    reload: "Tải lại",
+  },
   staffDetail: {
     notFound: "Không tìm thấy nhân viên",
     backToList: "Về danh sách",

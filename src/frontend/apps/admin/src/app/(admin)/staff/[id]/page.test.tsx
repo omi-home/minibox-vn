@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
 import StaffDetailPage from "./page";
 
-const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init: unknown) => Promise<unknown> }));
+const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init?: unknown) => Promise<unknown> }));
 vi.mock("@/shared/bff", () => ({ getSession: async () => state.session, bff: async () => ({ GET: state.get }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -12,7 +12,11 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const staff = { id: "id-anh", displayName: "Đỗ Ánh", email: "anh@minibox.test", status: "active", mfaEnabled: true, assignments: [] };
+const staff = { id: "id-anh", displayName: "Đỗ Ánh", email: "anh@minibox.test", status: "active", mfaEnabled: true, version: 7, assignments: [] };
+const roles = [
+  { code: "warehouse", name: "Nhân viên kho" },
+  { code: "sales", name: "Bán hàng và CSKH" },
+];
 const activity = [
   { id: "a2", at: "2026-12-22T10:20:00Z", actorName: "Đức", action: "staff_unlocked" },
   { id: "a1", at: "2026-12-22T09:20:00Z", actorName: "Đức", action: "staff_locked" },
@@ -20,13 +24,15 @@ const activity = [
 const ok = (data: unknown) => ({ data, response: new Response() });
 const failed = (status: number) => ({ response: new Response(null, { status }) });
 
-const get = vi.fn<(path: string, init: unknown) => Promise<unknown>>();
+const get = vi.fn<(path: string, init?: unknown) => Promise<unknown>>();
 let staffResult: unknown;
 let auditResult: unknown;
+let rolesResult: unknown;
 beforeEach(() => {
   staffResult = ok(staff);
   auditResult = ok({ items: activity, total: 2, pageSize: 20 });
-  get.mockImplementation(async (path) => (path === "/api/audit" ? auditResult : staffResult));
+  rolesResult = ok({ items: roles });
+  get.mockImplementation(async (path) => (path === "/api/audit" ? auditResult : path === "/api/roles" ? rolesResult : staffResult));
   state.get = get;
 });
 afterEach(() => {
@@ -99,4 +105,24 @@ test("có identity.staff.manage: hiện thao tác tài khoản; thiếu thì ẩ
   state.session = signedIn([read, audit]);
   render(<StepUpProvider>{await page()}</StepUpProvider>);
   expect(screen.queryByRole("button", { name: "Khóa tài khoản" })).toBeNull();
+});
+
+test("Sửa phân công: cần cả identity.assignment.manage và identity.role.read; có thì đọc vai trò để chọn", async () => {
+  state.session = signedIn([read, audit, "identity.assignment.manage", "identity.role.read"]);
+  render(<StepUpProvider>{await page()}</StepUpProvider>);
+  expect(get.mock.calls.map(([path]) => path)).toEqual(["/api/staff/{id}", "/api/roles", "/api/audit"]);
+  expect(screen.getByRole("button", { name: "Sửa" })).toBeTruthy();
+});
+
+test.each([["identity.assignment.manage"], ["identity.role.read"]])("chỉ có %s: ẩn Sửa, không đọc vai trò", async (only) => {
+  state.session = signedIn([read, only]);
+  render(<StepUpProvider>{await page()}</StepUpProvider>);
+  expect(get.mock.calls.map(([path]) => path)).toEqual(["/api/staff/{id}"]);
+  expect(screen.queryByRole("button", { name: "Sửa" })).toBeNull();
+});
+
+test("đọc vai trò lỗi: ném lỗi", async () => {
+  state.session = signedIn([read, "identity.assignment.manage", "identity.role.read"]);
+  rolesResult = failed(503);
+  await expect(page()).rejects.toThrow("bff-admin trả 503");
 });

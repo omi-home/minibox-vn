@@ -11,6 +11,7 @@ const staff: StaffProfile = {
   email: "anh@minibox.test",
   status: "active",
   mfaEnabled: true,
+  version: 7,
   lastSignInAt: "2026-12-23T00:40:00Z",
   assignments: [
     { roleCode: "warehouse", roleName: "Nhân viên kho", farms: [], warehouses: ["kho-hn", "kho-hcm"] },
@@ -73,6 +74,13 @@ test("nhật ký rỗng thì báo chưa có; không truyền nhật ký thì ẩ
   cleanup();
   render(<StaffDetail staff={staff} />);
   expect(screen.queryByText("Hoạt động gần đây")).toBeNull();
+});
+
+test("rolesAction nằm ở đầu thẻ vai trò, không nằm ở thẻ khác", () => {
+  render(<StaffDetail staff={staff} rolesAction={<button type="button">Sửa</button>} />);
+  const header = card("Vai trò và phạm vi").querySelector("h2")!.parentElement!;
+  expect(within(header).getByRole("button", { name: "Sửa" })).toBeTruthy();
+  expect(within(card("Tài khoản")).queryByRole("button", { name: "Sửa" })).toBeNull();
 });
 
 test("children nằm trong khối Tài khoản", () => {

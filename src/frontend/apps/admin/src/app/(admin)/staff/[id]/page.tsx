@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
 import { Forbidden } from "@/features/shell/Forbidden";
+import { EditAssignments } from "@/features/staff/EditAssignments";
 import { StaffActions } from "@/features/staff/StaffActions";
 import { StaffDetail } from "@/features/staff/StaffDetail";
 import { can } from "@/shared/access";
@@ -7,7 +9,7 @@ import { bff, getSession } from "@/shared/bff";
 
 /**
  * Trang Chi tiết nhân viên (`/staff/[id]`): chưa đăng nhập thì về `/login`, thiếu quyền đọc nhân viên thì báo.
- * Nhật ký chỉ đọc khi có `identity.audit.read`.
+ * Nhật ký chỉ đọc khi có `identity.audit.read`; nút sửa phân công cần cả `identity.assignment.manage` và `identity.role.read`.
  *
  * @param props - `params` chứa `id` của nhân viên.
  * @returns Chi tiết nhân viên, thông báo không tìm thấy hoặc thiếu quyền.
@@ -24,11 +26,23 @@ const StaffDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   if (staff.response.status === 404 || staff.response.status === 400) return <StaffDetail />;
   if (!staff.data) throw new Error(`bff-admin trả ${staff.response.status}`);
   const actions = can(session.user, "identity.staff.manage") ? <StaffActions staff={staff.data} /> : undefined;
-  if (!can(session.user, "identity.audit.read")) return <StaffDetail staff={staff.data}>{actions}</StaffDetail>;
+  let rolesAction: ReactNode;
+  if (can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read")) {
+    const roles = await client.GET("/api/roles");
+    if (!roles.data) throw new Error(`bff-admin trả ${roles.response.status}`);
+    rolesAction = <EditAssignments staff={staff.data} roles={roles.data.items} />;
+  }
+  if (!can(session.user, "identity.audit.read")) {
+    return (
+      <StaffDetail staff={staff.data} rolesAction={rolesAction}>
+        {actions}
+      </StaffDetail>
+    );
+  }
   const audit = await client.GET("/api/audit", { params: { query: { subjectId: id } } });
   if (!audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
   return (
-    <StaffDetail staff={staff.data} activity={audit.data.items}>
+    <StaffDetail staff={staff.data} activity={audit.data.items} rolesAction={rolesAction}>
       {actions}
     </StaffDetail>
   );
