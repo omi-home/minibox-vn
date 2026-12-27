@@ -50,7 +50,6 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
     sending.current = true;
     setBusy(true);
     setError(undefined);
-    setLockout(undefined);
     const form = new FormData(e.currentTarget);
     let failure: string | undefined;
     try {
