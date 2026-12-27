@@ -3,16 +3,7 @@ import { Alert, Button, Input } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { messages } from "@/shared/model/messages";
-
-/** Mã lỗi của BFF khi link kích hoạt hỏng, đã dùng hoặc hết hạn. */
-const LINK_INVALID = "activation_link_invalid";
-
-/** Mã lỗi mật khẩu của BFF và câu hiện dưới ô `Mật khẩu mới`. */
-const passwordErrors: Record<string, string> = {
-  password_too_short: messages.auth.passwordTooShort,
-  password_too_long: messages.auth.passwordTooLong,
-  password_too_common: messages.auth.passwordTooCommon,
-};
+import { activateAccount } from "../use-cases/activateAccount";
 
 /**
  * Form đặt mật khẩu lần đầu. Token lấy từ `location.hash` (`#token=...`) rồi xóa khỏi thanh địa chỉ;
@@ -66,31 +57,15 @@ export const ActivateForm = () => {
     sending.current = true;
     setBusy(true);
     setError(undefined);
-    let failure: typeof error;
-    try {
-      const res = await fetch("/api/auth/activate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token, password }),
-      });
-      if (res.ok) {
-        router.replace("/login?activated=1");
-        return;
-      }
-      const { code = "" } = (await res.json().catch(() => ({}))) as { code?: string };
-      if (code === LINK_INVALID) {
-        sending.current = false;
-        setBusy(false);
-        setInvalid(true);
-        return;
-      }
-      failure = passwordErrors[code] ? { field: "password", text: passwordErrors[code] } : { field: "form", text: messages.auth.unavailable };
-    } catch {
-      failure = { field: "form", text: messages.auth.unavailable };
+    const result = await activateAccount(token, password);
+    if ("ok" in result) {
+      router.replace("/login?activated=1");
+      return;
     }
     sending.current = false;
     setBusy(false);
-    setError(failure);
+    if ("invalidLink" in result) setInvalid(true);
+    else setError(result);
   };
 
   return (

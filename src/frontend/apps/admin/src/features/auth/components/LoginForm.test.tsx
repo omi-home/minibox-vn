@@ -146,6 +146,42 @@ test("429 không có Retry-After: khóa một phút, câu chờ ít phút, mở 
   }
 });
 
+test.each([
+  [401, "account_disabled"],
+  [403, "invalid_credentials"],
+  [429, "rate_limited"],
+  [503, "too_many_attempts"],
+])("%i %s hiện thông báo gián đoạn, không khóa nút gửi và không chuyển trang", async (status, code) => {
+  fetchMock.mockResolvedValueOnce(problem(status, code));
+  render(<LoginForm />);
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+  expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(router.replace).not.toHaveBeenCalled();
+});
+
+test.each(["0", "Infinity"])("429 với Retry-After %s không hợp lệ: khóa đúng một phút", async (retryAfter) => {
+  vi.useFakeTimers();
+  try {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ code: "too_many_attempts" }, { status: 429, headers: { "Retry-After": retryAfter } }),
+    );
+    render(<LoginForm />);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+    await act(async () => {});
+    const submitButton = screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement;
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(submitButton.disabled).toBe(true);
+
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(submitButton.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("câu dẫn và chân panel nhắc bước hai lớp và ghi nhật ký", () => {
   expect(messages.auth.loginDescription).toBe(
     "Dùng tài khoản nhân viên Minibox. Bước sau cần mã xác thực hai lớp.",

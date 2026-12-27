@@ -2,25 +2,8 @@
 import { Alert, Button, Input } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
-
-/** Mã lỗi của BFF khi email hoặc mật khẩu sai (`code` trong ProblemDetails). */
-const INVALID_CREDENTIALS = "invalid_credentials";
-
-/** Mã lỗi của BFF khi bị tạm dừng vì sai quá nhiều lần (`code` trong ProblemDetails). */
-const TOO_MANY_ATTEMPTS = "too_many_attempts";
-
-/**
- * Số giây chờ từ header `Retry-After`; vắng mặt hay không hợp lệ thì chờ một phút.
- *
- * @param response - Response lỗi 429.
- * @returns Số giây khóa gửi, ít nhất 1.
- */
-const waitSeconds = (response: Response): number => {
-  const seconds = Number(response.headers.get("Retry-After"));
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : 60;
-};
+import { signIn } from "../use-cases/signIn";
 
 /**
  * Form đăng nhập bằng email và mật khẩu; thành công thì vào trang chủ.
@@ -51,30 +34,16 @@ export const LoginForm = ({ activated = false }: { activated?: boolean }) => {
     setBusy(true);
     setError(undefined);
     const form = new FormData(e.currentTarget);
-    let failure: string | undefined;
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identifier: form.get("identifier"), password: form.get("password") }),
-      });
-      if (res.ok) {
-        router.replace("/");
-        router.refresh();
-        return;
-      }
-      const problem = (await res.json().catch(() => ({}))) as { code?: string };
-      if (res.status === 429 && problem.code === TOO_MANY_ATTEMPTS) {
-        setLockout({ text: errorText(problem, res), until: Date.now() + waitSeconds(res) * 1000 });
-      } else {
-        failure = res.status === 401 && problem.code === INVALID_CREDENTIALS ? messages.auth.invalidCredentials : messages.auth.unavailable;
-      }
-    } catch {
-      failure = messages.auth.unavailable;
+    const result = await signIn(String(form.get("identifier")), String(form.get("password")));
+    if ("ok" in result) {
+      router.replace("/");
+      router.refresh();
+      return;
     }
+    if ("lockout" in result) setLockout({ text: result.lockout.text, until: Date.now() + result.lockout.seconds * 1000 });
     sending.current = false;
     setBusy(false);
-    setError(failure);
+    setError("failure" in result ? result.failure : undefined);
     if (password.current) {
       password.current.value = "";
       password.current.focus();

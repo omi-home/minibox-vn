@@ -90,6 +90,19 @@ test("503 hiện thông báo gián đoạn", async () => {
   expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
 });
 
+test("lỗi mạng hiện thông báo gián đoạn và cho gửi lại", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("network"));
+  render(<ActivateForm />);
+  await screen.findByLabelText(/Mật khẩu mới/);
+  fill();
+  submit();
+  expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
+  expect(router.replace).not.toHaveBeenCalled();
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  submit();
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login?activated=1"));
+});
+
 test("StrictMode không làm mất token", async () => {
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
   render(
