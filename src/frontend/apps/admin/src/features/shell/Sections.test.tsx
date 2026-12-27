@@ -15,3 +15,9 @@ test("sectionsFor chỉ giữ mục có quyền, theo thứ tự khai báo", () 
   expect(sectionsFor(["identity.staff.manage"])).toEqual([]);
   expect(sectionsFor([])).toEqual([]);
 });
+
+test("mục Nhân viên cần identity.staff.read", () => {
+  sections.splice(0, sections.length, ...real);
+  expect(sectionsFor(["identity.staff.read"]).map((s) => [s.href, s.label, s.description])).toEqual([["/staff", "Nhân viên", "Tạo tài khoản, giao vai trò."]]);
+  expect(sectionsFor(["identity.staff.manage"])).toEqual([]);
+});
