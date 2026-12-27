@@ -4,7 +4,7 @@ import { Box } from "@minibox/ui";
 import { PasswordForm } from "@/features/profile/PasswordForm";
 import { MfaBadge } from "@/features/staff/StaffBadges";
 import { getSession } from "@/shared/bff";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Thẻ có tiêu đề của trang hồ sơ.

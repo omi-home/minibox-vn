@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { api, errorText } from "./api";
-import { messages } from "./messages";
+import { messages } from "./model/messages";
 
 /** Câu chung khi không đọc được mã lỗi hoặc mã lỗi không có câu riêng. */
 const UNAVAILABLE = "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.";

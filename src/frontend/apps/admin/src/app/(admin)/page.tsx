@@ -4,7 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { sectionsFor } from "@/features/shell/Sections";
 import { getSession } from "@/shared/bff";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Trang chủ (`/`): chào người đăng nhập, kèm thẻ của từng mục họ được vào; chưa đăng nhập thì về `/login`.

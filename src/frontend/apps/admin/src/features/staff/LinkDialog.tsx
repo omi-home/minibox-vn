@@ -1,7 +1,7 @@
 "use client";
 import { Alert, Button, Dialog, DialogContent } from "@minibox/ui";
-import { CopyButton } from "@/shared/CopyButton";
-import { messages } from "@/shared/messages";
+import { CopyButton } from "@/shared/components/CopyButton";
+import { messages } from "@/shared/model/messages";
 
 const text = messages.activationLink;
 

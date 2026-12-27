@@ -1,7 +1,7 @@
 import { CheckCircleIcon, ClockIcon, LockKeyIcon, ShieldCheckIcon, ShieldWarningIcon } from "@phosphor-icons/react/ssr";
 import { Badge, type BadgeProps } from "@minibox/ui";
 import type { ReactNode } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Trạng thái tài khoản nhân viên. */
 export type StaffStatus = "pending" | "active" | "locked";

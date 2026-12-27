@@ -6,7 +6,7 @@ import { Forbidden } from "@/features/shell/Forbidden";
 import { PageLeaf } from "@/features/shell/PageLeaf";
 import { can } from "@/shared/access";
 import { bff, getSession } from "@/shared/bff";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Trang một vai trò (`/roles/[code]`): chưa đăng nhập thì về `/login`, thiếu quyền `identity.role.read` thì báo;

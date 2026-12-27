@@ -1,4 +1,4 @@
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Một quyền trong danh mục: mã, nhãn, gợi ý và có phải thao tác nhạy cảm (phải xác thực lại) không. */
 export type PermissionItem = {

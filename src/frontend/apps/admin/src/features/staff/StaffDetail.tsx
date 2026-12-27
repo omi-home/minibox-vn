@@ -2,7 +2,7 @@ import { Alert, Box, Button, EmptyState, formatDateTime, PageHeader } from "@min
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { actionLabel } from "@/features/audit/actions";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { MfaBadge, StatusBadge } from "./StaffBadges";
 import type { StaffRow } from "./StaffList";
 

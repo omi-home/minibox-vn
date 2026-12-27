@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeForm } from "./CodeForm";
 import { RecoveryCodes } from "./RecoveryCodes";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Hai bước bật xác thực hai lớp: quét mã QR (hoặc nhập khóa bằng tay) rồi nhập mã 6 số, sau đó xem mã khôi phục.

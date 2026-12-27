@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
 import { Shell } from "@/features/shell/Shell";
 import { getSession } from "@/shared/bff";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 
 /**
  * Layout của các trang quản trị: khung theo quyền và hộp thoại xác thực lại; chưa đăng nhập thì về `/login`.

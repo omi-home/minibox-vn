@@ -6,8 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { PageLeafContext } from "./PageLeaf";
 import { sectionsFor } from "./Sections";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE } from "@/shared/model/theme";
 
 /**
  * Khung trang admin: menu chỉ có mục người dùng được vào, đánh dấu mục của trang hiện tại (kể cả trang con);

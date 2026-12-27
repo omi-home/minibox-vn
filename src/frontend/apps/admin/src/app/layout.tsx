@@ -4,8 +4,8 @@ import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 import "./globals.css";
 
 /** Viewport phủ cả tai thỏ/thanh home để component dùng env(safe-area-inset-*). */

@@ -2,7 +2,7 @@
 import { Alert, Button, Input } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Mã lỗi của BFF khi link kích hoạt hỏng, đã dùng hoặc hết hạn. */
 const LINK_INVALID = "activation_link_invalid";

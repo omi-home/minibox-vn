@@ -2,9 +2,9 @@
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { Alert, Button, Checkbox } from "@minibox/ui";
 import { useState } from "react";
-import { CopyButton } from "@/shared/CopyButton";
-import { messages } from "@/shared/messages";
-import { navigateFullPage } from "@/shared/navigate";
+import { CopyButton } from "@/shared/components/CopyButton";
+import { messages } from "@/shared/model/messages";
+import { navigateFullPage } from "@/shared/use-cases/navigate";
 
 const FILE_NAME = "minibox-ma-khoi-phuc.txt";
 

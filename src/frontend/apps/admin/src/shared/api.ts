@@ -1,5 +1,5 @@
 import { type AdminClient, createAdminClient, problemCode } from "@minibox/api-clients";
-import { messages } from "./messages";
+import { messages } from "./model/messages";
 
 /**
  * Client gọi API từ trình duyệt, cùng origin với trang admin.

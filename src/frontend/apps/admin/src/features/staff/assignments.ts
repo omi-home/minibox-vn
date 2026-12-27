@@ -1,4 +1,4 @@
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Một phân công vai trò kèm phạm vi, như API nhận và trả; hai danh sách rỗng là toàn hệ thống. */
 export type Assignment = { roleCode: string; farms: string[]; warehouses: string[] };

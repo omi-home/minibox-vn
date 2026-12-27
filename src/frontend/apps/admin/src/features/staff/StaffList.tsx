@@ -3,7 +3,7 @@ import { PlusIcon } from "@phosphor-icons/react";
 import { Box, Button, DataTable, foldVietnamese, formatDateTime, Input, PageHeader, Select } from "@minibox/ui";
 import Link from "next/link";
 import { useState } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { MfaBadge, type StaffStatus, StatusBadge } from "./StaffBadges";
 
 /** Phần của một nhân viên (`GET /api/staff`) mà danh sách dùng. */

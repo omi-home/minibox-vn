@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, Button } from "@minibox/ui";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Trang lỗi: hiện khi BFF hoặc trang gặp lỗi; có nút thử lại, không đăng xuất người dùng.

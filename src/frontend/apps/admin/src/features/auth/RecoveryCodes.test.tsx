@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RecoveryCodes } from "./RecoveryCodes";
 
 const navigateFullPage = vi.fn<(href: string) => void>();
-vi.mock("@/shared/navigate", () => ({ navigateFullPage: (href: string) => navigateFullPage(href) }));
+vi.mock("@/shared/use-cases/navigate", () => ({ navigateFullPage: (href: string) => navigateFullPage(href) }));
 
 const CODES = [
   "7KQ2-M9XD", "R4TN-8WPA", "C6HV-2JYE", "X9BF-5LRM", "3DSG-K7QU",

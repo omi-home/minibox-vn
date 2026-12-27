@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { securityHeaders } from "./shared/security";
+import { securityHeaders } from "./shared/model/security";
 
 /** Tên cookie phiên do bff-admin đặt (mã hoá, Next không đọc được nội dung). */
 const SESSION_COOKIE = "__Host-minibox_admin";

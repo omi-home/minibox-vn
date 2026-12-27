@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { ActivateForm } from "@/features/auth/ActivateForm";
 import { AuthCard } from "@/features/auth/AuthCard";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 
 /**
  * Trang kích hoạt tài khoản (`/activate#token=...`): nhân viên đặt mật khẩu lần đầu.

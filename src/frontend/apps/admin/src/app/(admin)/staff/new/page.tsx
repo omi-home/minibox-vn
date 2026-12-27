@@ -4,7 +4,7 @@ import { PageLeaf } from "@/features/shell/PageLeaf";
 import { StaffForm } from "@/features/staff/StaffForm";
 import { can } from "@/shared/access";
 import { bff, getSession } from "@/shared/bff";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Trang Thêm nhân viên (`/staff/new`): chưa đăng nhập thì về `/login`, thiếu quyền quản lý nhân viên thì báo.

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/StepUpProvider";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { LinkDialog } from "./LinkDialog";
 import type { StaffProfile } from "./StaffDetail";
 

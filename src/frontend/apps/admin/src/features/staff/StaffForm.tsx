@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/StepUpProvider";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts } from "./assignments";
 import { LinkDialog } from "./LinkDialog";

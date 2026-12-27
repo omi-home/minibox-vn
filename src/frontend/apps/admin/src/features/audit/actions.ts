@@ -1,4 +1,4 @@
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 const actions: Record<string, string> = messages.audit.actions;
 const values: Record<string, string> = { ...messages.audit.permissions, ...messages.staff.status };

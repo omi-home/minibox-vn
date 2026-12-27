@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { CodeForm } from "./CodeForm";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Form nhập mã xác thực hai lớp sau đăng nhập; đúng thì vào trang chủ.

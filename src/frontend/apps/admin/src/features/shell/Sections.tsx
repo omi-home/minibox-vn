@@ -1,6 +1,6 @@
 import { KeyIcon, ListMagnifyingGlassIcon, UsersThreeIcon } from "@phosphor-icons/react/ssr";
 import type { ReactNode } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Một mục quản trị: hiện ở menu và ở thẻ trên trang chủ. */
 export type Section = {

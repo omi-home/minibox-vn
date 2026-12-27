@@ -1,7 +1,7 @@
 "use client";
 import { DataTable, PageHeader } from "@minibox/ui";
 import Link from "next/link";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { permissionGroups } from "./permissions";
 
 /** Phần của một vai trò (`GET /api/roles`) mà danh sách dùng. */

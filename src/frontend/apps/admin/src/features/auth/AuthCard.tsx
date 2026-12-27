@@ -2,8 +2,8 @@
 import { LockKeyIcon, PrinterIcon, ReceiptIcon, WarehouseIcon } from "@phosphor-icons/react";
 import { Box, BrandScene, Logo, type ThemeMode, ThemeToggle } from "@minibox/ui";
 import { type ReactNode, useState } from "react";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE } from "@/shared/model/theme";
 import { BrandArt, OrbitStage } from "./BrandArt";
 
 const highlights = [

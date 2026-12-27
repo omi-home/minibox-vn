@@ -1,7 +1,7 @@
 "use client";
 import { Button, Input } from "@minibox/ui";
 import { type FormEvent, useRef, useState } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Lớp hiển thị của ô mã trong prototype (chiều cao lớn, chữ cách đều). */
 const codeCls = "h-14 text-center font-mono text-2xl tracking-[0.3em] placeholder:tracking-[0.3em] placeholder:text-muted/50";

@@ -2,7 +2,7 @@
 import { CheckCircleIcon, CopyIcon } from "@phosphor-icons/react";
 import { Button } from "@minibox/ui";
 import { useEffect, useState } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 type CopyResult = { status: "copied" | "failed" };
 

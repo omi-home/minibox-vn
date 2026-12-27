@@ -2,7 +2,7 @@
 import { Box, Combobox, DataTable, DateRangePicker, formatDateTime, PageHeader, Pagination, Select, Sheet, SheetContent } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 import { actionLabel, valueLabel } from "./actions";
 
 /** Một dòng nhật ký (`GET /api/audit`). */

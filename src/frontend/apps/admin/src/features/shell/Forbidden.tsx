@@ -1,6 +1,6 @@
 import { Button, EmptyState, PageHeader } from "@minibox/ui";
 import Link from "next/link";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /**
  * Nội dung trang khi người dùng không có quyền xem, kèm đường về trang chủ.

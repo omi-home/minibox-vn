@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { AuthCard } from "@/features/auth/AuthCard";
 import { MfaForm } from "@/features/auth/MfaForm";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 
 /**
  * Trang nhập mã xác thực hai lớp sau đăng nhập (`/mfa`); đúng thì vào trang chủ.

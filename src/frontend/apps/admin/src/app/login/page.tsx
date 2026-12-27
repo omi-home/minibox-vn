@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { AuthCard } from "@/features/auth/AuthCard";
 import { LoginForm } from "@/features/auth/LoginForm";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 
 /**
  * Trang đăng nhập (`/login`); `?activated=1` báo vừa đặt mật khẩu xong.

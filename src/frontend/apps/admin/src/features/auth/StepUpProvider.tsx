@@ -4,7 +4,7 @@ import { Dialog, DialogContent } from "@minibox/ui";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { CodeForm } from "./CodeForm";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Hàm chạy một lệnh gọi API, xác thực lại và gửi lại một lần khi API đòi step-up. */
 type StepUp = <R extends { response: Response; error?: unknown }>(send: () => Promise<R>) => Promise<R | undefined>;

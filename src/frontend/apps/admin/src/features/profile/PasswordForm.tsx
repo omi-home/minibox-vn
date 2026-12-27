@@ -3,7 +3,7 @@ import { problemCode } from "@minibox/api-clients";
 import { Button, PasswordInput, toast } from "@minibox/ui";
 import { type FormEvent, useState } from "react";
 import { api, errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 const text = messages.profile;
 

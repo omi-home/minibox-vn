@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { AuthCard } from "@/features/auth/AuthCard";
 import { MfaSetup } from "@/features/auth/MfaSetup";
-import { messages } from "@/shared/messages";
-import { THEME_COOKIE, themeOf } from "@/shared/theme";
+import { messages } from "@/shared/model/messages";
+import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 
 /**
  * Trang bật xác thực hai lớp lần đầu (`/mfa/setup`).

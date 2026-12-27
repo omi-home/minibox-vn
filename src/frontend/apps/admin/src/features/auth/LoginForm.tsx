@@ -3,7 +3,7 @@ import { Alert, Button, Input } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { errorText } from "@/shared/api";
-import { messages } from "@/shared/messages";
+import { messages } from "@/shared/model/messages";
 
 /** Mã lỗi của BFF khi email hoặc mật khẩu sai (`code` trong ProblemDetails). */
 const INVALID_CREDENTIALS = "invalid_credentials";
