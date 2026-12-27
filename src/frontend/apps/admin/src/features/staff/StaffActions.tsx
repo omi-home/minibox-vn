@@ -2,7 +2,7 @@
 import { ArrowsClockwiseIcon, LockKeyIcon, LockKeyOpenIcon } from "@phosphor-icons/react/ssr";
 import { Button, ConfirmDialog, toast } from "@minibox/ui";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/StepUpProvider";
 import { api, errorText } from "@/shared/api";
 import { messages } from "@/shared/messages";
@@ -25,6 +25,25 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
   const router = useRouter();
   const stepUp = useStepUp();
   const [link, setLink] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+
+  /**
+   * Chạy một thao tác tại một thời điểm: lần bấm trong lúc đang chờ bị bỏ qua. Nhả trạng thái khi xong, kể cả lỗi hay đóng hộp thoại.
+   *
+   * @param action - Thao tác cần chạy.
+   */
+  const once = async (action: () => Promise<void>) => {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  };
 
   /**
    * Gửi một lệnh qua `useStepUp`. Lỗi thì toast và trả `undefined`; người dùng đóng hộp thoại xác thực thì trả `undefined` không báo gì.
@@ -47,27 +66,30 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
     }
   };
 
-  const lock = async () => {
-    if (await call(() => api().POST("/api/staff/{id}/lock", { params: { path: { id: staff.id } } }))) {
-      toast({ title: text.locked(staff.displayName) });
-      router.refresh();
-    }
-  };
+  const lock = () =>
+    once(async () => {
+      if (await call(() => api().POST("/api/staff/{id}/lock", { params: { path: { id: staff.id } } }))) {
+        toast({ title: text.locked(staff.displayName) });
+        router.refresh();
+      }
+    });
 
-  const unlock = async () => {
-    if (await call(() => api().POST("/api/staff/{id}/unlock", { params: { path: { id: staff.id } } }))) {
-      toast({ title: text.unlocked(staff.displayName) });
-      router.refresh();
-    }
-  };
+  const unlock = () =>
+    once(async () => {
+      if (await call(() => api().POST("/api/staff/{id}/unlock", { params: { path: { id: staff.id } } }))) {
+        toast({ title: text.unlocked(staff.displayName) });
+        router.refresh();
+      }
+    });
 
-  const reissue = async () => {
-    const result = await call(() => api().POST("/api/staff/{id}/activation-link", { params: { path: { id: staff.id } } }));
-    if (result?.data) {
-      setLink(result.data.activationUrl);
-      router.refresh();
-    }
-  };
+  const reissue = () =>
+    once(async () => {
+      const result = await call(() => api().POST("/api/staff/{id}/activation-link", { params: { path: { id: staff.id } } }));
+      if (result?.data) {
+        setLink(result.data.activationUrl);
+        router.refresh();
+      }
+    });
 
   if (staff.lastActiveOwner) return <p className="text-sm text-muted">{text.lastOwner}</p>;
 
@@ -88,7 +110,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
         />
       )}
       {staff.status === "locked" ? (
-        <Button variant="secondary" className="w-full" onClick={unlock}>
+        <Button variant="secondary" className="w-full" loading={busy} onClick={unlock}>
           <LockKeyOpenIcon aria-hidden />
           {text.unlock}
         </Button>

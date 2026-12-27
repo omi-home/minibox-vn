@@ -1,5 +1,5 @@
 import { toast } from "@minibox/ui";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
 import { StaffActions } from "./StaffActions";
@@ -137,4 +137,48 @@ test("đóng hộp thoại xác thực: không gửi lại, không toast, không
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(toast).not.toHaveBeenCalled();
   expect(router.refresh).not.toHaveBeenCalled();
+});
+
+test("mở khóa đang chờ: bấm lần hai trước khi giao diện cập nhật không gửi thêm lệnh", async () => {
+  // Lần gửi đầu được giữ ở trạng thái chờ bằng promise tự điều khiển; không dùng hẹn giờ.
+  let finish!: (response: Response) => void;
+  fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (finish = resolve)));
+  mount("locked");
+  const unlock = screen.getByRole("button", { name: "Mở khóa tài khoản" });
+  act(() => {
+    fireEvent.click(unlock);
+    fireEvent.click(unlock);
+  });
+  await waitFor(() => expect(unlock.getAttribute("aria-busy")).toBe("true"));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  finish(ok());
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã mở khóa Đức Ánh" }));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(await request(0)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
+});
+
+test.each([
+  ["thành công", () => Promise.resolve(ok())],
+  ["API trả lỗi", () => Promise.resolve(problem(409, "conflict"))],
+  ["mất mạng", () => Promise.reject(new TypeError("fetch failed"))],
+] as const)("mở khóa (%s): nhả trạng thái đang chờ, bấm lại gửi được", async (_, first) => {
+  fetchMock.mockImplementationOnce(first).mockResolvedValueOnce(ok());
+  mount("locked");
+  click("Mở khóa tài khoản");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mở khóa tài khoản" }).getAttribute("aria-busy")).toBeNull());
+  click("Mở khóa tài khoản");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
+});
+
+test("mở khóa bị dừng vì đóng hộp thoại xác thực: nhả trạng thái, bấm lại gửi được", async () => {
+  fetchMock.mockResolvedValueOnce(problem(401, "step_up_required")).mockResolvedValueOnce(ok());
+  mount("locked");
+  click("Mở khóa tài khoản");
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Mở khóa tài khoản" }).getAttribute("aria-busy")).toBeNull());
+  click("Mở khóa tài khoản");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
 });
