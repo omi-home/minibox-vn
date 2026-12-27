@@ -74,6 +74,15 @@ test("đăng xuất lỗi thì hiện thông báo và ở lại trang", async ()
   expect(router.replace).not.toHaveBeenCalled();
 });
 
+test("đăng xuất BFF trả lỗi thì hiện thông báo và ở lại trang", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  open();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Đăng xuất" }));
+  expect(await screen.findByText("Chưa đăng xuất được")).toBeTruthy();
+  expect(router.replace).not.toHaveBeenCalled();
+  expect(router.refresh).not.toHaveBeenCalled();
+});
+
 test("menu tài khoản có Hồ sơ của tôi, chọn thì sang /me", () => {
   open();
   fireEvent.click(screen.getByRole("menuitem", { name: "Hồ sơ của tôi" }));

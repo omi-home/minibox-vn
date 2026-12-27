@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { PageLeafContext } from "./PageLeaf";
 import { sectionsFor } from "./Sections";
+import { signOut } from "../use-cases/signOut";
 import { messages } from "@/shared/model/messages";
 import { THEME_COOKIE } from "@/shared/model/theme";
 
@@ -41,9 +42,8 @@ export const Shell = ({
   }));
   const parent = sections.find((section) => section.current);
   const [theme, setTheme] = useState(initialTheme);
-  const signOut = async () => {
-    const res = await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
-    if (!res?.ok) {
+  const onSignOut = async () => {
+    if (!(await signOut())) {
       toast({ tone: "danger", title: messages.shell.signOutFailedTitle, description: messages.shell.signOutFailedDescription });
       return;
     }
@@ -78,7 +78,7 @@ export const Shell = ({
         detail: email,
         menu: [
           { label: messages.shell.profile, icon: <UserCircleIcon />, onSelect: () => router.push("/me") },
-          { label: messages.shell.signOut, icon: <SignOutIcon />, tone: "danger", onSelect: signOut },
+          { label: messages.shell.signOut, icon: <SignOutIcon />, tone: "danger", onSelect: onSignOut },
         ],
       }}
     >
