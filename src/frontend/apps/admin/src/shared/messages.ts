@@ -109,11 +109,19 @@ export const messages = {
   },
   shell: {
     home: "Trang chủ",
+    adminGroup: "Quản trị",
+    profile: "Hồ sơ của tôi",
     greeting: (displayName: string) => `Xin chào, ${displayName}`,
-    emptyTitle: "Chưa có mục quản lý nào",
+    emptyTitle: "Chưa có mục nào cho vai trò của bạn",
     emptyDescription: "Các mục sẽ hiện ở đây khi tính năng được bật và bạn có quyền dùng.",
     signOut: "Đăng xuất",
     signOutFailedTitle: "Chưa đăng xuất được",
     signOutFailedDescription: "Kiểm tra kết nối rồi thử lại.",
+  },
+  forbidden: {
+    title: "Bạn không có quyền xem trang này",
+    emptyTitle: "Cần thêm quyền",
+    emptyDescription: "Nhờ quản trị viên giao vai trò phù hợp rồi tải lại trang.",
+    backHome: "Về trang chủ",
   },
 } as const;

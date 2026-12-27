@@ -1,20 +1,36 @@
 "use client";
-import { HouseIcon, SignOutIcon } from "@phosphor-icons/react";
+import { HouseIcon, SignOutIcon, UserCircleIcon } from "@phosphor-icons/react";
 import { AdminShell, type ThemeMode, toast } from "@minibox/ui";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { sectionsFor } from "./sections";
 import { messages } from "@/shared/messages";
 import { THEME_COOKIE } from "@/shared/theme";
 
 /**
- * Khung trang admin: menu tài khoản có tên, email và mục đăng xuất; nút đổi giao diện ghi cookie.
+ * Khung trang admin: menu chỉ có mục người dùng được vào, đánh dấu mục của trang hiện tại (kể cả trang con);
+ * menu tài khoản có tên, email, hồ sơ và đăng xuất; nút đổi giao diện ghi cookie.
  *
- * @param props - `displayName` và `email` của người đăng nhập, `theme` là chế độ giao diện ban đầu, `children` là nội dung trang.
+ * @param props - `displayName`, `email` và `permissions` của người đăng nhập, `theme` là chế độ giao diện ban đầu, `children` là nội dung trang.
  * @returns Khung trang admin.
  */
-export const Shell = ({ displayName, email, theme: initialTheme, children }: { displayName: string; email: string; theme: ThemeMode; children: ReactNode }) => {
+export const Shell = ({
+  displayName,
+  email,
+  permissions,
+  theme: initialTheme,
+  children,
+}: {
+  displayName: string;
+  email: string;
+  permissions: string[];
+  theme: ThemeMode;
+  children: ReactNode;
+}) => {
   const router = useRouter();
+  const pathname = usePathname();
+  const onProfile = pathname === "/me";
   const [theme, setTheme] = useState(initialTheme);
   const signOut = async () => {
     const res = await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -27,7 +43,19 @@ export const Shell = ({ displayName, email, theme: initialTheme, children }: { d
   };
   return (
     <AdminShell
-      nav={[{ href: "/", label: messages.shell.home, icon: <HouseIcon />, current: true }]}
+      nav={[
+        { href: "/", label: messages.shell.home, icon: <HouseIcon />, current: pathname === "/" },
+        ...sectionsFor(permissions).map(({ href, label, icon }) => ({
+          href,
+          label,
+          icon,
+          group: messages.shell.adminGroup,
+          current: pathname === href || pathname.startsWith(`${href}/`),
+        })),
+      ]}
+      // Hồ sơ không nằm trong menu điều hướng nên khung không tự suy được tiêu đề và đường dẫn.
+      title={onProfile ? messages.shell.profile : undefined}
+      breadcrumb={onProfile ? [{ label: messages.shell.home, href: "/" }, { label: messages.shell.profile }] : undefined}
       link={Link}
       onNavigate={(href) => router.push(href)}
       theme={{
@@ -39,7 +67,14 @@ export const Shell = ({ displayName, email, theme: initialTheme, children }: { d
           else document.documentElement.dataset.theme = mode;
         },
       }}
-      user={{ name: displayName, detail: email, menu: [{ label: messages.shell.signOut, icon: <SignOutIcon />, tone: "danger", onSelect: signOut }] }}
+      user={{
+        name: displayName,
+        detail: email,
+        menu: [
+          { label: messages.shell.profile, icon: <UserCircleIcon />, onSelect: () => router.push("/me") },
+          { label: messages.shell.signOut, icon: <SignOutIcon />, tone: "danger", onSelect: signOut },
+        ],
+      }}
     >
       {children}
     </AdminShell>
