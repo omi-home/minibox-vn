@@ -216,6 +216,28 @@ export const messages = {
     reissueConfirm: "Cấp link mới",
     lastOwner: "Đây là chủ shop duy nhất đang hoạt động nên không khóa hoặc gỡ vai trò được. Giao vai trò Chủ shop cho người khác trước.",
   },
+  roles: {
+    title: "Vai trò",
+    description: "Mỗi vai trò là một nhóm quyền. Giao vai trò cho từng người ở mục Nhân viên.",
+    homeDescription: "Xem nhóm quyền của từng vai trò.",
+    caption: "Danh sách vai trò",
+    columns: { role: "Vai trò", permissions: "Quyền", holders: "Nhân viên" },
+    permissionCount: (granted: number, total: number) => `${granted}/${total} quyền`,
+    noPermission: "Chưa có quyền",
+    holderCount: (total: number) => `${total} người`,
+    noHolder: "Chưa giao",
+  },
+  permissionCatalogue: {
+    groups: { staff: "Nhân viên", role: "Vai trò", audit: "Nhật ký" },
+    items: {
+      "identity.staff.read": { label: "Xem nhân viên", hint: "Danh sách, trạng thái và vai trò được giao." },
+      "identity.staff.manage": { label: "Quản lý tài khoản", hint: "Tạo, khóa, mở khóa và cấp lại link kích hoạt." },
+      "identity.assignment.manage": { label: "Phân công vai trò", hint: "Giao hoặc gỡ vai trò và phạm vi của nhân viên." },
+      "identity.role.read": { label: "Xem vai trò", hint: "Danh sách vai trò và quyền của từng vai trò." },
+      "identity.role.manage": { label: "Sửa quyền của vai trò", hint: "Ảnh hưởng mọi nhân viên đang giữ vai trò đó." },
+      "identity.audit.read": { label: "Xem nhật ký", hint: "Đăng nhập, thay đổi quyền và thao tác nhạy cảm." },
+    },
+  },
   audit: {
     actions: {
       login: "Đăng nhập",

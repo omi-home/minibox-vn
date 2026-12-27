@@ -21,3 +21,9 @@ test("mục Nhân viên cần identity.staff.read", () => {
   expect(sectionsFor(["identity.staff.read"]).map((s) => [s.href, s.label, s.description])).toEqual([["/staff", "Nhân viên", "Tạo tài khoản, giao vai trò."]]);
   expect(sectionsFor(["identity.staff.manage"])).toEqual([]);
 });
+
+test("mục Vai trò cần identity.role.read", () => {
+  sections.splice(0, sections.length, ...real);
+  expect(sectionsFor(["identity.role.read"]).map((s) => [s.href, s.label, s.description])).toEqual([["/roles", "Vai trò", "Xem nhóm quyền của từng vai trò."]]);
+  expect(sectionsFor(["identity.staff.read"]).map((s) => s.href)).toEqual(["/staff"]);
+});

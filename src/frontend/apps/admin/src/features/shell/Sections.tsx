@@ -1,4 +1,4 @@
-import { UsersThreeIcon } from "@phosphor-icons/react/ssr";
+import { KeyIcon, UsersThreeIcon } from "@phosphor-icons/react/ssr";
 import type { ReactNode } from "react";
 import { messages } from "@/shared/messages";
 
@@ -19,6 +19,7 @@ export type Section = {
 /** Mọi mục quản trị đã có trang, theo thứ tự hiện. Chỉ khai mục khi trang của nó đã có. */
 export const sections: Section[] = [
   { href: "/staff", label: messages.staff.title, description: messages.staff.description, permission: "identity.staff.read", icon: <UsersThreeIcon /> },
+  { href: "/roles", label: messages.roles.title, description: messages.roles.homeDescription, permission: "identity.role.read", icon: <KeyIcon /> },
 ];
 
 /**
