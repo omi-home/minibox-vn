@@ -4,9 +4,11 @@ import { Button, ConfirmDialog, toast } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
-import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
+import { lockStaff } from "../use-cases/lockStaff";
+import { reissueActivationLink } from "../use-cases/reissueActivationLink";
+import { unlockStaff } from "../use-cases/unlockStaff";
 import { LinkDialog } from "./LinkDialog";
 import type { StaffProfile } from "./StaffDetail";
 
@@ -69,7 +71,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
 
   const lock = () =>
     once(async () => {
-      if (await call(() => api().POST("/api/staff/{id}/lock", { params: { path: { id: staff.id } } }))) {
+      if (await call(() => lockStaff(staff.id))) {
         toast({ title: text.locked(staff.displayName) });
         router.refresh();
       }
@@ -77,7 +79,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
 
   const unlock = () =>
     once(async () => {
-      if (await call(() => api().POST("/api/staff/{id}/unlock", { params: { path: { id: staff.id } } }))) {
+      if (await call(() => unlockStaff(staff.id))) {
         toast({ title: text.unlocked(staff.displayName) });
         router.refresh();
       }
@@ -85,7 +87,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
 
   const reissue = () =>
     once(async () => {
-      const result = await call(() => api().POST("/api/staff/{id}/activation-link", { params: { path: { id: staff.id } } }));
+      const result = await call(() => reissueActivationLink(staff.id));
       if (result?.data) {
         setLink(result.data.activationUrl);
         router.refresh();

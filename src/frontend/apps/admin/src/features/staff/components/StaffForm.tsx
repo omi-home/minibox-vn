@@ -5,11 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
-import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts } from "../model/assignments";
+import { createStaff } from "../use-cases/createStaff";
 import { LinkDialog } from "./LinkDialog";
 
 const text = messages.staffForm;
@@ -53,7 +53,7 @@ export const StaffForm = ({ roles, canAssign }: { roles: { code: string; name: s
     setBusy(true);
     setError(undefined);
     try {
-      const result = await stepUp(() => api().POST("/api/staff", { body }));
+      const result = await stepUp(() => createStaff(body));
       // Thành công thì giữ khóa gửi: tài khoản đã tạo.
       if (result?.data) {
         setCreated({ id: result.data.id, name: displayName, url: result.data.activationUrl });

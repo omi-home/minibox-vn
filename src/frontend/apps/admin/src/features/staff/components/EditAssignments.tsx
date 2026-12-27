@@ -5,11 +5,11 @@ import { Alert, Button, Sheet, SheetContent, SheetTrigger, toast } from "@minibo
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
-import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts, toDrafts } from "../model/assignments";
+import { changeAssignments } from "../use-cases/changeAssignments";
 import type { StaffProfile } from "./StaffDetail";
 
 const text = messages.assignmentEdit;
@@ -61,7 +61,7 @@ export const EditAssignments = ({ staff, roles }: { staff: StaffProfile; roles: 
     setAlert(undefined);
     try {
       const body = { version: staff.version, assignments: fromDrafts(drafts) };
-      const result = await stepUp(() => api().PUT("/api/staff/{id}/assignments", { params: { path: { id: staff.id } }, body }));
+      const result = await stepUp(() => changeAssignments(staff.id, body));
       if (!result) return;
       if (!result.response.ok) {
         const code = problemCode(result.error);
