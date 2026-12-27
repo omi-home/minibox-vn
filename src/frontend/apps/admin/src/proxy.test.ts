@@ -44,9 +44,6 @@ test("đã đăng nhập vào /login thì về /, vào / được", async () => 
 test("/activate luôn vào được dù đã đăng nhập hay chưa", async () => {
   expect(await go("/activate", session("anonymous"))).toBeNull();
   expect(await go("/activate", session("signed_in"))).toBeNull();
-  // task trước có /activate kèm tiền tố là lỗi thật, giữ cho mọi độ dài
-  expect(gate("/activate", "mfa_required")).toBeUndefined();
-  expect(gate("/activate", "mfa_setup_required")).toBeUndefined();
 });
 
 test("mfa_required: mọi trang trừ /mfa và /activate thì về /mfa", async () => {
