@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { securityHeaders } from "./shared/model/security";
+import { securityHeaders } from "@/shared/model/security";
 import { askSession, type SessionState } from "@/shared/use-cases/askSession";
 
 /** Tên cookie phiên do bff-admin đặt (mã hoá, Next không đọc được nội dung). */
