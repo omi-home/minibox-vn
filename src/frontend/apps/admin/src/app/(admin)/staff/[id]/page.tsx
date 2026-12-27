@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import type { ReactNode } from "react";
 import { Forbidden } from "@/features/shell/Forbidden";
 import { EditAssignments } from "@/features/staff/EditAssignments";
 import { StaffActions } from "@/features/staff/StaffActions";
@@ -26,23 +25,16 @@ const StaffDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   if (staff.response.status === 404 || staff.response.status === 400) return <StaffDetail />;
   if (!staff.data) throw new Error(`bff-admin trả ${staff.response.status}`);
   const actions = can(session.user, "identity.staff.manage") ? <StaffActions staff={staff.data} /> : undefined;
-  let rolesAction: ReactNode;
-  if (can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read")) {
-    const roles = await client.GET("/api/roles");
-    if (!roles.data) throw new Error(`bff-admin trả ${roles.response.status}`);
-    rolesAction = <EditAssignments staff={staff.data} roles={roles.data.items} />;
-  }
-  if (!can(session.user, "identity.audit.read")) {
-    return (
-      <StaffDetail staff={staff.data} rolesAction={rolesAction}>
-        {actions}
-      </StaffDetail>
-    );
-  }
-  const audit = await client.GET("/api/audit", { params: { query: { subjectId: id } } });
-  if (!audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
+  // Hai lời gọi này không phụ thuộc nhau; mỗi lời gọi chỉ chạy khi có quyền của nó.
+  const [roles, audit] = await Promise.all([
+    can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read") ? client.GET("/api/roles") : undefined,
+    can(session.user, "identity.audit.read") ? client.GET("/api/audit", { params: { query: { subjectId: id } } }) : undefined,
+  ]);
+  if (roles && !roles.data) throw new Error(`bff-admin trả ${roles.response.status}`);
+  if (audit && !audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
+  const rolesAction = roles?.data ? <EditAssignments staff={staff.data} roles={roles.data.items} /> : undefined;
   return (
-    <StaffDetail staff={staff.data} activity={audit.data.items} rolesAction={rolesAction}>
+    <StaffDetail staff={staff.data} activity={audit?.data?.items} rolesAction={rolesAction}>
       {actions}
     </StaffDetail>
   );

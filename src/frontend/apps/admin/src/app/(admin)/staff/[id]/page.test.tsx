@@ -110,7 +110,8 @@ test("có identity.staff.manage: hiện thao tác tài khoản; thiếu thì ẩ
 test("Sửa phân công: cần cả identity.assignment.manage và identity.role.read; có thì đọc vai trò để chọn", async () => {
   state.session = signedIn([read, audit, "identity.assignment.manage", "identity.role.read"]);
   render(<StepUpProvider>{await page()}</StepUpProvider>);
-  expect(get.mock.calls.map(([path]) => path)).toEqual(["/api/staff/{id}", "/api/roles", "/api/audit"]);
+  // Hai lời gọi chạy song song nên so danh sách đã sắp xếp, không so thứ tự.
+  expect(get.mock.calls.map(([path]) => path).sort()).toEqual(["/api/audit", "/api/roles", "/api/staff/{id}"]);
   expect(screen.getByRole("button", { name: "Sửa" })).toBeTruthy();
 });
 
