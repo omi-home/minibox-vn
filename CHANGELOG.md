@@ -1,0 +1,406 @@
+## v0.1.0 (2026-12-27)
+
+### Features
+
+- show detail pages in the breadcrumb (F-155)
+- add profile page
+- add audit log
+- edit role permissions
+- add role list
+- edit staff assignments
+- add staff actions
+- add staff detail
+- add staff creation
+- add assignment editor
+- add staff list
+- build navigation from permissions
+- add step-up dialog
+- show recovery codes
+- add mfa setup page
+- add mfa code page
+- show sign in lockout
+- add browser api client
+- add audit endpoint
+- add role endpoints
+- expose audit api
+- add staff write endpoints
+- add staff read endpoints
+- expose role api
+- add password change
+- expose staff lock and reset api
+- expose staff write api
+- add mfa endpoints
+- expose staff read api
+- pass client address on sign in
+- route by mfa state
+- report mfa session state
+- expose profile and password api
+- add authorized forwarding
+- change role permissions
+- rate limit sign in api
+- reissue activation links
+- lock and unlock staff
+- expose mfa api
+- audit failed mfa codes
+- change own password
+- change role assignments
+- guard routes by permission table
+- verify mfa and step up
+- extend profile
+- create staff accounts
+- confirm mfa enrolment
+- audit failed sign in
+- reserve attempt before verify
+- throttle failed sign in
+- assign owner role on creation
+- read staff
+- read roles
+- issue tokens with permissions
+- persist role assignments
+- persist roles
+- seed staff roles
+- read audit log
+- add role tables
+- add append-only audit log
+- start mfa enrolment
+- add account lock and reset
+- count failed attempts
+- revoke all sessions of an account
+- compute effective permissions
+- persist mfa credentials
+- persist session methods on insert
+- reject idle sessions in ConfirmMFA
+- track mfa on sessions
+- index attempt limit cleanup column
+- add attempt limit table
+- add roles and permission catalogue
+- add lockout policy
+- add keyed digest for recovery codes
+- provision mfa encryption key
+- store session authentication methods
+- add totp credential
+- add transactional audit writer
+- encrypt totp secrets
+- add permission and step-up checks
+- add mfa tables
+- map step-up and rate limit errors
+- carry permissions in access token
+- add recovery codes
+- add totp algorithm
+- add one command dev stack
+- add health endpoints to identity and bff-admin
+- serve session api
+- add service binary
+- serve auth api
+- add sign in
+- rotate and revoke sessions
+- add account activation screen
+- create and activate the owner account
+- add sign in, home and sign out
+- add postgres repositories
+- add app shell with security headers
+- add argon2id hasher
+- sign and verify access tokens
+- add account and session model
+- add email and password rules
+- add account and session tables
+- add config and http foundation
+- coalesce session refreshes
+- bring over the minibox design system
+- add bootstrap command
+- add checksummed migrator
+- add app errors and unit of work
+- add generated admin api client
+- add encrypted session cookie
+- bootstrap service schemas and roles
+- add api contract
+- add api contract
+
+### Fixes
+
+- fail the scripts group when it runs no tests
+- block relative imports across features in lint
+- update the breadcrumb leaf before paint
+- set the page leaf label before paint (F-165)
+- serialize token use with session refresh (F-163)
+- render role list on the client
+- leave mfa setup with a full page load
+- treat empty error responses as failures
+- treat empty error responses as failures
+- show password policy errors under the field
+- match assignment save toast to prototype
+- block double submit of staff actions
+- restore lock warning copy
+- announce copy result and restart its timer per click
+- drop ancestor and late-output fast path in go test reader
+- print failing go tests
+- treat testwait.Until as fatal
+- release credential holder on lock-wait failure (F-131)
+- restore last owner comments verbatim
+- assert no mfa_failed audit on rejected confirm MFA (F-102)
+- move confirm MFA auditor rollback test to its file (F-101)
+- clear small lint findings
+- keep temp dir on ready timeout
+- keep send lock after mfa success
+- move mfa verify to client form with cookie theme
+- cover lockout fallback and submit guard
+- delegate equalStrings to slices.Equal (F-88)
+- check kind for mfa already enabled in enroll test (review)
+- simplify addActor and drop spare owner field (F-89)
+- drop orphan comments in owner and enroll tests (review)
+- keep one true comment sentence each in login lock (F-97)
+- select on enroll lock held versus done (review)
+- assert active owners outside transaction (review)
+- assert owner grant outside transaction (F-76, F-77)
+- drop duplicate me case (F-93)
+- correct rotated token wording (F-99)
+- correct shared error texts and proofs
+- clarify Touch versus version increment (review nit 3)
+- clarify second password change counts a failed try (review nit 2)
+- read clock after session lock in mfa preamble
+- touch account instead of re-setting password hash (F-98)
+- share mfa session preamble between confirm and verify (F-94)
+- clarify ensureCoversGrants scope rule (F-91)
+- share one unauthorized error in command package (F-90)
+- note passwordless account tries count as wrong password (F-82)
+- reuse isNotFound in enroll mfa (F-58)
+- clarify attempt subject key is hash or account id (F-55)
+- require ForUpdate before recovery code use (F-50)
+- drop always-true condition in compose test (F-40)
+- only send Retry-After for known kinds (F-32)
+- generic apperr Is comment and code-match tests (F-42)
+- reuse farmCodes helper in assignment test (F-81)
+- add Account.Touch and pin Unlock UpdatedAt (F-56)
+- correct attempt comments and drop duplicate threshold checks (F-43, F-44, F-45)
+- match too-many-attempts sentinel by code (F-42)
+- strip any unicode whitespace in recovery codes (F-31)
+- declare 503 for getRole
+- constrain audit action and tidy tests
+- reuse invalid-request response for getRole
+- constrain role code in contract
+- fold unchanged-scoped checks into one helper (F-118)
+- reuse insertCustomRole in grantCustomRole (F-117)
+- limit mfa identity body
+- tighten staff write checks
+- correct client address proxy note
+- hoist owner lookup out of tx closure
+- declare staff 400 and tighten read checks
+- tighten mfa session role check
+- name health test accurately (F-29)
+- clarify scoped roles and dedupe me tests
+- assert enroll secret type (F-107)
+- simplify ipv6 client prefix (F-106)
+- address forward review findings
+- tighten role change guards per review
+- normalize client address and drop enroll 400
+- bump contract major for enroll body removal
+- pass nil login params to identity client
+- drop enroll request body (F-104)
+- declare 413 on mfa operations (F-103)
+- recheck change-password session before commit
+- guard change assignments target and version order
+- test staff privilege guards (F-83)
+- lock account while opening a session
+- read mfa status without lock in profile
+- audit only wrong-password sign-ins
+- clean expired attempts on reserve
+- count ip failures with uncancelled context
+- limit scopes per account
+- compress session cookie
+- use no key update for account lock
+- lock account while enrolling mfa
+- address staff read review
+- clarify except in RevokeAll doc (F-52)
+- document role assignment uniqueness (F-63)
+- guard huge audit page against offset overflow
+- mark audit actor as optional in erDiagram (F-62)
+- namespace attempt subjects by kind
+- reject duplicate scope codes in assignments
+- lock credential before deleting recovery codes
+- use slices.Contains instead of local loops (F-36)
+- correct mfa_required detail for sessions (F-35)
+- require mfa for every kind but customer
+- apply mfa migration before upgrade test
+- use pwd as default session authentication method
+- extract migratedConn test helper (F-33)
+- cover Verify replay, tidy totp credential test
+- store empty arrays for nil before/after
+- parse quoted imageTag value followed by comment (F-28)
+- fake tmpdir touches no disk and test real removeDir (F-27)
+- copy manifests before install so source edits keep the cache (F-25)
+- select e2e for code changes
+- remove temporary secrets after stack down
+- expose compose args and image tag, strip inline env comments
+- retain traces on failure without retries
+- make e2e a frontend workspace package
+- drop unused ADMIN_ORIGIN from the admin service
+- build dev images with the tag the stack runs
+- let dev down and reset run from any directory
+- name the dev compose project minibox-vn-dev
+- write json logs from both binaries
+- call gen.GetSpec instead of deprecated GetSwagger (F-21)
+- keep a rotated session when identity fails afterwards
+- keep a renewed session cookie when the bff fails
+- honour every migrate spelling and tidy the binary
+- serve the contract embedded in the generated package
+- re-verify when the password hash changes during login
+- never let the password rehash decide a login
+- revoke session when account cannot sign in
+- lock refresh token row when locking its session
+- keep activation token across StrictMode and hash changes
+- take the owner-creation lock first in activation
+- match home and sign-in design, add icons
+- keep orbit crates in phase under reduced motion
+- set app role search_path in bootstrap and test usernames
+- ignore generated Next files in eslint
+- bound BFF calls, skip robots.txt in proxy, add bff tests
+- use PHC base64, bound argon2 params, thread context through hasher
+- match the Bearer scheme case-insensitively
+- allow 5 seconds of clock skew
+- run script tests when the frontend toolchain changes (F-11)
+- check favicons only for existing apps
+- use stdlib uuid, add Account.Saved, drop rand panic
+- record pnpm 12.23.0 in the lockfile
+- pin pnpm and complete the contracts job
+- fail on column order and missing script dirs in AssertState
+- abort on late panic, log aborted requests, hide unmapped errors
+- drain non-200 refresh bodies for connection reuse
+- satisfy errcheck on refresh response body
+- run install, lint and typecheck in frontend group (F-2)
+- reject malformed password files before bootstrap
+- send SCRAM verifiers, ignore deploy secrets, validate --secrets
+- revoke app role access to the journal
+- roll back when a nested Do panics and the outer fn recovers
+- allow esbuild build scripts in pnpm workspace
+- run pg_dump 18 against the PostgreSQL 18 service
+- add shared 400/413 responses, kind enum, drop password minLength
+- set go directive to 1.27.0 (F-1)
+- call pnpm through corepack in root scripts
+
+### Other
+
+- import the security model via @/ alias (F-166)
+- enforce layer imports in lint
+- share the card, detail row and scope text
+- move staff calls into use-cases
+- move role and password calls into use-cases
+- move MFA calls into use-cases
+- move sign-in and activation calls into use-cases
+- read page data through use-cases
+- drop the stale /activate comment and its asserts (F-115)
+- drop the gate asserts that repeat go (F-114)
+- move the proxy session lookup into a use-case
+- read the MFA request from the Request object (F-140)
+- move feature files into layers
+- split the API client, session and error text
+- drop the repeated session test (F-113)
+- drop unreachable lockout reset in login submit (F-139)
+- read Retry-After with Number alone (F-138)
+- move pure shared files into layers
+- read refresher state under its lock
+- keep the session cookie note on getApi (F-162)
+- share helpers between admin specs (F-162)
+- pin totp vectors (F-161)
+- pin clock read after session lock (F-137)
+- cover staff administration
+- cover mfa sign in
+- give a farm-only holder a farm in the role list (F-157)
+- load staff roles and audit in parallel
+- move the access check test next to its module
+- rename sections module to PascalCase
+- write a Go coverage profile
+- release held locks when a wait fails
+- stop waitLockWaiters on query error and on finished (F-142)
+- return only recovered value from recoveryOrPanic (F-141)
+- release held locks when a wait fails
+- restore same-name samples dropped for F-145/F-146 gate counts
+- make same-name samples deterministic (F-145)
+- drop redundant same-name direct samples (F-146)
+- use full package paths for sql close exclusions
+- run golangci-lint in go checks
+- merge same-name forwarders deterministically
+- catch fatals forwarded into transactions
+- forbid fatal calls inside transactions
+- extract last owner check
+- wait on signals instead of sleeping
+- split run into steps
+- drop redundant string-panic recover test
+- share a polling helper
+- restore comment lines in login lock test (gate)
+- restore doc comments in enroll mfa (gate)
+- restore doc comments in create owner (gate)
+- restore assertions in enroll and owner (gate)
+- restore assertions in change password (gate)
+- restore assertions in enroll mfa (gate)
+- restore kind assertions in change assignments (gate)
+- share use case helpers
+- split long use cases
+- restore assertions at new paths for gate (F-66, F-68)
+- list MFA encryption key among generated secrets (F-41)
+- seed second pending staff and share upgrade setup (F-66, F-67, F-68)
+- dedupe permissions via slices.Compact in SetPermissions (F-47)
+- use slices for permission ordering and move catalogue test (F-46, F-47, F-48, F-49)
+- leftovers of OMI-145
+- leftovers of OMI-111
+- cover staff write absent assignments
+- cover staff lastActiveOwner and bad json
+- reuse setup overrides for role reader failure
+- cover role error and unchanged branches
+- cover password auth and body validation
+- strengthen staff state checks
+- put email in the invalid-name case table (F-119)
+- Merge branch 'develop' into task/OMI-108
+- forbid recovery codes in mfa logs
+- cover mfa refreshed token use
+- cover mfa cookie failure on confirm
+- cover mfa bad success json
+- cover mfa identity error mapping
+- cover mfa session expiry clearing
+- Merge remote-tracking branch 'origin/develop' into task/OMI-107
+- record only login client address
+- cover mapped and zoned client addresses
+- strengthen scoped me and rejection checks
+- cover forward error branches
+- cover forward unavailable branches
+- concurrent reset staff serialised by locks
+- cover unlock privilege and state guards
+- reuse account subject and fake hasher
+- cover parallel and cancelled sign in
+- cover token issuing errors
+- pin aad cases to compression, randomize token bytes
+- aggregate grants in sql
+- drop redundant empty-action filter
+- cover audit list normalisation
+- drop unused audit test helpers
+- describe latest authentication time
+- compare sessions with DeepEqual
+- pin recovery-code digest with known answer
+- upgrade actions to node 24
+- clean up frontend and script review findings
+- clean up backend review findings
+- expect e2e group alongside go in check
+- ignore playwright report and test results
+- add admin auth e2e
+- pass the container name to bootstrap
+- add service and app images
+- read the embedded contract with GetSpec
+- move origin tests next to the origin check
+- cover password length and common password over http
+- name the dependencies field of the api server
+- move shared session lock helper to session.go
+- ignore generated Next files
+- leftovers of OMI-40
+- move store pgx helpers to pg.go
+- verify sqlc output with sqlc diff
+- move JWKS tests to jwks_test.go
+- move frontend toolchain guard to its own file (F-12)
+- note forced re-login after lost refresh response
+- reject breaking or stale api contracts
+- bind session cookie AAD for real
+- move local cluster lifecycle to cluster.go
+- warn that TEST_DATABASE_URL must be a throwaway cluster
+- add frontend workspace and shared config
+- run affected test groups on pull requests
+- add grouped test runner
+- initialize repository
+
