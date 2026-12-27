@@ -38,6 +38,7 @@ test("đã đăng nhập vào /login thì về /, vào / được", async () => 
   const [url, init] = fetchMock.mock.calls[0]!;
   expect(String(url)).toBe(`${BFF}/api/session`);
   expect(new Headers(init?.headers).get("cookie")).toBe("__Host-minibox_admin=old");
+  expect(init?.cache).toBe("no-store");
 });
 
 test("/activate luôn vào được dù đã đăng nhập hay chưa", async () => {
@@ -167,4 +168,8 @@ test("/robots.txt không qua proxy nên không bị chuyển về /login", () =>
   const matcher = new RegExp(`^${config.matcher[0]}$`);
   expect(matcher.test("/robots.txt")).toBe(false);
   expect(matcher.test("/")).toBe(true);
+});
+
+test("BFF trả lỗi thì bỏ qua state trong thân, không chuyển trang", async () => {
+  expect(await go("/", Response.json({ state: "anonymous" }, { status: 500 }))).toBeNull();
 });
