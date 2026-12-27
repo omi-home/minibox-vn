@@ -1,10 +1,10 @@
 "use client";
 import { DownloadSimpleIcon } from "@phosphor-icons/react";
 import { Alert, Button, Checkbox } from "@minibox/ui";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CopyButton } from "@/shared/CopyButton";
 import { messages } from "@/shared/messages";
+import { navigateFullPage } from "@/shared/navigate";
 
 const FILE_NAME = "minibox-ma-khoi-phuc.txt";
 
@@ -16,7 +16,6 @@ const FILE_NAME = "minibox-ma-khoi-phuc.txt";
  * @returns Danh sách mã và nút đi tiếp.
  */
 export const RecoveryCodes = ({ codes }: { codes: string[] }) => {
-  const router = useRouter();
   const [saved, setSaved] = useState(false);
   const text = codes.join("\n");
 
@@ -40,7 +39,7 @@ export const RecoveryCodes = ({ codes }: { codes: string[] }) => {
         </Button>
       </div>
       <Checkbox label={messages.auth.codesSaved} checked={saved} onCheckedChange={(v) => setSaved(v === true)} />
-      <Button className="w-full" disabled={!saved} onClick={() => router.replace("/")}>
+      <Button className="w-full" disabled={!saved} onClick={() => navigateFullPage("/")}>
         {messages.auth.enterAdmin}
       </Button>
     </>

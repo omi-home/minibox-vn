@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RecoveryCodes } from "./RecoveryCodes";
 
-const router = { replace: vi.fn(), refresh: vi.fn() };
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+const navigateFullPage = vi.fn<(href: string) => void>();
+vi.mock("@/shared/navigate", () => ({ navigateFullPage: (href: string) => navigateFullPage(href) }));
 
 const CODES = [
   "7KQ2-M9XD", "R4TN-8WPA", "C6HV-2JYE", "X9BF-5LRM", "3DSG-K7QU",
@@ -17,7 +17,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   writeText.mockReset();
-  router.replace.mockReset();
+  navigateFullPage.mockReset();
 });
 
 test("hiện đủ 10 mã theo đúng thứ tự", () => {
@@ -30,12 +30,13 @@ test("nút vào trang quản trị khóa tới khi tick Tôi đã lưu các mã 
   render(<RecoveryCodes codes={CODES} />);
   expect(enter().getAttribute("disabled")).not.toBeNull();
   fireEvent.click(enter());
-  expect(router.replace).not.toHaveBeenCalled();
+  expect(navigateFullPage).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Tôi đã lưu các mã này" }));
   expect(enter().getAttribute("disabled")).toBeNull();
   fireEvent.click(enter());
-  expect(router.replace).toHaveBeenCalledWith("/");
+  expect(navigateFullPage).toHaveBeenCalledTimes(1);
+  expect(navigateFullPage).toHaveBeenCalledWith("/");
 });
 
 test("tải về là file minibox-ma-khoi-phuc.txt chứa đủ 10 mã", () => {
