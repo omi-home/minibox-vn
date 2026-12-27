@@ -25,12 +25,8 @@ const fillAndSubmit = async (code = "123456") => {
 
 /** Lấy URL và thân JSON của lần gọi fetch đầu; client gọi bằng `Request` object. */
 const firstCall = async () => {
-  const [input, init] = fetchMock.mock.calls[0]!;
-  const req = input instanceof Request ? input : null;
-  const url = req ? new URL(req.url).pathname : String(input);
-  const method = init?.method ?? req?.method;
-  const bodyText = init?.body ? String(init.body) : req ? await req.clone().text() : "";
-  return { url, method, body: bodyText ? JSON.parse(bodyText) : undefined };
+  const req = fetchMock.mock.calls[0]![0] as Request;
+  return { url: new URL(req.url).pathname, method: req.method, body: await req.clone().json() };
 };
 
 test("gửi đúng { code } rồi về / khi xác minh đạt", async () => {
