@@ -33,12 +33,25 @@ async function goTests() {
   return 0;
 }
 
+/** scriptTests chạy test của nhóm scripts và báo lỗi khi không có test nào. */
+async function scriptTests() {
+  let out = "";
+  const code = await run(process.execPath, ["--test", "--test-reporter=tap", "scripts/tests/*.test.mjs"], {
+    cwd: root,
+    onStdout: (s) => {
+      out += s;
+      process.stdout.write(s);
+    },
+  });
+  if (code !== 0) return code;
+  const m = /^# tests (\d+)$/m.exec(out);
+  assertRan("scripts", m ? Number(m[1]) : 0);
+  return 0;
+}
+
 // Mỗi nhóm trả null khi chưa có mã nguồn, ngược lại trả mã thoát.
 const runners = {
-  scripts: () =>
-    existsSync(at("scripts", "tests"))
-      ? run(process.execPath, ["--test", "scripts/tests/*.test.mjs"], { cwd: root })
-      : null,
+  scripts: scriptTests,
   contracts: () =>
     existsSync(at("scripts", "contracts.mjs"))
       ? run(process.execPath, ["scripts/contracts.mjs"], { cwd: root })
