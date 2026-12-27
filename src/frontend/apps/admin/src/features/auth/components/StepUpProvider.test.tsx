@@ -113,6 +113,23 @@ test("mã sai: hộp thoại còn mở, hiện lỗi, send chưa chạy lại", 
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+test("mã sai không tính là đã xác thực: step_up_required về muộn vẫn chờ hộp thoại", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ code: "mfa_code_invalid" }, { status: 400 }));
+  const run = mount();
+  let answerLate!: (r: Result) => void;
+  const slow = vi.fn<() => Promise<Result>>().mockImplementationOnce(() => new Promise((resolve) => (answerLate = resolve)));
+  const slowPromise = run(slow);
+  void run(sender(stepUp()));
+  await screen.findByRole("dialog");
+  submitCode("000000");
+  await screen.findByText("Mã không đúng hoặc đã dùng. Hãy nhập mã khác.");
+
+  await act(async () => answerLate(stepUp()));
+  expect(slow).toHaveBeenCalledTimes(1);
+  closeDialog();
+  expect(await slowPromise).toBeUndefined();
+});
+
 test("đóng hộp thoại: undefined, send không chạy lại; thao tác sau mở hộp thoại mới", async () => {
   const run = mount();
   const send = sender(stepUp());

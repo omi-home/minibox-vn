@@ -81,3 +81,11 @@ test("mã khôi phục sai cũng hiện lỗi dưới ô khôi phục và không
   expect(await firstCall()).toEqual({ url: "/api/auth/mfa/verify", method: "POST", body: { code: "7KQ2-M9XD" } });
   expect(router.replace).not.toHaveBeenCalled();
 });
+
+test("mất mạng khi xác minh: hiện câu hệ thống gián đoạn, không chuyển trang", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+  render(<MfaForm />);
+  await fillAndSubmit();
+  expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
+  expect(router.replace).not.toHaveBeenCalled();
+});

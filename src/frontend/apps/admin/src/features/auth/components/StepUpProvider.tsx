@@ -2,9 +2,8 @@
 import { problemCode } from "@minibox/api-clients";
 import { Dialog, DialogContent } from "@minibox/ui";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
+import { verifyMfa } from "../use-cases/verifyMfa";
 import { CodeForm } from "./CodeForm";
-import { api } from "@/shared/api/client";
-import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 
 /** Hàm chạy một lệnh gọi API, xác thực lại và gửi lại một lần khi API đòi step-up. */
@@ -58,10 +57,9 @@ export const StepUpProvider = ({ children }: { children: ReactNode }) => {
             submitLabel={messages.auth.stepUpSubmit}
             onDone={() => finish(true)}
             send={async (code) => {
-              const { error, response } = await api().POST("/api/auth/mfa/verify", { body: { code } });
-              if (!response.ok) return errorText(error, response);
-              passes.current += 1;
-              return undefined;
+              const failure = await verifyMfa(code);
+              if (failure === undefined) passes.current += 1;
+              return failure;
             }}
           />
         </DialogContent>

@@ -1,8 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
+import { verifyMfa } from "../use-cases/verifyMfa";
 import { CodeForm } from "./CodeForm";
-import { api } from "@/shared/api/client";
-import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 
 /**
@@ -20,10 +19,7 @@ export const MfaForm = () => {
           router.replace("/");
           router.refresh();
         }}
-        send={async (code) => {
-          const { error, response } = await api().POST("/api/auth/mfa/verify", { body: { code } });
-          return response.ok ? undefined : errorText(error, response);
-        }}
+        send={verifyMfa}
       />
       <p className="text-center text-sm text-muted">{messages.auth.mfaLostHint}</p>
     </>

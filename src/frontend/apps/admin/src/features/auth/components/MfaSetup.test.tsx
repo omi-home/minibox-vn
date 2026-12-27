@@ -116,3 +116,13 @@ test("confirm mfa_already_enabled (đã bật ở tab khác) thì về /mfa", as
   await submit();
   await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/mfa"));
 });
+
+test("confirm mất mạng: câu hệ thống gián đoạn, vẫn ở bước 1", async () => {
+  fetchMock.mockResolvedValueOnce(enrolled()).mockRejectedValueOnce(new TypeError("offline"));
+  render(<MfaSetup />);
+  await submit();
+  expect(await screen.findByText("Hệ thống tạm thời gián đoạn. Thử lại sau ít phút.")).toBeTruthy();
+  expect(screen.getByRole("img", { name: QR_NAME })).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Mã khôi phục" })).toBeNull();
+  expect(router.replace).not.toHaveBeenCalled();
+});
