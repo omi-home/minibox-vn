@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GROUPS } from "./lib/groups.mjs";
 import { goLint } from "./lib/goLint.mjs";
+import { prepareGoCoverage } from "./lib/goCoverage.mjs";
 import { createGoTestReader } from "./lib/goTestOutput.mjs";
 import { run, assertRan } from "./lib/run.mjs";
 
@@ -20,8 +21,9 @@ async function goTests() {
   const cwd = at("src", "backend");
   if (!hasGo(cwd)) return null;
   if ((await goLint(cwd)) !== 0) return 1;
+  const profile = prepareGoCoverage(root);
   const reader = createGoTestReader((s) => process.stdout.write(s));
-  const code = await run("go", ["test", "-json", "./..."], {
+  const code = await run("go", ["test", "-json", `-coverprofile=${profile}`, "./..."], {
     cwd,
     onStdout: (s) => reader.push(s),
   });
