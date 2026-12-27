@@ -4,7 +4,7 @@ import { AdminShell, type ThemeMode, toast } from "@minibox/ui";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import { sectionsFor } from "./sections";
+import { sectionsFor } from "./Sections";
 import { messages } from "@/shared/messages";
 import { THEME_COOKIE } from "@/shared/theme";
 

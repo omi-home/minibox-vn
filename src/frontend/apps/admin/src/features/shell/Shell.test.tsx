@@ -1,7 +1,7 @@
 import { Toaster } from "@minibox/ui";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type Section, sections } from "./sections";
+import { type Section, sections } from "./Sections";
 import { Shell } from "./Shell";
 
 const router = { replace: vi.fn(), refresh: vi.fn(), push: vi.fn() };

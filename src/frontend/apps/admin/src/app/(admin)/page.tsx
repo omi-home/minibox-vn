@@ -2,7 +2,7 @@ import { CaretRightIcon } from "@phosphor-icons/react/ssr";
 import { Box, EmptyState, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { sectionsFor } from "@/features/shell/sections";
+import { sectionsFor } from "@/features/shell/Sections";
 import { getSession } from "@/shared/bff";
 import { messages } from "@/shared/messages";
 

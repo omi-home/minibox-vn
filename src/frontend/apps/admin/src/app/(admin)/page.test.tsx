@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useStepUp } from "@/features/auth/StepUpProvider";
 import { Forbidden } from "@/features/shell/Forbidden";
-import { type Section, sections } from "@/features/shell/sections";
+import { type Section, sections } from "@/features/shell/Sections";
 import type { Session } from "@/shared/bff";
 import AdminLayout from "./layout";
 import HomePage from "./page";

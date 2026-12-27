@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { can } from "@/shared/access";
 import type { SessionUser } from "@/shared/bff";
-import { type Section, sections, sectionsFor } from "./sections";
+import { type Section, sections, sectionsFor } from "./Sections";
 
 const fake: Section[] = [
   { href: "/staff", label: "Nhân viên", description: "a", permission: "identity.staff.read", icon: null },
