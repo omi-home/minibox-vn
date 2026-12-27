@@ -99,6 +99,9 @@ export const messages = {
     downloadCodes: "Tải về",
     codesSaved: "Tôi đã lưu các mã này",
     enterAdmin: "Vào trang quản trị",
+    stepUpTitle: "Xác thực lại",
+    stepUpDescription: "Thao tác này cần xác thực trong 5 phút gần nhất. Xong, hệ thống làm tiếp việc bạn đang dở.",
+    stepUpSubmit: "Xác thực và tiếp tục",
   },
   copy: {
     copied: "Đã chép",
