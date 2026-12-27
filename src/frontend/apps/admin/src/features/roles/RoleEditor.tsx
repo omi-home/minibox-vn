@@ -70,7 +70,7 @@ export const RoleEditor = ({ role, canEdit }: { role: RoleDetail; canEdit: boole
       const body = { version: role.version, permissions: draft };
       const result = await stepUp(() => api().PUT("/api/roles/{code}/permissions", { params: { path: { code: role.code } }, body }));
       if (!result) return;
-      if (result.error) {
+      if (!result.response.ok) {
         if (problemCode(result.error) === "conflict") setConflict(true);
         else toast({ tone: "danger", title: errorText(result.error, result.response) });
         return;

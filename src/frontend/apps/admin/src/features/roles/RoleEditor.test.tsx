@@ -236,3 +236,14 @@ test.each([
   expect(screen.queryByRole("button", { name: "Lưu quyền" })).toBeNull();
   expect(screen.queryByText("Chủ shop luôn có mọi quyền") !== null).toBe(value.code === "owner");
 });
+
+test("502 thân rỗng: báo lỗi chung, không báo đã lưu, không tải lại, giữ thay đổi", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { "Content-Length": "0" } }));
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." }));
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(router.refresh).not.toHaveBeenCalled();
+  expect(bar()).toBe("Chưa lưu: thêm 1 quyền. Ảnh hưởng 2 người.");
+});

@@ -181,3 +181,14 @@ test("bấm lưu lần hai khi lần đầu đang chờ: không gửi thêm lệ
   finish(ok());
   await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
 });
+
+test("502 thân rỗng: toast lỗi, không báo đã lưu, sheet vẫn mở, không tải lại", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { "Content-Length": "0" } }));
+  mount();
+  open();
+  save();
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." }));
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(sheet()).toBeTruthy();
+  expect(router.refresh).not.toHaveBeenCalled();
+});

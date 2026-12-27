@@ -55,7 +55,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
     try {
       const result = await stepUp(send);
       if (!result) return undefined;
-      if (result.error) {
+      if (!result.response.ok) {
         toast({ tone: "danger", title: errorText(result.error, result.response) });
         return undefined;
       }

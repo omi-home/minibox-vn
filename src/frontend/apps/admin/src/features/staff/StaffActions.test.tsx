@@ -182,3 +182,13 @@ test("mở khóa bị dừng vì đóng hộp thoại xác thực: nhả trạng
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
 });
+
+test("502 thân rỗng: toast lỗi, không báo đã khóa, không tải lại", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { "Content-Length": "0" } }));
+  mount("active");
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." }));
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(router.refresh).not.toHaveBeenCalled();
+});

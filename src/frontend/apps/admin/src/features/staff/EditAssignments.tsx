@@ -62,7 +62,7 @@ export const EditAssignments = ({ staff, roles }: { staff: StaffProfile; roles: 
       const body = { version: staff.version, assignments: fromDrafts(drafts) };
       const result = await stepUp(() => api().PUT("/api/staff/{id}/assignments", { params: { path: { id: staff.id } }, body }));
       if (!result) return;
-      if (result.error) {
+      if (!result.response.ok) {
         const code = problemCode(result.error);
         if (code === "last_owner" || code === "conflict") setAlert(code);
         else toast({ tone: "danger", title: errorText(result.error, result.response) });
