@@ -189,6 +189,20 @@ export const messages = {
     account: "Tài khoản",
     mfa: "Xác thực hai lớp",
   },
+  staffActions: {
+    lock: "Khóa tài khoản",
+    lockTitle: (name: string) => `Khóa tài khoản ${name}?`,
+    lockDescription: "Người này bị đăng xuất khỏi mọi thiết bị và không đăng nhập lại được cho tới khi bạn mở khóa.",
+    locked: (name: string) => `Đã khóa ${name}`,
+    unlock: "Mở khóa tài khoản",
+    unlocked: (name: string) => `Đã mở khóa ${name}`,
+    reissue: "Cấp lại link kích hoạt",
+    reissueTitle: (name: string) => `Cấp link mới cho ${name}?`,
+    reissuePending: "Link cũ sẽ hết hiệu lực ngay.",
+    reissueActive: "Người này bị đăng xuất khỏi mọi thiết bị, phải đặt lại mật khẩu và xác thực hai lớp.",
+    reissueConfirm: "Cấp link mới",
+    lastOwner: "Đây là chủ shop duy nhất đang hoạt động nên không khóa hoặc gỡ vai trò được. Giao vai trò Chủ shop cho người khác trước.",
+  },
   audit: {
     actions: {
       login: "Đăng nhập",

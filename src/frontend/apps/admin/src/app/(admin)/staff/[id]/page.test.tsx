@@ -1,10 +1,12 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StepUpProvider } from "@/features/auth/StepUpProvider";
 import StaffDetailPage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init: unknown) => Promise<unknown> }));
 vi.mock("@/shared/bff", () => ({ getSession: async () => state.session, bff: async () => ({ GET: state.get }) }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
   redirect: (to: string) => {
     throw new Error(`redirect ${to}`);
   },
@@ -34,6 +36,7 @@ afterEach(() => {
 
 const read = "identity.staff.read";
 const audit = "identity.audit.read";
+const manage = "identity.staff.manage";
 const signedIn = (permissions: string[]) => ({ state: "signed_in", user: { permissions } });
 const page = () => StaffDetailPage({ params: Promise.resolve({ id: "id-anh" }) });
 const staffCall = ["/api/staff/{id}", { params: { path: { id: "id-anh" } } }];
@@ -86,4 +89,14 @@ test("BFF lỗi khi đọc nhật ký: ném lỗi", async () => {
   state.session = signedIn([read, audit]);
   auditResult = failed(502);
   await expect(page()).rejects.toThrow("bff-admin trả 502");
+});
+
+test("có identity.staff.manage: hiện thao tác tài khoản; thiếu thì ẩn", async () => {
+  state.session = signedIn([read, audit, manage]);
+  render(<StepUpProvider>{await page()}</StepUpProvider>);
+  expect(screen.getByRole("button", { name: "Khóa tài khoản" })).toBeTruthy();
+  cleanup();
+  state.session = signedIn([read, audit]);
+  render(<StepUpProvider>{await page()}</StepUpProvider>);
+  expect(screen.queryByRole("button", { name: "Khóa tài khoản" })).toBeNull();
 });
