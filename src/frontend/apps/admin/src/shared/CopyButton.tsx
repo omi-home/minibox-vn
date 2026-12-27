@@ -4,36 +4,38 @@ import { Button } from "@minibox/ui";
 import { useEffect, useState } from "react";
 import { messages } from "@/shared/messages";
 
-type CopyState = "idle" | "copied" | "failed";
+type CopyResult = { status: "copied" | "failed" };
 
 /**
- * Chép `text` vào clipboard; kết quả hiện trên nút rồi trở về nhãn cũ sau 2,5 giây.
+ * Chép `text` vào clipboard; kết quả hiện trên nút rồi trở về nhãn cũ sau 2,5 giây kể từ lần bấm gần nhất.
  *
  * @param props - `text`: nội dung cần chép; `label`: nhãn khi chưa bấm.
  * @returns Nút chép.
  */
 export const CopyButton = ({ text, label }: { text: string; label: string }) => {
-  const [state, setState] = useState<CopyState>("idle");
+  const [result, setResult] = useState<CopyResult>();
 
   useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 2500);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(undefined), 2500);
     return () => clearTimeout(timer);
-  }, [state]);
+  }, [result]);
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setState("copied");
+      setResult({ status: "copied" });
     } catch {
-      setState("failed");
+      setResult({ status: "failed" });
     }
   };
 
+  const shown = result?.status === "copied" ? messages.copy.copied : result?.status === "failed" ? messages.copy.copyFailed : label;
+
   return (
     <Button variant="secondary" onClick={() => void copy()}>
-      {state === "copied" ? <CheckCircleIcon aria-hidden /> : <CopyIcon aria-hidden />}
-      {state === "copied" ? messages.copy.copied : state === "failed" ? messages.copy.copyFailed : label}
+      {result?.status === "copied" ? <CheckCircleIcon aria-hidden /> : <CopyIcon aria-hidden />}
+      <span aria-live="polite">{shown}</span>
     </Button>
   );
 };
