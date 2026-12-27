@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/components/Forbidden";
 import { StaffList } from "@/features/staff/components/StaffList";
+import { listStaff } from "@/features/staff/use-cases/listStaff";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 
 /**
@@ -15,11 +15,10 @@ const StaffPage = async () => {
   const session = await getSession();
   if (session.state !== "signed_in") redirect("/login");
   if (!can(session.user, "identity.staff.read")) return <Forbidden />;
-  const { data, response } = await (await bff()).GET("/api/staff");
-  if (!data) throw new Error(`bff-admin trả ${response.status}`);
-  const names = new Map(data.items.flatMap((s) => s.assignments.map((a) => [a.roleCode, a.roleName] as const)));
+  const staff = await listStaff();
+  const names = new Map(staff.flatMap((s) => s.assignments.map((a) => [a.roleCode, a.roleName] as const)));
   const roles = [...names].map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name, "vi"));
-  return <StaffList staff={data.items} roles={roles} canCreate={can(session.user, "identity.staff.manage")} />;
+  return <StaffList staff={staff} roles={roles} canCreate={can(session.user, "identity.staff.manage")} />;
 };
 
 export default StaffPage;

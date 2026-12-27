@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/components/Forbidden";
 import { RoleList } from "@/features/roles/components/RoleList";
+import { listRoles } from "@/features/roles/use-cases/listRoles";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 
 /**
@@ -15,9 +15,7 @@ const RolesPage = async () => {
   const session = await getSession();
   if (session.state !== "signed_in") redirect("/login");
   if (!can(session.user, "identity.role.read")) return <Forbidden />;
-  const { data, response } = await (await bff()).GET("/api/roles");
-  if (!data) throw new Error(`bff-admin trả ${response.status}`);
-  return <RoleList roles={data.items} />;
+  return <RoleList roles={await listRoles()} />;
 };
 
 export default RolesPage;

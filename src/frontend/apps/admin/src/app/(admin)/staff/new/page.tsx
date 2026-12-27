@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/components/Forbidden";
+import { listRoles } from "@/features/roles/use-cases/listRoles";
 import { PageLeaf } from "@/features/shell/components/PageLeaf";
 import { StaffForm } from "@/features/staff/components/StaffForm";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 import { messages } from "@/shared/model/messages";
 
@@ -21,9 +21,7 @@ const NewStaffPage = async () => {
   const canAssign = can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read");
   let roles: { code: string; name: string }[] = [];
   if (canAssign) {
-    const { data, response } = await (await bff()).GET("/api/roles");
-    if (!data) throw new Error(`bff-admin trả ${response.status}`);
-    roles = data.items.map(({ code, name }) => ({ code, name }));
+    roles = (await listRoles()).map(({ code, name }) => ({ code, name }));
   }
   return (
     <>

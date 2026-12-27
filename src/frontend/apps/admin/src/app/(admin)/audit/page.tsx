@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { AuditLog, type AuditFilter } from "@/features/audit/components/AuditLog";
+import { listAudit } from "@/features/audit/use-cases/listAudit";
 import { Forbidden } from "@/features/shell/components/Forbidden";
+import { listStaff } from "@/features/staff/use-cases/listStaff";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 
 type Search = Record<string, string | string[] | undefined>;
@@ -47,14 +48,11 @@ const AuditPage = async ({ searchParams }: { searchParams: Promise<Search> }) =>
   const canReadStaff = can(session.user, "identity.staff.read");
   const filter = filterFrom(await searchParams);
   if (!canReadStaff) filter.actorId = undefined;
-  const client = await bff();
   const { page, action, actorId, from, to } = filter;
   const query = { page, action, actorId, from: from && vietnamMidnight(from), to: to && vietnamMidnight(to, 1) };
-  const [audit, staff] = await Promise.all([client.GET("/api/audit", { params: { query } }), canReadStaff ? client.GET("/api/staff") : undefined]);
-  if (!audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
-  if (staff && !staff.data) throw new Error(`bff-admin trả ${staff.response.status}`);
-  const people = staff?.data?.items.map(({ id, displayName, email }) => ({ id, displayName, email }));
-  return <AuditLog page={audit.data} people={people} filter={filter} />;
+  const [audit, staff] = await Promise.all([listAudit(query), canReadStaff ? listStaff() : undefined]);
+  const people = staff?.map(({ id, displayName, email }) => ({ id, displayName, email }));
+  return <AuditLog page={audit} people={people} filter={filter} />;
 };
 
 export default AuditPage;

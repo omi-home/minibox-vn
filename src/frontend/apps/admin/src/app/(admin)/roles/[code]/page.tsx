@@ -2,10 +2,10 @@ import { Button, EmptyState } from "@minibox/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RoleEditor } from "@/features/roles/components/RoleEditor";
+import { readRole } from "@/features/roles/use-cases/readRole";
 import { Forbidden } from "@/features/shell/components/Forbidden";
 import { PageLeaf } from "@/features/shell/components/PageLeaf";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 import { messages } from "@/shared/model/messages";
 
@@ -22,9 +22,8 @@ const RolePage = async ({ params }: { params: Promise<{ code: string }> }) => {
   if (session.state !== "signed_in") redirect("/login");
   if (!can(session.user, "identity.role.read")) return <Forbidden />;
   const { code } = await params;
-  const { data, response } = await (await bff()).GET("/api/roles/{code}", { params: { path: { code } } });
-  // 400: mã trong URL sai mẫu, bị bộ kiểm hợp đồng chặn.
-  if (response.status === 404 || response.status === 400) {
+  const role = await readRole(code);
+  if (!role) {
     return (
       <div className="flex w-full flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
         <EmptyState
@@ -38,12 +37,11 @@ const RolePage = async ({ params }: { params: Promise<{ code: string }> }) => {
       </div>
     );
   }
-  if (!data) throw new Error(`bff-admin trả ${response.status}`);
   // key theo version: dữ liệu mới thì bỏ bản nháp và câu báo cũ.
   return (
     <>
-      <PageLeaf label={data.name} />
-      <RoleEditor key={`${data.code}:${data.version}`} role={data} canEdit={can(session.user, "identity.role.manage")} />
+      <PageLeaf label={role.name} />
+      <RoleEditor key={`${role.code}:${role.version}`} role={role} canEdit={can(session.user, "identity.role.manage")} />
     </>
   );
 };

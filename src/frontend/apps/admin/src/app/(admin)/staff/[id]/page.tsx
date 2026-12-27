@@ -1,11 +1,13 @@
 import { redirect } from "next/navigation";
+import { listAudit } from "@/features/audit/use-cases/listAudit";
+import { listRoles } from "@/features/roles/use-cases/listRoles";
 import { Forbidden } from "@/features/shell/components/Forbidden";
 import { PageLeaf } from "@/features/shell/components/PageLeaf";
 import { EditAssignments } from "@/features/staff/components/EditAssignments";
 import { StaffActions } from "@/features/staff/components/StaffActions";
 import { StaffDetail } from "@/features/staff/components/StaffDetail";
+import { readStaff } from "@/features/staff/use-cases/readStaff";
 import { can } from "@/shared/model/access";
-import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";
 
 /**
@@ -21,24 +23,19 @@ const StaffDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   if (session.state !== "signed_in") redirect("/login");
   if (!can(session.user, "identity.staff.read")) return <Forbidden />;
   const { id } = await params;
-  const client = await bff();
-  const staff = await client.GET("/api/staff/{id}", { params: { path: { id } } });
-  // 400: id trong URL không phải UUID, bị bộ kiểm hợp đồng chặn.
-  if (staff.response.status === 404 || staff.response.status === 400) return <StaffDetail />;
-  if (!staff.data) throw new Error(`bff-admin trả ${staff.response.status}`);
-  const actions = can(session.user, "identity.staff.manage") ? <StaffActions staff={staff.data} /> : undefined;
+  const staff = await readStaff(id);
+  if (!staff) return <StaffDetail />;
+  const actions = can(session.user, "identity.staff.manage") ? <StaffActions staff={staff} /> : undefined;
   // Hai lời gọi này không phụ thuộc nhau; mỗi lời gọi chỉ chạy khi có quyền của nó.
   const [roles, audit] = await Promise.all([
-    can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read") ? client.GET("/api/roles") : undefined,
-    can(session.user, "identity.audit.read") ? client.GET("/api/audit", { params: { query: { subjectId: id } } }) : undefined,
+    can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read") ? listRoles() : undefined,
+    can(session.user, "identity.audit.read") ? listAudit({ subjectId: id }) : undefined,
   ]);
-  if (roles && !roles.data) throw new Error(`bff-admin trả ${roles.response.status}`);
-  if (audit && !audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
-  const rolesAction = roles?.data ? <EditAssignments staff={staff.data} roles={roles.data.items} /> : undefined;
+  const rolesAction = roles ? <EditAssignments staff={staff} roles={roles} /> : undefined;
   return (
     <>
-      <PageLeaf label={staff.data.displayName} />
-      <StaffDetail staff={staff.data} activity={audit?.data?.items} rolesAction={rolesAction}>
+      <PageLeaf label={staff.displayName} />
+      <StaffDetail staff={staff} activity={audit?.items} rolesAction={rolesAction}>
         {actions}
       </StaffDetail>
     </>
