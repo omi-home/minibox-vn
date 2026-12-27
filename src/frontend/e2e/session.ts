@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { totp } from "./totp";
 
@@ -14,6 +15,9 @@ export const EMAIL = process.env.E2E_EMAIL ?? "chu@minibox.vn";
 
 /** Mật khẩu đặt lúc kích hoạt. */
 export const PASSWORD = process.env.E2E_PASSWORD ?? "";
+
+/** Các cỡ màn hình phải kiểm tra không cuộn ngang. */
+export const VIEWPORTS = [360, 768, 1280, 1920] as const;
 
 /** Trạng thái của tài khoản dùng chung trong một lần chạy. */
 type Account = { activated: boolean; recoveryCodes?: string[] };
@@ -37,6 +41,19 @@ function save(account: Account): void {
 }
 
 /**
+ * Mở link kích hoạt và đặt mật khẩu; xong thì đang ở `/login?activated=1`.
+ * @param page - Trang trình duyệt chưa đăng nhập.
+ * @param url - Link kích hoạt.
+ */
+export async function activate(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await page.getByLabel(/Mật khẩu mới/).fill(PASSWORD);
+  await page.getByLabel(/Nhập lại mật khẩu/).fill(PASSWORD);
+  await page.getByRole("button", { name: "Đặt mật khẩu" }).click();
+  await expect(page).toHaveURL(/\/login\?activated=1$/);
+}
+
+/**
  * Mở link kích hoạt thật và đặt mật khẩu, đúng một lần cho cả lần chạy.
  * @param page - Trang trình duyệt.
  */
@@ -44,39 +61,54 @@ export async function ensureActivated(page: Page): Promise<void> {
   if (load().activated) return;
   expect(ACTIVATION_URL, "thiếu E2E_ACTIVATION_URL: chạy qua `node scripts/e2e.mjs`").toMatch(/^https?:\/\//);
   expect(PASSWORD.length).toBeGreaterThanOrEqual(10);
-  await page.goto(ACTIVATION_URL);
-  await page.getByLabel(/Mật khẩu mới/).fill(PASSWORD);
-  await page.getByLabel(/Nhập lại mật khẩu/).fill(PASSWORD);
-  await page.getByRole("button", { name: "Đặt mật khẩu" }).click();
-  await expect(page).toHaveURL(/\/login\?activated=1$/);
+  await activate(page, ACTIVATION_URL);
   await expect(page.getByText("Đã đặt mật khẩu. Hãy đăng nhập.")).toBeVisible();
   save({ activated: true });
 }
 
 /**
- * Gửi email và mật khẩu ở `/login`; xong thì đang ở bước MFA (`/mfa/setup` lần đầu, sau đó `/mfa`).
+ * Gửi email và mật khẩu ở `/login`, không chờ kết quả (dùng khi có thể bị từ chối).
  * @param page - Trang trình duyệt chưa đăng nhập.
+ * @param email - Email đăng nhập, mặc định tài khoản dùng chung.
  */
-export async function enterPassword(page: Page): Promise<void> {
+export async function submitPassword(page: Page, email: string = EMAIL): Promise<void> {
   await page.goto("/login");
-  await page.getByLabel(/Email/).fill(EMAIL);
+  await page.getByLabel(/Email/).fill(email);
   await page.getByLabel(/Mật khẩu/).fill(PASSWORD);
   await page.getByRole("button", { name: "Đăng nhập" }).click();
+}
+
+/**
+ * {@link submitPassword} thành công; xong thì đang ở bước MFA (`/mfa/setup` lần đầu, sau đó `/mfa`).
+ * @param page - Trang trình duyệt chưa đăng nhập.
+ * @param email - Email đăng nhập, mặc định tài khoản dùng chung.
+ */
+export async function enterPassword(page: Page, email?: string): Promise<void> {
+  await submitPassword(page, email);
   await expect(page).toHaveURL(/\/mfa(\/setup)?$/);
 }
 
 /**
- * Ở `/mfa/setup`: lấy khóa, gửi mã TOTP đầu tiên và giữ lại mã khôi phục. Xong thì đang ở màn mã khôi phục.
+ * Ở `/mfa/setup`: lấy khóa và gửi mã TOTP đầu tiên. Xong thì đang ở màn mã khôi phục.
  * @param page - Trang trình duyệt đang ở `/mfa/setup`.
+ * @returns 10 mã khôi phục.
  */
-export async function setUpMfa(page: Page): Promise<void> {
+export async function setUpMfa(page: Page): Promise<string[]> {
   await page.getByText("Không quét được? Nhập khóa bằng tay").click();
   const secret = (await page.locator("details code").textContent()) ?? "";
   await page.getByRole("textbox", { name: /Mã xác thực/ }).fill(totp(secret));
   await page.getByRole("button", { name: "Bật xác thực hai lớp" }).click();
   const codes = page.getByRole("list", { name: "Mã khôi phục" }).getByRole("listitem");
   await expect(codes).toHaveCount(10);
-  save({ activated: true, recoveryCodes: await codes.allTextContents() });
+  return codes.allTextContents();
+}
+
+/**
+ * {@link setUpMfa} cho tài khoản dùng chung: giữ lại mã khôi phục cho các lần đăng nhập sau.
+ * @param page - Trang trình duyệt đang ở `/mfa/setup`.
+ */
+export async function setUpOwnerMfa(page: Page): Promise<void> {
+  save({ activated: true, recoveryCodes: await setUpMfa(page) });
 }
 
 /**
@@ -133,7 +165,58 @@ export async function signIn(page: Page): Promise<void> {
     await submitRecoveryCode(page, takeRecoveryCode());
     await expectHome(page);
   } else {
-    await setUpMfa(page);
+    await setUpOwnerMfa(page);
     await enterAdmin(page);
   }
+}
+
+/**
+ * Đăng xuất qua menu tài khoản, về `/login`.
+ * @param page - Trang trình duyệt đã đăng nhập.
+ */
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Tài khoản / }).click();
+  await page.getByRole("menuitem", { name: "Đăng xuất" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+}
+
+/**
+ * Trang hiện tại không cuộn ngang và không có lỗi axe `serious`/`critical`.
+ * @param page - Trang trình duyệt.
+ */
+export async function expectClean(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow, `cuộn ngang ${overflow}px`).toBeLessThanOrEqual(0);
+
+  const results = await new AxeBuilder({ page }).analyze();
+  const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => `${v.id} (${v.impact}): ${v.help}`)).toEqual([]);
+}
+
+/**
+ * {@link expectClean} ở cả bốn cỡ, rồi trả về cỡ ban đầu. Đổi cỡ tại chỗ để giữ bước MFA đang đứng.
+ * @param page - Trang trình duyệt.
+ */
+export async function expectCleanAtEveryWidth(page: Page): Promise<void> {
+  const original = page.viewportSize();
+  for (const width of VIEWPORTS) {
+    await test.step(`${new URL(page.url()).pathname} ở ${width}px`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      await expectClean(page);
+    });
+  }
+  if (original) await page.setViewportSize(original);
+}
+
+/**
+ * Gọi GET một API từ trong trang để trình duyệt tự gửi cookie phiên.
+ * @param page - Trang trình duyệt đã qua bước mật khẩu.
+ * @param path - Đường dẫn API.
+ * @returns Mã HTTP và `code` của Problem (`undefined` khi thành công).
+ */
+export async function getApi(page: Page, path: string): Promise<{ status: number; code?: string }> {
+  return page.evaluate(async (url) => {
+    const res = await fetch(url);
+    return { status: res.status, code: ((await res.json()) as { code?: string }).code };
+  }, path);
 }

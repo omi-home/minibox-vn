@@ -1,4 +1,3 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
   ACTIVATION_URL,
@@ -6,12 +5,17 @@ import {
   ensureActivated,
   enterAdmin,
   enterPassword,
+  expectClean,
+  expectCleanAtEveryWidth,
   expectHome,
+  getApi,
   PASSWORD,
-  setUpMfa,
+  setUpOwnerMfa,
   signIn,
+  signOut,
   submitRecoveryCode,
   takeRecoveryCode,
+  VIEWPORTS,
 } from "./session";
 
 /**
@@ -26,9 +30,6 @@ import {
 
 /** Tên hiển thị mặc định của chủ shop: phần trước `@` của email (identity --create-owner không truyền --name). */
 const DISPLAY_NAME = EMAIL.split("@")[0] ?? "";
-
-/** Các cỡ màn hình phải kiểm tra không cuộn ngang. */
-const VIEWPORTS = [360, 768, 1280, 1920] as const;
 
 /**
  * Theo dõi body của mọi response ngay khi về (đợi tới cuối test thì body của trang đã rời đi không đọc được nữa).
@@ -50,34 +51,6 @@ function watchJwtLeaks(page: Page): () => Promise<string[]> {
 }
 
 /**
- * Trang hiện tại không cuộn ngang và không có lỗi axe `serious`/`critical`.
- * @param page - Trang trình duyệt.
- */
-async function expectClean(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow, `cuộn ngang ${overflow}px`).toBeLessThanOrEqual(0);
-
-  const results = await new AxeBuilder({ page }).analyze();
-  const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(serious.map((v) => `${v.id} (${v.impact}): ${v.help}`)).toEqual([]);
-}
-
-/**
- * {@link expectClean} ở cả bốn cỡ, rồi trả về cỡ ban đầu. Đổi cỡ tại chỗ để giữ bước MFA đang đứng.
- * @param page - Trang trình duyệt.
- */
-async function expectCleanAtEveryWidth(page: Page): Promise<void> {
-  const original = page.viewportSize();
-  for (const width of VIEWPORTS) {
-    await test.step(`${new URL(page.url()).pathname} ở ${width}px`, async () => {
-      await page.setViewportSize({ width, height: 900 });
-      await expectClean(page);
-    });
-  }
-  if (original) await page.setViewportSize(original);
-}
-
-/**
  * Đang ở bước MFA: mở `/staff` bị đưa về bước đó, gọi thẳng `/api/staff` bị 403.
  * @param page - Trang trình duyệt.
  * @param step - Đường dẫn của bước MFA đang đứng.
@@ -85,22 +58,8 @@ async function expectCleanAtEveryWidth(page: Page): Promise<void> {
 async function expectHeldAtMfa(page: Page, step: "/mfa" | "/mfa/setup"): Promise<void> {
   await page.goto("/staff");
   await expect(page).toHaveURL((url) => url.pathname === step);
-  // fetch trong trang để trình duyệt tự gửi cookie phiên.
-  const staff = await page.evaluate(async () => {
-    const res = await fetch("/api/staff");
-    return { status: res.status, code: ((await res.json()) as { code?: string }).code };
-  });
+  const staff = await getApi(page, "/api/staff");
   expect(staff).toEqual({ status: 403, code: "mfa_required" });
-}
-
-/**
- * Đăng xuất qua menu tài khoản, về `/login`.
- * @param page - Trang trình duyệt đã đăng nhập.
- */
-async function signOut(page: Page): Promise<void> {
-  await page.getByRole("button", { name: /Tài khoản/ }).click();
-  await page.getByRole("menuitem", { name: "Đăng xuất" }).click();
-  await expect(page).toHaveURL(/\/login$/);
 }
 
 test.describe("admin auth", () => {
@@ -122,7 +81,7 @@ test.describe("admin auth", () => {
     await expect(page.getByRole("img", { name: /Mã QR/ })).toBeVisible();
     await expectCleanAtEveryWidth(page);
 
-    await setUpMfa(page);
+    await setUpOwnerMfa(page);
     await expectCleanAtEveryWidth(page);
     await enterAdmin(page);
     await expect(page.getByRole("heading", { level: 1 })).toContainText(`Xin chào, ${DISPLAY_NAME}`);

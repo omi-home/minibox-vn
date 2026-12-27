@@ -1,15 +1,24 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { EMAIL, enterAdmin, expectHome, PASSWORD, signIn, submitRecoveryCode } from "./session";
-import { totp } from "./totp";
+import {
+  activate,
+  EMAIL,
+  enterAdmin,
+  enterPassword,
+  expectCleanAtEveryWidth,
+  expectHome,
+  getApi,
+  setUpMfa,
+  signIn,
+  signOut,
+  submitPassword,
+  submitRecoveryCode,
+} from "./session";
 
 /**
  * E2E quản trị nhân viên: tạo nhân viên kho → mở link ở trình duyệt khác → bật MFA → chưa có mục quản trị,
  * `/api/staff` → 403 → chủ shop thêm quyền xem nhật ký cho vai trò kho → đăng nhập lại thì thấy mục Nhật ký
  * (người chỉ được giao kho `kho-hn` thì không) → khóa nhân viên thì đăng nhập bị từ chối → nhật ký có đủ các việc
  * trên kèm trước và sau; các trang mới không cuộn ngang ở bốn cỡ màn hình và không lỗi axe nghiêm trọng.
- *
- * `setUpMfa` của `session.ts` ghi mã khôi phục vào file của chủ shop, nên nhân viên bật MFA bằng bước riêng ở đây.
  */
 
 /** Tên hiển thị của chủ shop: phần trước `@` của email. */
@@ -23,26 +32,6 @@ const ANH = { name: "Trần Thị Ánh", email: "anh.tran@minibox.vn" };
 
 /** Nhân viên kho chỉ ở `kho-hn`: quyền của vai trò không lên toàn hệ thống. */
 const DUC = { name: "Đỗ Văn Đức", email: "duc.do@minibox.vn", warehouse: "kho-hn" };
-
-/** Các cỡ màn hình phải kiểm tra không cuộn ngang. */
-const VIEWPORTS = [360, 768, 1280, 1920] as const;
-
-/**
- * Trang hiện tại không cuộn ngang và không có lỗi axe `serious`/`critical` ở cả bốn cỡ.
- * @param page - Trang trình duyệt.
- */
-async function expectCleanAtEveryWidth(page: Page): Promise<void> {
-  for (const width of VIEWPORTS) {
-    await test.step(`${new URL(page.url()).pathname} ở ${width}px`, async () => {
-      await page.setViewportSize({ width, height: 900 });
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      expect(overflow, `cuộn ngang ${overflow}px`).toBeLessThanOrEqual(0);
-      const results = await new AxeBuilder({ page }).analyze();
-      const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-      expect(serious.map((v) => `${v.id} (${v.impact}): ${v.help}`)).toEqual([]);
-    });
-  }
-}
 
 /**
  * Chủ shop tạo một nhân viên kho rồi đóng hộp thoại link.
@@ -69,18 +58,6 @@ async function createStaff(page: Page, staff: { name: string; email: string; war
 }
 
 /**
- * Gửi email và mật khẩu ở `/login`.
- * @param page - Trang chưa đăng nhập.
- * @param email - Email đăng nhập.
- */
-async function submitPassword(page: Page, email: string): Promise<void> {
-  await page.goto("/login");
-  await page.getByLabel(/Email/).fill(email);
-  await page.getByLabel(/Mật khẩu/).fill(PASSWORD);
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
-}
-
-/**
  * Nhân viên mở link kích hoạt, đặt mật khẩu, đăng nhập và bật MFA tới trang chủ.
  * @param page - Trang ở trình duyệt riêng của nhân viên.
  * @param email - Email của nhân viên.
@@ -88,21 +65,10 @@ async function submitPassword(page: Page, email: string): Promise<void> {
  * @returns Mã khôi phục của nhân viên.
  */
 async function onboard(page: Page, email: string, link: string): Promise<string[]> {
-  await page.goto(link);
-  await page.getByLabel(/Mật khẩu mới/).fill(PASSWORD);
-  await page.getByLabel(/Nhập lại mật khẩu/).fill(PASSWORD);
-  await page.getByRole("button", { name: "Đặt mật khẩu" }).click();
-  await expect(page).toHaveURL(/\/login\?activated=1$/);
-
-  await submitPassword(page, email);
+  await activate(page, link);
+  await enterPassword(page, email);
   await expect(page).toHaveURL(/\/mfa\/setup$/);
-  await page.getByText("Không quét được? Nhập khóa bằng tay").click();
-  const secret = (await page.locator("details code").textContent()) ?? "";
-  await page.getByRole("textbox", { name: /Mã xác thực/ }).fill(totp(secret));
-  await page.getByRole("button", { name: "Bật xác thực hai lớp" }).click();
-  const items = page.getByRole("list", { name: "Mã khôi phục" }).getByRole("listitem");
-  await expect(items).toHaveCount(10);
-  const codes = await items.allTextContents();
+  const codes = await setUpMfa(page);
   await enterAdmin(page);
   return codes;
 }
@@ -114,26 +80,11 @@ async function onboard(page: Page, email: string, link: string): Promise<string[
  * @param code - Mã khôi phục chưa dùng.
  */
 async function signInAgain(page: Page, email: string, code: string | undefined): Promise<void> {
-  await page.getByRole("button", { name: /^Tài khoản / }).click();
-  await page.getByRole("menuitem", { name: "Đăng xuất" }).click();
-  await expect(page).toHaveURL(/\/login$/);
-  await submitPassword(page, email);
+  await signOut(page);
+  await enterPassword(page, email);
   await expect(page).toHaveURL(/\/mfa$/);
   await submitRecoveryCode(page, code ?? "");
   await expectHome(page);
-}
-
-/**
- * Gọi GET một API từ trong trang để trình duyệt tự gửi cookie phiên.
- * @param page - Trang đã đăng nhập.
- * @param path - Đường dẫn API.
- * @returns Mã HTTP và `code` của Problem (`undefined` khi thành công).
- */
-async function getApi(page: Page, path: string): Promise<{ status: number; code?: string }> {
-  return page.evaluate(async (url) => {
-    const res = await fetch(url);
-    return { status: res.status, code: ((await res.json()) as { code?: string }).code };
-  }, path);
 }
 
 /**
