@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"minibox/bff/admin/internal/clients/identity"
@@ -293,4 +294,382 @@ func TestRefresherDrainsNon200Body(t *testing.T) {
 			}
 		})
 	}
+}
+
+// useResult là kết quả một lần gọi Use hoặc Ensure chạy trong goroutine riêng.
+type useResult struct {
+	data    Data
+	changed bool
+	err     error
+	done    bool
+}
+
+// command là lệnh giả của Use: ghi phiên nhận được, chờ release (nil thì không chờ) rồi trả pair, err.
+type command struct {
+	got     []Data
+	release chan struct{}
+	pair    *Data
+	err     error
+}
+
+func (c *command) call(_ context.Context, d Data) (*Data, error) {
+	c.got = append(c.got, d)
+	if c.release != nil {
+		<-c.release
+	}
+	return c.pair, c.err
+}
+
+// goUse và goEnsure chỉ dùng trong synctest: đọc kết quả sau synctest.Wait.
+func goUse(ctx context.Context, r *Refresher, d Data, c *command) *useResult {
+	res := &useResult{}
+	go func() {
+		res.data, res.changed, res.err = r.Use(ctx, d, c.call)
+		res.done = true
+	}()
+	return res
+}
+
+func goEnsure(ctx context.Context, r *Refresher, d Data) *useResult {
+	res := &useResult{}
+	go func() {
+		res.data, res.changed, res.err = r.Ensure(ctx, d)
+		res.done = true
+	}()
+	return res
+}
+
+// upgraded là phiên của staleData sau khi lệnh trả access token mới cho cùng refresh token.
+func upgraded() Data {
+	d := staleData()
+	d.AccessToken = "mfa-at"
+	d.AccessTokenExpiresAt = refNow.Add(5 * time.Minute)
+	return d
+}
+
+func wantUse(t *testing.T, what string, res *useResult, at, rt string, changed bool) {
+	t.Helper()
+	if !res.done || res.err != nil || res.changed != changed || res.data.AccessToken != at || res.data.RefreshToken != rt {
+		t.Fatalf("%s: %+v; muốn %s/%s changed=%v", what, *res, at, rt, changed)
+	}
+}
+
+func wantCalls(t *testing.T, f *fakeIdentity, want int32) {
+	t.Helper()
+	if n := f.calls.Load(); n != want {
+		t.Fatalf("identity làm mới %d lần, muốn %d", n, want)
+	}
+}
+
+func TestUseWaitsForRunningRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair, release: make(chan struct{})}
+		r := newTestRefresher(f)
+		ensure := goEnsure(t.Context(), r, staleData())
+		synctest.Wait()
+		c := &command{}
+		use := goUse(t.Context(), r, staleData(), c)
+		synctest.Wait()
+		if len(c.got) != 0 || use.done {
+			t.Fatal("lệnh chạy khi lần làm mới chưa xong")
+		}
+		close(f.release)
+		synctest.Wait()
+		wantUse(t, "Ensure", ensure, "at-1", "rt-1", true)
+		wantUse(t, "Use", use, "at-1", "rt-1", true)
+		if len(c.got) != 1 || c.got[0] != use.data {
+			t.Fatalf("lệnh nhận %+v, muốn đúng một lần với phiên mới", c.got)
+		}
+	})
+}
+
+// TestUseWaitsForRefreshOfCancelledCaller kiểm người làm mới bỏ đi thì lệnh vẫn chờ lần làm mới đang chạy.
+func TestUseWaitsForRefreshOfCancelledCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair, release: make(chan struct{})}
+		r := newTestRefresher(f)
+		ctx, cancel := context.WithCancel(t.Context())
+		ensure := goEnsure(ctx, r, staleData())
+		synctest.Wait()
+		cancel()
+		c := &command{}
+		use := goUse(t.Context(), r, staleData(), c)
+		synctest.Wait()
+		if !ensure.done || !errors.Is(ensure.err, context.Canceled) {
+			t.Fatalf("Ensure bị hủy: %+v", *ensure)
+		}
+		if len(c.got) != 0 {
+			t.Fatal("lệnh chạy khi lần làm mới chưa xong")
+		}
+		close(f.release)
+		synctest.Wait()
+		wantUse(t, "Use", use, "at-1", "rt-1", true)
+	})
+}
+
+func TestUseWithoutRotationKeepsSession(t *testing.T) {
+	r := newTestRefresher(&fakeIdentity{})
+	c := &command{}
+	got, changed, err := r.Use(t.Context(), staleData(), c.call)
+	if err != nil || changed || got != staleData() {
+		t.Fatalf("got %+v changed=%v err=%v", got, changed, err)
+	}
+	if len(c.got) != 1 || c.got[0] != staleData() {
+		t.Fatalf("lệnh nhận %+v", c.got)
+	}
+}
+
+func TestEnsureTakesPairOfRunningCommand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair}
+		r := newTestRefresher(f)
+		pair := upgraded()
+		c := &command{release: make(chan struct{}), pair: &pair}
+		use := goUse(t.Context(), r, staleData(), c)
+		synctest.Wait()
+		ensure := goEnsure(t.Context(), r, staleData())
+		synctest.Wait()
+		if ensure.done {
+			t.Fatal("Ensure không chờ lệnh đang chạy")
+		}
+		wantCalls(t, f, 0)
+		close(c.release)
+		synctest.Wait()
+		wantUse(t, "Use", use, "old-at", "old-rt", false)
+		wantUse(t, "Ensure", ensure, "mfa-at", "old-rt", true)
+		wantCalls(t, f, 0)
+
+		// Lệnh sau với cookie cũ cũng dùng access token mới nhất.
+		next := &command{}
+		wantUse(t, "Use sau", func() *useResult {
+			res := goUse(t.Context(), r, staleData(), next)
+			synctest.Wait()
+			return res
+		}(), "mfa-at", "old-rt", true)
+	})
+}
+
+func TestEnsureRefreshesWhenCommandPairNearExpiry(t *testing.T) {
+	f := &fakeIdentity{respond: okPair}
+	r := newTestRefresher(f)
+	pair := upgraded()
+	pair.AccessTokenExpiresAt = refNow.Add(30 * time.Second)
+	if _, _, err := r.Use(t.Context(), staleData(), (&command{pair: &pair}).call); err != nil {
+		t.Fatal(err)
+	}
+	got, changed, err := r.Ensure(t.Context(), staleData())
+	if err != nil || !changed || got.RefreshToken != "rt-1" {
+		t.Fatalf("got %+v changed=%v err=%v", got, changed, err)
+	}
+	wantCalls(t, f, 1)
+}
+
+func TestEnsureRefreshesAfterCommandWithoutPair(t *testing.T) {
+	failed := errors.New("mất mạng")
+	for name, cmdErr := range map[string]error{"lệnh lỗi": failed, "không có cặp mới": nil} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := &fakeIdentity{respond: okPair}
+				r := newTestRefresher(f)
+				c := &command{release: make(chan struct{}), err: cmdErr}
+				use := goUse(t.Context(), r, staleData(), c)
+				synctest.Wait()
+				ensure := goEnsure(t.Context(), r, staleData())
+				synctest.Wait()
+				close(c.release)
+				synctest.Wait()
+				if !use.done || !errors.Is(use.err, cmdErr) || use.data != staleData() {
+					t.Fatalf("Use: %+v", *use)
+				}
+				wantUse(t, "Ensure", ensure, "at-1", "rt-1", true)
+				wantCalls(t, f, 1)
+			})
+		})
+	}
+}
+
+// TestUseErrorKeepsNewSession kiểm lệnh lỗi vẫn báo phiên đã xoay để người gọi ghi lại cookie.
+func TestUseErrorKeepsNewSession(t *testing.T) {
+	r := newTestRefresher(&fakeIdentity{respond: okPair})
+	if _, _, err := r.Ensure(t.Context(), staleData()); err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("mất mạng")
+	got, changed, err := r.Use(t.Context(), staleData(), (&command{err: failed}).call)
+	if !errors.Is(err, failed) || !changed || got.RefreshToken != "rt-1" {
+		t.Fatalf("got %+v changed=%v err=%v", got, changed, err)
+	}
+}
+
+func TestUseRunsCommandsOneByOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTestRefresher(&fakeIdentity{})
+		wrong := errors.New("mã sai")
+		first := &command{release: make(chan struct{}), err: wrong}
+		second := &command{release: make(chan struct{})}
+		a := goUse(t.Context(), r, staleData(), first)
+		synctest.Wait()
+		b := goUse(t.Context(), r, staleData(), second)
+		synctest.Wait()
+		if len(first.got) != 1 || len(second.got) != 0 {
+			t.Fatalf("lệnh đã chạy: %d và %d, muốn 1 và 0", len(first.got), len(second.got))
+		}
+		close(first.release)
+		synctest.Wait()
+		if !a.done || !errors.Is(a.err, wrong) || len(second.got) != 1 || b.done {
+			t.Fatalf("lệnh đầu %+v, lệnh sau đã chạy %d lần", *a, len(second.got))
+		}
+		close(second.release)
+		synctest.Wait()
+		wantUse(t, "lệnh sau", b, "old-at", "old-rt", false)
+	})
+}
+
+// TestCancelledWaiterLeaves kiểm người đang chờ bị hủy thì về ngay, không chạy gì và không giữ khóa.
+func TestCancelledWaiterLeaves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair}
+		r := newTestRefresher(f)
+		running := &command{release: make(chan struct{})}
+		goUse(t.Context(), r, staleData(), running)
+		synctest.Wait()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		waiting := &command{}
+		use := goUse(ctx, r, staleData(), waiting)
+		ensure := goEnsure(ctx, r, staleData())
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		for name, res := range map[string]*useResult{"Use": use, "Ensure": ensure} {
+			if !res.done || !errors.Is(res.err, context.Canceled) || res.changed || res.data != (Data{}) {
+				t.Errorf("%s bị hủy: %+v", name, *res)
+			}
+		}
+		close(running.release)
+		synctest.Wait()
+		if len(waiting.got) != 0 {
+			t.Error("lệnh đã hủy vẫn chạy")
+		}
+		wantCalls(t, f, 0)
+
+		after := goUse(t.Context(), r, staleData(), &command{})
+		synctest.Wait()
+		wantUse(t, "lệnh sau", after, "old-at", "old-rt", false)
+	})
+}
+
+func TestDifferentSessionsDoNotWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTestRefresher(&fakeIdentity{respond: okPair})
+		running := &command{release: make(chan struct{})}
+		goUse(t.Context(), r, staleData(), running)
+		synctest.Wait()
+		other := staleData()
+		other.RefreshToken = "other-rt"
+		use := goUse(t.Context(), r, other, &command{})
+		synctest.Wait()
+		wantUse(t, "Use", use, "old-at", "other-rt", false)
+		ensure := goEnsure(t.Context(), r, other)
+		synctest.Wait()
+		wantUse(t, "Ensure", ensure, "at-1", "rt-1", true)
+		close(running.release)
+	})
+}
+
+// TestUseLocksRotatedToken kiểm lệnh đi từ R1 sang R2 thì loại trừ với Ensure của R2,
+// và Ensure của R1 sau đó nhận access token mới nhất.
+func TestUseLocksRotatedToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair}
+		r := newTestRefresher(f)
+		rotated, _, err := r.Ensure(t.Context(), staleData())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pair := rotated
+		pair.AccessToken = "mfa-at"
+		c := &command{release: make(chan struct{}), pair: &pair}
+		use := goUse(t.Context(), r, staleData(), c)
+		synctest.Wait()
+		staleRotated := rotated
+		staleRotated.AccessTokenExpiresAt = refNow
+		ensure := goEnsure(t.Context(), r, staleRotated)
+		synctest.Wait()
+		if ensure.done {
+			t.Fatal("Ensure của token mới không chờ lệnh")
+		}
+		close(c.release)
+		synctest.Wait()
+		wantUse(t, "Use", use, "at-1", "rt-1", true)
+		wantUse(t, "Ensure R2", ensure, "mfa-at", "rt-1", true)
+		old := goEnsure(t.Context(), r, staleData())
+		synctest.Wait()
+		wantUse(t, "Ensure R1", old, "mfa-at", "rt-1", true)
+		wantCalls(t, f, 1)
+	})
+}
+
+// TestKeptSessionHasOwnExpiry kiểm hạn của cặp cũ không xóa sớm phiên đã xoay sau nó,
+// và không còn khóa hay phiên nào trong bộ nhớ khi hết hạn giữ.
+func TestKeptSessionHasOwnExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair}
+		start := time.Now()
+		r := NewRefresher(f, func() time.Time { return refNow.Add(time.Since(start)) })
+		pair := upgraded()
+		pair.AccessTokenExpiresAt = refNow.Add(45 * time.Second)
+		if _, _, err := r.Use(t.Context(), staleData(), (&command{pair: &pair}).call); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(20 * time.Second) // cặp của lệnh còn 25 giây: Ensure phải xoay
+		for _, wait := range []time.Duration{0, 11 * time.Second} {
+			synctest.Sleep(wait)
+			got, _, err := r.Ensure(t.Context(), staleData())
+			if err != nil || got.RefreshToken != "rt-1" {
+				t.Fatalf("got %+v err=%v", got, err)
+			}
+			wantCalls(t, f, 1)
+		}
+		if len(r.locks) != 0 || len(r.kept) != 1 {
+			t.Fatalf("còn %d khóa, %d phiên; muốn 0 và 1", len(r.locks), len(r.kept))
+		}
+		synctest.Sleep(refreshKeep)
+		if len(r.kept) != 0 {
+			t.Fatalf("còn %d phiên sau hạn giữ", len(r.kept))
+		}
+	})
+}
+
+// TestUseLeavesNoLock kiểm mọi đường ra (xong, lỗi, hủy, panic, Ensure bị hủy giữa chừng) đều bỏ khóa khỏi bộ nhớ.
+func TestUseLeavesNoLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeIdentity{respond: okPair, release: make(chan struct{})}
+		r := newTestRefresher(f)
+		cancelled, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, _, _ = r.Use(t.Context(), staleData(), (&command{}).call)
+		_, _, _ = r.Use(t.Context(), staleData(), (&command{err: errors.New("mã sai")}).call)
+		_, _, _ = r.Use(cancelled, staleData(), (&command{}).call)
+		func() {
+			defer func() { _ = recover() }()
+			_, _, _ = r.Use(t.Context(), staleData(), func(context.Context, Data) (*Data, error) { panic("hỏng") })
+		}()
+		if len(r.locks) != 0 {
+			t.Fatalf("còn %d khóa sau các lệnh", len(r.locks))
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		goEnsure(ctx, r, staleData())
+		synctest.Wait()
+		stop()
+		synctest.Wait()
+		if len(r.locks) != 1 {
+			t.Fatalf("còn %d khóa khi lần làm mới chung đang chạy, muốn 1", len(r.locks))
+		}
+		close(f.release)
+		synctest.Wait()
+		if len(r.locks) != 0 {
+			t.Fatalf("còn %d khóa sau lần làm mới", len(r.locks))
+		}
+	})
 }

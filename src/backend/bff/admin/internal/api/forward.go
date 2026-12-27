@@ -136,6 +136,56 @@ func (s *server) forward(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// forwardToken gọi identity bằng refresh token của phiên đã qua authorized, không chen với lần làm
+// mới phiên hay lệnh khác trên cùng token (session.Refresher.Use). Khi 2xx, readPair (nil khi lệnh
+// không trả token) đọc cặp token mới để ghi vào cookie. Tab khác vừa làm mới phiên thì cookie chuyển
+// sang phiên mới đó kể cả khi lệnh lỗi. Lỗi của identity đi qua relayMFA, lỗi liên lạc hay body hỏng
+// thành 503. Trả false khi đã ghi lỗi; trả true thì caller ghi response thành công.
+func (s *server) forwardToken(w http.ResponseWriter, r *http.Request,
+	call func(ctx context.Context, d session.Data) (*http.Response, error),
+	readPair func(*json.Decoder) (identity.TokenPair, error)) bool {
+	d, ok := s.authorized(w, r)
+	if !ok {
+		return false
+	}
+	var resp *http.Response
+	var pair *session.Data
+	used, changed, err := s.deps.Refresher.Use(r.Context(), d, func(ctx context.Context, d session.Data) (*session.Data, error) {
+		var err error
+		if resp, err = call(ctx, d); err != nil {
+			return nil, err
+		}
+		if readPair == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, nil
+		}
+		p, err := readPair(json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)))
+		if err != nil {
+			return nil, err
+		}
+		pair = &session.Data{
+			AccessToken:          p.AccessToken,
+			AccessTokenExpiresAt: p.AccessTokenExpiresAt,
+			RefreshToken:         p.RefreshToken,
+			SessionExpiresAt:     p.SessionExpiresAt,
+		}
+		return pair, nil
+	})
+	if resp != nil {
+		defer drain(resp)
+	}
+	if changed && !s.replaceSession(w, r, used) {
+		return false
+	}
+	if err != nil {
+		unavailable(w, r, err)
+		return false
+	}
+	if s.relayMFA(w, r, resp) {
+		return false
+	}
+	return pair == nil || s.replaceSession(w, r, *pair)
+}
+
 // decodeProblem đọc body lỗi của identity thành Problem; trả false khi không đọc được
 // hay thiếu code. Body đọc tối đa maxIdentityBody.
 func decodeProblem(resp *http.Response) (identity.Problem, bool) {

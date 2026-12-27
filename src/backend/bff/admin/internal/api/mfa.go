@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 
@@ -30,33 +29,21 @@ func (s *server) EnrollMfa(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ConfirmMfa xác nhận đăng ký MFA bằng mã TOTP đầu tiên: lấy refresh token từ phiên đã qua
-// authorized, gửi kèm code tới identity, rồi ghi cặp token có MFA vào cookie mới và trả mã khôi phục.
-// Mã sai giữ nguyên 400 mfa_code_invalid và cookie giữ nguyên.
+// ConfirmMfa xác nhận đăng ký MFA bằng mã TOTP đầu tiên: gửi refresh token của phiên kèm code
+// tới identity qua forwardToken, rồi ghi cặp token có MFA vào cookie mới và trả mã khôi phục.
+// Mã sai giữ nguyên 400 mfa_code_invalid và phiên giữ nguyên.
 func (s *server) ConfirmMfa(w http.ResponseWriter, r *http.Request) {
 	var body gen.MFACodeRequest
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	d, ok := s.authorized(w, r)
-	if !ok {
-		return
-	}
-	resp, err := s.deps.Identity.ConfirmMfa(r.Context(), identity.ConfirmMFARequest{RefreshToken: d.RefreshToken, Code: body.Code})
-	if err != nil {
-		unavailable(w, r, err)
-		return
-	}
-	defer drain(resp)
-	if s.relayMFA(w, r, resp) {
-		return
-	}
 	var out identity.ConfirmMFAResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)).Decode(&out); err != nil {
-		unavailable(w, r, err)
-		return
-	}
-	if !s.writeSessionTokens(w, r, out.Tokens) {
+	if !s.forwardToken(w, r, func(ctx context.Context, d session.Data) (*http.Response, error) {
+		return s.deps.Identity.ConfirmMfa(ctx, identity.ConfirmMFARequest{RefreshToken: d.RefreshToken, Code: body.Code})
+	}, func(dec *json.Decoder) (identity.TokenPair, error) {
+		err := dec.Decode(&out)
+		return out.Tokens, err
+	}) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -64,39 +51,26 @@ func (s *server) ConfirmMfa(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(gen.ConfirmMFAResponse{RecoveryCodes: out.RecoveryCodes})
 }
 
-// VerifyMfa xác minh MFA cho phiên hiện tại: lấy refresh token từ phiên đã qua authorized,
-// gửi kèm code tới identity, rồi ghi cặp token có MFA vào cookie mới và trả 204 không body.
-// Mã sai giữ nguyên 400 mfa_code_invalid và cookie giữ nguyên.
+// VerifyMfa xác minh MFA cho phiên hiện tại: gửi refresh token của phiên kèm code tới identity
+// qua forwardToken, rồi ghi cặp token có MFA vào cookie mới và trả 204 không body.
+// Mã sai giữ nguyên 400 mfa_code_invalid và phiên giữ nguyên.
 func (s *server) VerifyMfa(w http.ResponseWriter, r *http.Request) {
 	var body gen.MFACodeRequest
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	d, ok := s.authorized(w, r)
-	if !ok {
-		return
-	}
-	resp, err := s.deps.Identity.VerifyMfa(r.Context(), identity.VerifyMFARequest{RefreshToken: d.RefreshToken, Code: body.Code})
-	if err != nil {
-		unavailable(w, r, err)
-		return
-	}
-	defer drain(resp)
-	if s.relayMFA(w, r, resp) {
-		return
-	}
-	var tokens identity.TokenPair
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxIdentityBody)).Decode(&tokens); err != nil {
-		unavailable(w, r, err)
-		return
-	}
-	if !s.writeSessionTokens(w, r, tokens) {
+	if !s.forwardToken(w, r, func(ctx context.Context, d session.Data) (*http.Response, error) {
+		return s.deps.Identity.VerifyMfa(ctx, identity.VerifyMFARequest{RefreshToken: d.RefreshToken, Code: body.Code})
+	}, func(dec *json.Decoder) (pair identity.TokenPair, err error) {
+		err = dec.Decode(&pair)
+		return pair, err
+	}) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// relayMFA chuyển lỗi của identity cho confirm/verify như forward: lỗi problem được giữ nguyên
+// relayMFA chuyển lỗi của identity cho forwardToken như forward: lỗi problem được giữ nguyên
 // status, mã và Retry-After; 401 khác step_up_required thì bỏ cookie vừa ghi lúc làm mới phiên rồi xóa.
 // Response 2xx không ghi gì và trả false; không đọc được problem hay 5xx thành 503 giữ cookie.
 func (s *server) relayMFA(w http.ResponseWriter, r *http.Request, resp *http.Response) bool {
@@ -116,19 +90,15 @@ func (s *server) relayMFA(w http.ResponseWriter, r *http.Request, resp *http.Res
 	return true
 }
 
-// writeSessionTokens ghi cặp token identity vừa trả vào cookie phiên; lỗi ghi cookie được log
-// và ghi problem nguyên lỗi, như Login. Trả false khi đã ghi lỗi.
-func (s *server) writeSessionTokens(w http.ResponseWriter, r *http.Request, p identity.TokenPair) bool {
-	err := s.deps.Sessions.Write(w, session.Data{
-		AccessToken:          p.AccessToken,
-		AccessTokenExpiresAt: p.AccessTokenExpiresAt,
-		RefreshToken:         p.RefreshToken,
-		SessionExpiresAt:     p.SessionExpiresAt,
-	})
-	if err != nil {
+// replaceSession ghi d vào cookie phiên, thay cookie đã ghi trong request này; lỗi ghi cookie được
+// log và ghi problem nguyên lỗi, như Login, và cookie đã ghi trước đó vẫn đứng. Trả false khi đã ghi lỗi.
+func (s *server) replaceSession(w http.ResponseWriter, r *http.Request, d session.Data) bool {
+	if err := s.deps.Sessions.Write(w, d); err != nil {
 		slog.Error("ghi cookie phiên", "error", err, "trace_id", httpx.TraceID(r.Context()))
 		httpx.WriteProblem(w, r, err)
 		return false
 	}
+	set := w.Header()["Set-Cookie"]
+	w.Header()["Set-Cookie"] = set[len(set)-1:]
 	return true
 }

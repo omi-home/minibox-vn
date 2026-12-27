@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -475,4 +476,303 @@ func TestForwardBodyLimitAndSuccess(t *testing.T) {
 			t.Error("write không được gọi khi body vượt giới hạn")
 		}
 	})
+}
+
+// tokenCommand là một endpoint gửi refresh token của phiên tới identity.
+type tokenCommand struct {
+	name, path, body, route string
+	wantStatus              int
+	newPair                 bool // identity trả access token mới cho cùng refresh token
+}
+
+var tokenCommands = []tokenCommand{
+	{"confirm", "/api/auth/mfa/confirm", `{"code":"` + mfaCode + `"}`, "POST /auth/mfa/confirm", http.StatusOK, true},
+	{"verify", "/api/auth/mfa/verify", `{"code":"` + mfaCode + `"}`, "POST /auth/mfa/verify", http.StatusNoContent, true},
+	{"password", pathPassword, passwordBody(currentPassword, newPassword), routePassword, http.StatusNoContent, false},
+}
+
+// rotatingIdentity giả lập luật xoay của identity: refresh đổi refreshTok thành RT-new,
+// lệnh gửi token đã xoay nhận 401 session_expired, lệnh thành công giữ nguyên refresh token.
+type rotatingIdentity struct {
+	mu      sync.Mutex
+	current string
+	got     []string // refresh token các lệnh đã gửi
+	auth    []string // Authorization các lệnh đã gửi
+}
+
+// pause chặn một handler: báo entered rồi chờ release.
+type pause struct{ entered, release chan struct{} }
+
+func newPause(t *testing.T) *pause {
+	t.Helper()
+	p := &pause{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	t.Cleanup(p.open)
+	return p
+}
+
+func (p *pause) wait() {
+	if p != nil {
+		p.entered <- struct{}{}
+		<-p.release
+	}
+}
+
+// open thả handler; gọi lại lần nữa không sao. Chỉ goroutine của test được gọi.
+func (p *pause) open() {
+	select {
+	case <-p.release:
+	default:
+		close(p.release)
+	}
+}
+
+func (p *pause) waitEntered(t *testing.T) {
+	t.Helper()
+	select {
+	case <-p.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("identity không nhận được lệnh gọi")
+	}
+}
+
+// newRotatingIdentity đặt identity giả xoay token lên e; refresh và command (có thể nil) chặn
+// response sau khi identity đã xử lý xong token.
+func newRotatingIdentity(e *testEnv, tc tokenCommand, refresh, command *pause) *rotatingIdentity {
+	id := &rotatingIdentity{current: refreshTok}
+	e.f.set("POST /auth/refresh", func(w http.ResponseWriter, r *http.Request) {
+		var body identity.RefreshRequest
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		id.mu.Lock()
+		ok := body.RefreshToken == id.current
+		if ok {
+			id.current = "RT-new"
+		}
+		id.mu.Unlock()
+		refresh.wait()
+		if !ok {
+			problem(w, http.StatusUnauthorized, "session_expired")
+			return
+		}
+		tokenPairHandler("AT-new", "RT-new")(w, r)
+	})
+	e.f.set(tc.route, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			RefreshToken string `json:"refreshToken"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		id.mu.Lock()
+		ok := body.RefreshToken == id.current
+		id.got = append(id.got, body.RefreshToken)
+		id.auth = append(id.auth, r.Header.Get("Authorization"))
+		id.mu.Unlock()
+		command.wait()
+		if !ok {
+			problem(w, http.StatusUnauthorized, "session_expired")
+			return
+		}
+		writeCommandSuccess(w, tc, mfaAccessToken, body.RefreshToken)
+	})
+	e.f.set("GET /me", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":%q,"email":"duc@minibox.vn","displayName":"Đức","kind":"staff","mfaEnabled":true,"mfaVerified":true,"permissions":[],"roles":[]}`, userID)
+	})
+	return id
+}
+
+// writeCommandSuccess ghi response thành công của identity cho lệnh tc.
+func writeCommandSuccess(w http.ResponseWriter, tc tokenCommand, at, rt string) {
+	if !tc.newPair {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	rec := httptest.NewRecorder()
+	tokenPairHandler(at, rt)(rec, nil)
+	pair := rec.Body.String()
+	w.Header().Set("Content-Type", "application/json")
+	if tc.name == "confirm" {
+		codes, _ := json.Marshal(recoveryCodes)
+		fmt.Fprintf(w, `{"recoveryCodes":%s,"tokens":%s}`, codes, pair)
+		return
+	}
+	_, _ = io.WriteString(w, pair)
+}
+
+// start chạy một request trong goroutine riêng và trả response qua kênh.
+func (e *testEnv) start(t *testing.T, method, path, body string, c *http.Cookie) <-chan *http.Response {
+	t.Helper()
+	ch := make(chan *http.Response, 1)
+	go func() { ch <- e.do(t, method, path, body, withCookie(c)) }()
+	return ch
+}
+
+func receive(t *testing.T, ch <-chan *http.Response) *http.Response {
+	t.Helper()
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(5 * time.Second):
+		t.Fatal("request không kết thúc")
+		return nil
+	}
+}
+
+// wantTokens kiểm res đặt đúng một cookie phiên mang cặp token at, rt.
+func wantTokens(t *testing.T, e *testEnv, res *http.Response, at, rt string) {
+	t.Helper()
+	if n := len(res.Header.Values("Set-Cookie")); n != 1 {
+		t.Fatalf("Set-Cookie xuất hiện %d lần, muốn 1", n)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(sessionCookie(res))
+	got, ok := e.codec.Read(req)
+	if !ok || got.AccessToken != at || got.RefreshToken != rt {
+		t.Fatalf("cookie = %+v, ok = %v; muốn %s/%s", got, ok, at, rt)
+	}
+}
+
+// TestTokenCommandDuringRefresh kiểm tab khác đã xoay token ở identity nhưng chưa nhận response:
+// lệnh dùng phiên mới, không tab nào bị đăng xuất.
+func TestTokenCommandDuringRefresh(t *testing.T) {
+	for _, tc := range tokenCommands {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			p := newPause(t)
+			id := newRotatingIdentity(e, tc, p, nil)
+			stale, fresh := e.cookie(t, staleData()), e.cookie(t, freshData())
+			other := e.start(t, "GET", "/api/session", "", stale)
+			p.waitEntered(t)
+			command := e.start(t, "POST", tc.path, tc.body, fresh)
+			p.open()
+
+			res := receive(t, command)
+			if res.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, muốn %d; body %s", res.StatusCode, tc.wantStatus, readBody(t, res))
+			}
+			wantAT := "AT-new"
+			if tc.newPair {
+				wantAT = mfaAccessToken
+			}
+			wantTokens(t, e, res, wantAT, "RT-new")
+			if len(id.got) != 1 || id.got[0] != "RT-new" {
+				t.Errorf("identity nhận refresh token %q, muốn đúng một lần RT-new", id.got)
+			}
+			if tc.name == "password" && id.auth[0] != "Bearer AT-new" {
+				t.Errorf("Authorization = %q, muốn access token của phiên mới", id.auth[0])
+			}
+			otherRes := receive(t, other)
+			wantSession(t, otherRes, "signed_in")
+			wantTokens(t, e, otherRes, "AT-new", "RT-new")
+		})
+	}
+}
+
+// TestRefreshDuringTokenCommand kiểm tab khác cần làm mới khi lệnh đang chạy: hai response
+// giữ cùng refresh token nên tới trình duyệt theo thứ tự nào cũng được.
+func TestRefreshDuringTokenCommand(t *testing.T) {
+	for _, tc := range tokenCommands {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			p := newPause(t)
+			newRotatingIdentity(e, tc, nil, p)
+			stale, fresh := e.cookie(t, staleData()), e.cookie(t, freshData())
+			command := e.start(t, "POST", tc.path, tc.body, fresh)
+			p.waitEntered(t)
+			other := e.start(t, "GET", "/api/session", "", stale)
+			p.open()
+
+			res, otherRes := receive(t, command), receive(t, other)
+			if res.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, muốn %d; body %s", res.StatusCode, tc.wantStatus, readBody(t, res))
+			}
+			wantSession(t, otherRes, "signed_in")
+			if !tc.newPair {
+				// Lệnh không trả cặp mới: tab kia tự làm mới, lệnh không ghi đè cookie.
+				wantNoSetCookie(t, res)
+				wantTokens(t, e, otherRes, "AT-new", "RT-new")
+				return
+			}
+			wantTokens(t, e, res, mfaAccessToken, refreshTok)
+			wantTokens(t, e, otherRes, mfaAccessToken, refreshTok)
+			if n := e.f.count("POST /auth/refresh"); n != 0 {
+				t.Errorf("refresh gọi %d lần, muốn 0", n)
+			}
+		})
+	}
+}
+
+// TestTokenCommandFailureKeepsNewSession kiểm lệnh dùng phiên đã xoay mà lỗi: cookie vẫn
+// chuyển sang RT-new, trừ 401 thật của identity thì xóa.
+func TestTokenCommandFailureKeepsNewSession(t *testing.T) {
+	reject := func(status int, code string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { problem(w, status, code) }
+	}
+	cases := []struct {
+		name       string
+		handler    func(http.ResponseWriter, *http.Request)
+		wantStatus int
+		wantCode   string
+	}{
+		{"400", reject(http.StatusBadRequest, "mfa_code_invalid"), http.StatusBadRequest, "mfa_code_invalid"},
+		{"429", reject(http.StatusTooManyRequests, "too_many_attempts"), http.StatusTooManyRequests, "too_many_attempts"},
+		{"503", reject(http.StatusServiceUnavailable, "service_unavailable"), http.StatusServiceUnavailable, "service_unavailable"},
+		{"mất mạng", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, http.StatusServiceUnavailable, "service_unavailable"},
+		{"401", reject(http.StatusUnauthorized, "session_expired"), http.StatusUnauthorized, "session_expired"},
+	}
+	for _, tc := range tokenCommands {
+		for _, c := range cases {
+			t.Run(tc.name+" "+c.name, func(t *testing.T) {
+				e := newEnv(t)
+				newRotatingIdentity(e, tc, nil, nil)
+				e.f.set(tc.route, c.handler)
+				wantSession(t, e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, staleData()))), "signed_in")
+
+				res := e.do(t, "POST", tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+				wantProblem(t, res, c.wantStatus, c.wantCode)
+				if c.wantStatus == http.StatusUnauthorized {
+					wantCleared(t, res)
+					if n := len(res.Header.Values("Set-Cookie")); n != 1 {
+						t.Errorf("Set-Cookie %d lần, muốn đúng lần xóa", n)
+					}
+					return
+				}
+				wantTokens(t, e, res, "AT-new", "RT-new")
+			})
+		}
+	}
+}
+
+// TestTokenCommandCookieWriteFails kiểm cookie quá dài thành 500 không lộ token: phiên mới của
+// lệnh không ghi được thì không đụng cookie, cặp lệnh trả về không ghi được thì vẫn giữ RT-new.
+func TestTokenCommandCookieWriteFails(t *testing.T) {
+	for _, tc := range tokenCommands {
+		t.Run(tc.name+" phiên mới", func(t *testing.T) {
+			e := newEnv(t)
+			newRotatingIdentity(e, tc, nil, nil)
+			long := randomToken(t, 20000)
+			e.f.set("POST /auth/refresh", tokenPairHandler(long, "RT-new"))
+			_ = e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, staleData())))
+
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				problem(w, http.StatusBadRequest, "mfa_code_invalid")
+			})
+			res := e.do(t, "POST", tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusInternalServerError, "internal_error")
+			wantNoSetCookie(t, res)
+		})
+		if !tc.newPair {
+			continue
+		}
+		t.Run(tc.name+" cặp của lệnh", func(t *testing.T) {
+			e := newEnv(t)
+			newRotatingIdentity(e, tc, nil, nil)
+			wantSession(t, e.do(t, "GET", "/api/session", "", withCookie(e.cookie(t, staleData()))), "signed_in")
+			long := randomToken(t, 20000)
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				writeCommandSuccess(w, tc, long, "RT-new")
+			})
+			res := e.do(t, "POST", tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusInternalServerError, "internal_error")
+			wantTokens(t, e, res, "AT-new", "RT-new")
+		})
+	}
 }
