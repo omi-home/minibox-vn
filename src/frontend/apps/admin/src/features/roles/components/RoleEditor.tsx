@@ -6,10 +6,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
-import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { permissionGroups } from "../model/permissions";
+import { changeRolePermissions } from "../use-cases/changeRolePermissions";
 import type { RoleRow } from "./RoleList";
 
 /** Phần của một vai trò (`GET /api/roles/{code}`) mà trang sửa quyền dùng. */
@@ -69,7 +69,7 @@ export const RoleEditor = ({ role, canEdit }: { role: RoleDetail; canEdit: boole
     setConflict(false);
     try {
       const body = { version: role.version, permissions: draft };
-      const result = await stepUp(() => api().PUT("/api/roles/{code}/permissions", { params: { path: { code: role.code } }, body }));
+      const result = await stepUp(() => changeRolePermissions(role.code, body));
       if (!result) return;
       if (!result.response.ok) {
         if (problemCode(result.error) === "conflict") setConflict(true);

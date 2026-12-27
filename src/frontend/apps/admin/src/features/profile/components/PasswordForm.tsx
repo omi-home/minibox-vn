@@ -2,9 +2,9 @@
 import { problemCode } from "@minibox/api-clients";
 import { Button, PasswordInput, toast } from "@minibox/ui";
 import { type FormEvent, useState } from "react";
-import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
+import { changePassword } from "../use-cases/changePassword";
 
 const text = messages.profile;
 
@@ -35,7 +35,7 @@ export const PasswordForm = () => {
     setBusy(true);
     setError(undefined);
     try {
-      const { error: failure, response } = await api().POST("/api/me/password", { body: { currentPassword, newPassword } });
+      const { error: failure, response } = await changePassword({ currentPassword, newPassword });
       const code = problemCode(failure);
       if (code === "current_password_invalid") setError({ field: "current", text: messages.errors.current_password_invalid });
       else if (code && newPasswordCodes.includes(code)) setError({ field: "next", text: errorText(failure) });
