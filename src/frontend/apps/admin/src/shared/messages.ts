@@ -192,7 +192,7 @@ export const messages = {
   staffActions: {
     lock: "Khóa tài khoản",
     lockTitle: (name: string) => `Khóa tài khoản ${name}?`,
-    lockDescription: "Người này bị đăng xuất khỏi mọi thiết bị và không đăng nhập lại được cho tới khi bạn mở khóa.",
+    lockDescription: "Người này bị đăng xuất khỏi mọi thiết bị trong 5 phút và không đăng nhập lại được cho tới khi bạn mở khóa.",
     locked: (name: string) => `Đã khóa ${name}`,
     unlock: "Mở khóa tài khoản",
     unlocked: (name: string) => `Đã mở khóa ${name}`,

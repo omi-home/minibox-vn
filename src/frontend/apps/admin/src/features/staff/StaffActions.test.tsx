@@ -49,7 +49,8 @@ test("khóa: hỏi xác nhận, gửi lệnh, toast và tải lại dữ liệu"
   fetchMock.mockResolvedValueOnce(ok());
   mount("active");
   click("Khóa tài khoản");
-  expect(await screen.findByRole("alertdialog", { name: "Khóa tài khoản Đức Ánh?" })).toBeTruthy();
+  const dialog = await screen.findByRole("alertdialog", { name: "Khóa tài khoản Đức Ánh?" });
+  expect(within(dialog).getByText("Người này bị đăng xuất khỏi mọi thiết bị trong 5 phút và không đăng nhập lại được cho tới khi bạn mở khóa.")).toBeTruthy();
   expect(fetchMock).not.toHaveBeenCalled();
   confirm("Khóa tài khoản");
   await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã khóa Đức Ánh" }));
