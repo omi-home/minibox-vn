@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RoleEditor } from "@/features/roles/RoleEditor";
 import { Forbidden } from "@/features/shell/Forbidden";
+import { PageLeaf } from "@/features/shell/PageLeaf";
 import { can } from "@/shared/access";
 import { bff, getSession } from "@/shared/bff";
 import { messages } from "@/shared/messages";
@@ -38,7 +39,12 @@ const RolePage = async ({ params }: { params: Promise<{ code: string }> }) => {
   }
   if (!data) throw new Error(`bff-admin trả ${response.status}`);
   // key theo version: dữ liệu mới thì bỏ bản nháp và câu báo cũ.
-  return <RoleEditor key={`${data.code}:${data.version}`} role={data} canEdit={can(session.user, "identity.role.manage")} />;
+  return (
+    <>
+      <PageLeaf label={data.name} />
+      <RoleEditor key={`${data.code}:${data.version}`} role={data} canEdit={can(session.user, "identity.role.manage")} />
+    </>
+  );
 };
 
 export default RolePage;

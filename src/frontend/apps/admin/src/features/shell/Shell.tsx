@@ -4,12 +4,14 @@ import { AdminShell, type ThemeMode, toast } from "@minibox/ui";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { PageLeafContext } from "./PageLeaf";
 import { sectionsFor } from "./Sections";
 import { messages } from "@/shared/messages";
 import { THEME_COOKIE } from "@/shared/theme";
 
 /**
  * Khung trang admin: menu chỉ có mục người dùng được vào, đánh dấu mục của trang hiện tại (kể cả trang con);
+ * trang chi tiết (báo tên qua `PageLeaf`) có đường dẫn Trang chủ, mục cha, tên trang;
  * menu tài khoản có tên, email, hồ sơ và đăng xuất; nút đổi giao diện ghi cookie.
  *
  * @param props - `displayName`, `email` và `permissions` của người đăng nhập, `theme` là chế độ giao diện ban đầu, `children` là nội dung trang.
@@ -30,7 +32,14 @@ export const Shell = ({
 }) => {
   const router = useRouter();
   const pathname = usePathname();
-  const onProfile = pathname === "/me";
+  const [pageLeaf, setPageLeaf] = useState<string>();
+  // Hồ sơ không nằm trong menu điều hướng nên khung không tự suy được tiêu đề và đường dẫn.
+  const leaf = pathname === "/me" ? messages.shell.profile : pageLeaf;
+  const sections = sectionsFor(permissions).map((section) => ({
+    ...section,
+    current: pathname === section.href || pathname.startsWith(`${section.href}/`),
+  }));
+  const parent = sections.find((section) => section.current);
   const [theme, setTheme] = useState(initialTheme);
   const signOut = async () => {
     const res = await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -45,17 +54,14 @@ export const Shell = ({
     <AdminShell
       nav={[
         { href: "/", label: messages.shell.home, icon: <HouseIcon />, current: pathname === "/" },
-        ...sectionsFor(permissions).map(({ href, label, icon }) => ({
-          href,
-          label,
-          icon,
-          group: messages.shell.adminGroup,
-          current: pathname === href || pathname.startsWith(`${href}/`),
-        })),
+        ...sections.map(({ href, label, icon, current }) => ({ href, label, icon, current, group: messages.shell.adminGroup })),
       ]}
-      // Hồ sơ không nằm trong menu điều hướng nên khung không tự suy được tiêu đề và đường dẫn.
-      title={onProfile ? messages.shell.profile : undefined}
-      breadcrumb={onProfile ? [{ label: messages.shell.home, href: "/" }, { label: messages.shell.profile }] : undefined}
+      title={leaf}
+      breadcrumb={
+        leaf
+          ? [{ label: messages.shell.home, href: "/" }, ...(parent ? [{ label: parent.label, href: parent.href }] : []), { label: leaf }]
+          : undefined
+      }
       link={Link}
       onNavigate={(href) => router.push(href)}
       theme={{
@@ -76,7 +82,7 @@ export const Shell = ({
         ],
       }}
     >
-      {children}
+      <PageLeafContext.Provider value={setPageLeaf}>{children}</PageLeafContext.Provider>
     </AdminShell>
   );
 };

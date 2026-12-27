@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
+import { PageLeafContext } from "@/features/shell/PageLeaf";
 import StaffDetailPage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init?: unknown) => Promise<unknown> }));
@@ -38,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   get.mockReset();
+  leaf.mockReset();
 });
 
 const read = "identity.staff.read";
@@ -46,6 +48,8 @@ const manage = "identity.staff.manage";
 const signedIn = (permissions: string[]) => ({ state: "signed_in", user: { permissions } });
 const page = () => StaffDetailPage({ params: Promise.resolve({ id: "id-anh" }) });
 const staffCall = ["/api/staff/{id}", { params: { path: { id: "id-anh" } } }];
+const leaf = vi.fn();
+const view = async () => render(<PageLeafContext.Provider value={leaf}>{await page()}</PageLeafContext.Provider>);
 
 test("chưa đăng nhập thì về /login và không đọc gì", async () => {
   state.session = { state: "anonymous" };
@@ -55,14 +59,16 @@ test("chưa đăng nhập thì về /login và không đọc gì", async () => {
 
 test("thiếu identity.staff.read: báo thiếu quyền, không đọc gì", async () => {
   state.session = signedIn([audit]);
-  render(await page());
+  await view();
   expect(screen.getByRole("heading", { name: "Bạn không có quyền xem trang này" })).toBeTruthy();
+  expect(leaf).not.toHaveBeenCalled();
   expect(get).not.toHaveBeenCalled();
 });
 
 test("có identity.audit.read: đọc nhân viên và nhật ký theo subjectId", async () => {
   state.session = signedIn([read, audit]);
-  render(await page());
+  await view();
+  expect(leaf.mock.calls).toEqual([["Đỗ Ánh"]]);
   expect(get.mock.calls).toEqual([staffCall, ["/api/audit", { params: { query: { subjectId: "id-anh" } } }]]);
   expect(screen.getByRole("heading", { level: 1, name: "Đỗ Ánh" })).toBeTruthy();
   expect(screen.getByText("Mở khóa tài khoản")).toBeTruthy();
@@ -79,8 +85,9 @@ test("thiếu identity.audit.read: không đọc nhật ký, ẩn khối", async
 test.each([404, 400])("id lạ (%i): Không tìm thấy nhân viên, không đọc nhật ký", async (status) => {
   state.session = signedIn([read, audit]);
   staffResult = failed(status);
-  render(await page());
+  await view();
   expect(screen.getByRole("heading", { name: "Không tìm thấy nhân viên" })).toBeTruthy();
+  expect(leaf).not.toHaveBeenCalled();
   expect(get.mock.calls).toEqual([staffCall]);
 });
 

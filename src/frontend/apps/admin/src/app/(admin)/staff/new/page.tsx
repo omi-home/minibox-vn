@@ -1,8 +1,10 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/Forbidden";
+import { PageLeaf } from "@/features/shell/PageLeaf";
 import { StaffForm } from "@/features/staff/StaffForm";
 import { can } from "@/shared/access";
 import { bff, getSession } from "@/shared/bff";
+import { messages } from "@/shared/messages";
 
 /**
  * Trang Thêm nhân viên (`/staff/new`): chưa đăng nhập thì về `/login`, thiếu quyền quản lý nhân viên thì báo.
@@ -16,10 +18,18 @@ const NewStaffPage = async () => {
   if (session.state !== "signed_in") redirect("/login");
   if (!can(session.user, "identity.staff.manage")) return <Forbidden />;
   const canAssign = can(session.user, "identity.assignment.manage") && can(session.user, "identity.role.read");
-  if (!canAssign) return <StaffForm roles={[]} canAssign={false} />;
-  const { data, response } = await (await bff()).GET("/api/roles");
-  if (!data) throw new Error(`bff-admin trả ${response.status}`);
-  return <StaffForm roles={data.items.map(({ code, name }) => ({ code, name }))} canAssign />;
+  let roles: { code: string; name: string }[] = [];
+  if (canAssign) {
+    const { data, response } = await (await bff()).GET("/api/roles");
+    if (!data) throw new Error(`bff-admin trả ${response.status}`);
+    roles = data.items.map(({ code, name }) => ({ code, name }));
+  }
+  return (
+    <>
+      <PageLeaf label={messages.staff.add} />
+      <StaffForm roles={roles} canAssign={canAssign} />
+    </>
+  );
 };
 
 export default NewStaffPage;

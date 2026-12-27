@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { Forbidden } from "@/features/shell/Forbidden";
+import { PageLeaf } from "@/features/shell/PageLeaf";
 import { EditAssignments } from "@/features/staff/EditAssignments";
 import { StaffActions } from "@/features/staff/StaffActions";
 import { StaffDetail } from "@/features/staff/StaffDetail";
@@ -34,9 +35,12 @@ const StaffDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   if (audit && !audit.data) throw new Error(`bff-admin trả ${audit.response.status}`);
   const rolesAction = roles?.data ? <EditAssignments staff={staff.data} roles={roles.data.items} /> : undefined;
   return (
-    <StaffDetail staff={staff.data} activity={audit?.data?.items} rolesAction={rolesAction}>
-      {actions}
-    </StaffDetail>
+    <>
+      <PageLeaf label={staff.data.displayName} />
+      <StaffDetail staff={staff.data} activity={audit?.data?.items} rolesAction={rolesAction}>
+        {actions}
+      </StaffDetail>
+    </>
   );
 };
 

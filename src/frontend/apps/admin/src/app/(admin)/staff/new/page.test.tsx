@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
+import { PageLeafContext } from "@/features/shell/PageLeaf";
 import NewStaffPage from "./page";
 
 // Radix đo nút radio bằng ResizeObserver, jsdom không có.
@@ -27,13 +28,20 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   get.mockReset();
+  leaf.mockReset();
 });
 
 const manage = "identity.staff.manage";
 const assign = "identity.assignment.manage";
 const read = "identity.role.read";
 const signedIn = (permissions: string[]) => ({ state: "signed_in", user: { permissions } });
-const open = async () => render(<StepUpProvider>{await NewStaffPage()}</StepUpProvider>);
+const leaf = vi.fn();
+const open = async () =>
+  render(
+    <PageLeafContext.Provider value={leaf}>
+      <StepUpProvider>{await NewStaffPage()}</StepUpProvider>
+    </PageLeafContext.Provider>,
+  );
 
 test("chưa đăng nhập thì về /login", async () => {
   state.session = { state: "anonymous" };
@@ -46,6 +54,7 @@ test("thiếu identity.staff.manage: báo thiếu quyền, không đọc vai tr�
   await open();
   expect(screen.getByRole("heading", { name: "Bạn không có quyền xem trang này" })).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
+  expect(leaf).not.toHaveBeenCalled();
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -53,6 +62,7 @@ test("đủ quyền: vai trò lấy từ GET /api/roles", async () => {
   state.session = signedIn([manage, assign, read]);
   await open();
   expect(get.mock.calls).toEqual([["/api/roles"]]);
+  expect(leaf.mock.calls).toEqual([["Thêm nhân viên"]]);
   expect([...(screen.getByRole("combobox") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "warehouse", "qc"]);
 });
 
@@ -61,6 +71,7 @@ test.each([assign, read])("chỉ có %s: ẩn phần vai trò, không đọc vai
   await open();
   expect(screen.getByRole("textbox", { name: /Họ tên/ })).toBeTruthy();
   expect(screen.queryByRole("combobox")).toBeNull();
+  expect(leaf.mock.calls).toEqual([["Thêm nhân viên"]]);
   expect(get).not.toHaveBeenCalled();
 });
 

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StepUpProvider } from "@/features/auth/StepUpProvider";
+import { PageLeafContext } from "@/features/shell/PageLeaf";
 import RolePage from "./page";
 
 // Radix đo ô đánh dấu bằng ResizeObserver, jsdom không có.
@@ -32,14 +33,22 @@ const role = {
 const read = "identity.role.read";
 const signedIn = (permissions: string[]) => ({ state: "signed_in", user: { permissions } });
 const page = () => RolePage({ params: Promise.resolve({ code: "warehouse" }) });
-const view = async () => <StepUpProvider>{await page()}</StepUpProvider>;
+const leaf = vi.fn();
+const view = async () => (
+  <PageLeafContext.Provider value={leaf}>
+    <StepUpProvider>{await page()}</StepUpProvider>
+  </PageLeafContext.Provider>
+);
 
 beforeEach(() => {
   state.session = signedIn([read, "identity.role.manage"]);
   state.result = { data: role, response: { status: 200 } };
   state.get = vi.fn(async () => state.result);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  leaf.mockReset();
+});
 
 test("chưa đăng nhập thì về /login, không đọc vai trò", async () => {
   state.session = { state: "anonymous" };
@@ -52,6 +61,7 @@ test("thiếu identity.role.read: báo thiếu quyền, không đọc vai trò",
   render(await view());
   expect(screen.getByRole("heading", { level: 1, name: "Bạn không có quyền xem trang này" })).toBeTruthy();
   expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(leaf).not.toHaveBeenCalled();
   expect(state.get).not.toHaveBeenCalled();
 });
 
@@ -59,6 +69,7 @@ test("đọc vai trò theo mã; có identity.role.manage thì sửa được", a
   render(await view());
   expect(state.get).toHaveBeenCalledExactlyOnceWith("/api/roles/{code}", { params: { path: { code: "warehouse" } } });
   expect(screen.getByRole("heading", { level: 1, name: "Nhân viên kho" })).toBeTruthy();
+  expect(leaf.mock.calls).toEqual([["Nhân viên kho"]]);
   expect(screen.getAllByRole("checkbox").map((c) => (c as HTMLButtonElement).disabled)).toEqual(Array(6).fill(false));
 });
 
@@ -83,6 +94,7 @@ test.each([404, 400])("mã lạ (%i): Không tìm thấy vai trò, có đường
   render(await view());
   expect(screen.getByRole("heading", { name: "Không tìm thấy vai trò" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Về danh sách" }).getAttribute("href")).toBe("/roles");
+  expect(leaf).not.toHaveBeenCalled();
   expect(screen.queryByRole("checkbox")).toBeNull();
 });
 

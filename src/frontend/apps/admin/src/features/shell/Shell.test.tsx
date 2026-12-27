@@ -1,6 +1,7 @@
 import { Toaster } from "@minibox/ui";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { PageLeaf } from "./PageLeaf";
 import { type Section, sections } from "./Sections";
 import { Shell } from "./Shell";
 
@@ -107,4 +108,64 @@ test("trang hồ sơ có tiêu đề và đường dẫn Hồ sơ của tôi", (
   expect(trail.getByText("Hồ sơ của tôi")).toBeTruthy();
   // Thanh app trên mobile.
   expect(screen.getAllByText("Hồ sơ của tôi")).toHaveLength(2);
+});
+
+const shell = (leaf?: string, permissions = fake.map((f) => f.permission)) => (
+  <Shell displayName="Mai Anh" email="mai@minibox.test" theme="system" permissions={permissions}>
+    {leaf ? <PageLeaf label={leaf} /> : <p>danh sách</p>}
+  </Shell>
+);
+// Mỗi mục là [chữ, href]; dấu ngăn cách bị aria-hidden nên không tính.
+const crumbs = () =>
+  within(within(screen.getByRole("navigation", { name: "Đường dẫn" })).getByRole("list"))
+    .getAllByRole("listitem")
+    .map((li) => [li.textContent, li.querySelector("a")?.getAttribute("href") ?? null]);
+const mobileTitle = () => screen.getByRole("banner").querySelector("p")?.textContent;
+
+test.each([
+  ["/staff/new", "Thêm nhân viên", "Nhân viên", "/staff"],
+  ["/staff/id-anh", "Đỗ Ánh", "Nhân viên", "/staff"],
+  ["/roles/warehouse", "Thủ kho Đức", "Vai trò", "/roles"],
+])("ở %s: đường dẫn tới %s qua mục cha, tiêu đề mobile là mục cuối", (path, leaf, parent, href) => {
+  pathname = path;
+  render(shell(leaf));
+  expect(crumbs()).toEqual([
+    ["Trang chủ", "/"],
+    [parent, href],
+    [leaf, null],
+  ]);
+  expect(mobileTitle()).toBe(leaf);
+});
+
+test("từ trang chi tiết về danh sách thì tên cũ biến mất", () => {
+  pathname = "/staff/id-anh";
+  const { rerender } = render(shell("Đỗ Ánh"));
+  pathname = "/staff";
+  rerender(shell());
+  expect(screen.queryByText("Đỗ Ánh")).toBeNull();
+  expect(crumbs()).toEqual([
+    ["Trang chủ", "/"],
+    ["Quản trị", null],
+    ["Nhân viên", null],
+  ]);
+  expect(mobileTitle()).toBe("Nhân viên");
+});
+
+test("chuyển thẳng giữa hai trang chi tiết thì hiện tên mới", () => {
+  pathname = "/staff/id-anh";
+  const { rerender } = render(shell("Đỗ Ánh"));
+  pathname = "/staff/id-duc";
+  rerender(shell("Lê Đức"));
+  expect(screen.queryByText("Đỗ Ánh")).toBeNull();
+  expect(crumbs().at(-1)).toEqual(["Lê Đức", null]);
+  expect(mobileTitle()).toBe("Lê Đức");
+});
+
+test("không có mục cha trong menu thì đường dẫn bỏ mục cha", () => {
+  pathname = "/staff/id-anh";
+  render(shell("Đỗ Ánh", []));
+  expect(crumbs()).toEqual([
+    ["Trang chủ", "/"],
+    ["Đỗ Ánh", null],
+  ]);
 });
