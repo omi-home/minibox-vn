@@ -88,6 +88,18 @@ test("mất mạng: toast câu chung, ba ô giữ nguyên dữ liệu", async ()
   expect(again().value).toBe("mat-khau-moi-1");
 });
 
+test("502 không có thân: toast lỗi chung, ba ô giữ nguyên, không báo thành công", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { "Content-Length": "0" } }));
+  render(<PasswordForm />);
+  fill("mat-khau-cu-1", "mat-khau-moi-1", "mat-khau-moi-1");
+  submit();
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." })));
+  expect(toast).toHaveBeenCalledTimes(1);
+  expect(current().value).toBe("mat-khau-cu-1");
+  expect(next().value).toBe("mat-khau-moi-1");
+  expect(again().value).toBe("mat-khau-moi-1");
+});
+
 test("thành công: gửi đúng body tới /api/me/password, xóa form và báo toast", async () => {
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
   render(<PasswordForm />);

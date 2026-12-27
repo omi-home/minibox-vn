@@ -7,12 +7,8 @@ import { messages } from "@/shared/messages";
 
 const text = messages.profile;
 
-/** Mã lỗi mật khẩu mới của BFF và câu hiện dưới ô `Mật khẩu mới`. */
-const newPasswordErrors: Record<string, string> = {
-  password_too_short: messages.errors.password_too_short,
-  password_too_long: messages.errors.password_too_long,
-  password_too_common: messages.errors.password_too_common,
-};
+/** Mã lỗi chính sách mật khẩu mới của BFF; câu hiện dưới ô `Mật khẩu mới` lấy từ `errorText`. */
+const newPasswordCodes = ["password_too_short", "password_too_long", "password_too_common"];
 
 /**
  * Form đổi mật khẩu của chính người dùng. Hai mật khẩu mới lệch nhau thì báo ở ô nhập lại và không gửi;
@@ -41,8 +37,8 @@ export const PasswordForm = () => {
       const { error: failure, response } = await api().POST("/api/me/password", { body: { currentPassword, newPassword } });
       const code = problemCode(failure);
       if (code === "current_password_invalid") setError({ field: "current", text: messages.errors.current_password_invalid });
-      else if (code && newPasswordErrors[code]) setError({ field: "next", text: newPasswordErrors[code] });
-      else if (failure) toast({ tone: "danger", title: errorText(failure, response) });
+      else if (code && newPasswordCodes.includes(code)) setError({ field: "next", text: errorText(failure) });
+      else if (!response.ok) toast({ tone: "danger", title: errorText(failure, response) });
       else {
         form.reset();
         toast({ title: text.changedTitle, description: text.changedDescription });
