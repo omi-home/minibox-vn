@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useLayoutEffect } from "react";
 
 /** Nơi `Shell` nhận tên trang chi tiết; `undefined` là không còn trang nào báo tên. Ngoài `Shell` thì bỏ qua. */
 export const PageLeafContext = createContext<(label: string | undefined) => void>(() => {});
@@ -12,7 +12,7 @@ export const PageLeafContext = createContext<(label: string | undefined) => void
  */
 export const PageLeaf = ({ label }: { label: string }) => {
   const report = useContext(PageLeafContext);
-  useEffect(() => {
+  useLayoutEffect(() => {
     report(label);
     return () => report(undefined);
   }, [label, report]);
