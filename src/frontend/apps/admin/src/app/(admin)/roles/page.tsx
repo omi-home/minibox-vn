@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { Forbidden } from "@/features/shell/Forbidden";
-import { RoleList } from "@/features/roles/RoleList";
+import { Forbidden } from "@/features/shell/components/Forbidden";
+import { RoleList } from "@/features/roles/components/RoleList";
 import { can } from "@/shared/model/access";
 import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";

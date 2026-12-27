@@ -4,12 +4,12 @@ import { Alert, Box, Button, Input, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
-import { useStepUp } from "@/features/auth/StepUpProvider";
+import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
-import { type Draft, draftErrors, fromDrafts } from "./assignments";
+import { type Draft, draftErrors, fromDrafts } from "../model/assignments";
 import { LinkDialog } from "./LinkDialog";
 
 const text = messages.staffForm;

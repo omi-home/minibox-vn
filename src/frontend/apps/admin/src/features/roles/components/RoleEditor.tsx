@@ -5,11 +5,11 @@ import { ShieldCheckIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useRef, useState } from "react";
-import { useStepUp } from "@/features/auth/StepUpProvider";
+import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
-import { permissionGroups } from "./permissions";
+import { permissionGroups } from "../model/permissions";
 import type { RoleRow } from "./RoleList";
 
 /** Phần của một vai trò (`GET /api/roles/{code}`) mà trang sửa quyền dùng. */

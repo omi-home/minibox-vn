@@ -4,12 +4,12 @@ import { problemCode } from "@minibox/api-clients";
 import { Alert, Button, Sheet, SheetContent, SheetTrigger, toast } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { useStepUp } from "@/features/auth/StepUpProvider";
+import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
-import { type Draft, draftErrors, fromDrafts, toDrafts } from "./assignments";
+import { type Draft, draftErrors, fromDrafts, toDrafts } from "../model/assignments";
 import type { StaffProfile } from "./StaffDetail";
 
 const text = messages.assignmentEdit;

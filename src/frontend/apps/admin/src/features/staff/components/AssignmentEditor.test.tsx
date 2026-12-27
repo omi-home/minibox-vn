@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AssignmentEditor } from "./AssignmentEditor";
-import type { Draft } from "./assignments";
+import type { Draft } from "../model/assignments";
 
 afterEach(cleanup);
 

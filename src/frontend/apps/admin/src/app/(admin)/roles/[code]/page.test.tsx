@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { StepUpProvider } from "@/features/auth/StepUpProvider";
-import { PageLeafContext } from "@/features/shell/PageLeaf";
+import { StepUpProvider } from "@/features/auth/components/StepUpProvider";
+import { PageLeafContext } from "@/features/shell/components/PageLeaf";
 import RolePage from "./page";
 
 // Radix đo ô đánh dấu bằng ResizeObserver, jsdom không có.

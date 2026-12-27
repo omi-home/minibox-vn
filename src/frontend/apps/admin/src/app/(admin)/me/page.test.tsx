@@ -9,7 +9,7 @@ vi.mock("next/navigation", () => ({
     throw new Error(`redirect ${to}`);
   },
 }));
-vi.mock("@/features/profile/PasswordForm", () => ({ PasswordForm: () => <section aria-label="Đổi mật khẩu" /> }));
+vi.mock("@/features/profile/components/PasswordForm", () => ({ PasswordForm: () => <section aria-label="Đổi mật khẩu" /> }));
 
 const user = {
   id: "11111111-1111-4111-8111-111111111111",

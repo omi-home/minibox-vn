@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
-import { AuthCard } from "@/features/auth/AuthCard";
-import { MfaForm } from "@/features/auth/MfaForm";
+import { AuthCard } from "@/features/auth/components/AuthCard";
+import { MfaForm } from "@/features/auth/components/MfaForm";
 import { messages } from "@/shared/model/messages";
 import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 

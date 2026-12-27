@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { StepUpProvider } from "@/features/auth/StepUpProvider";
+import { StepUpProvider } from "@/features/auth/components/StepUpProvider";
 import { StaffForm } from "./StaffForm";
 
 // Radix đo nút radio bằng ResizeObserver, jsdom không có.

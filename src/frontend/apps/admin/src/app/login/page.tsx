@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
-import { AuthCard } from "@/features/auth/AuthCard";
-import { LoginForm } from "@/features/auth/LoginForm";
+import { AuthCard } from "@/features/auth/components/AuthCard";
+import { LoginForm } from "@/features/auth/components/LoginForm";
 import { messages } from "@/shared/model/messages";
 import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 

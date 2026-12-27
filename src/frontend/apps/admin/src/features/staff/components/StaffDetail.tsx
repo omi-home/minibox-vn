@@ -1,7 +1,7 @@
 import { Alert, Box, Button, EmptyState, formatDateTime, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { actionLabel } from "@/features/audit/actions";
+import { actionLabel } from "@/features/audit/model/actions";
 import { messages } from "@/shared/model/messages";
 import { MfaBadge, StatusBadge } from "./StaffBadges";
 import type { StaffRow } from "./StaffList";

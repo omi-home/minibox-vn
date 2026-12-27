@@ -3,7 +3,7 @@
 @import "@minibox/ui/theme.css";
 
 /*
- * Hệ hộp quay (panel thương hiệu trang đăng nhập, features/auth/BrandArt.tsx): mặt phẳng quỹ đạo nghiêng --tilt và ép dẹt --squash
+ * Hệ hộp quay (panel thương hiệu trang đăng nhập, features/auth/components/BrandArt.tsx): mặt phẳng quỹ đạo nghiêng --tilt và ép dẹt --squash
  * thành elip; mỗi hộp nằm trên một "cánh tay" quay quanh tâm, thân hộp quay ngược và giãn lại (--unsquash) để luôn đứng
  * thẳng. Nửa gần (dưới) hộp to, rõ và nằm trước khối tâm; nửa xa nhỏ, mờ và lùi ra sau. Chỉ transform/opacity (z-index đổi
  * bậc ở giữa vòng).

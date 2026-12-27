@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { AuditLog, type AuditFilter } from "@/features/audit/AuditLog";
-import { Forbidden } from "@/features/shell/Forbidden";
+import { AuditLog, type AuditFilter } from "@/features/audit/components/AuditLog";
+import { Forbidden } from "@/features/shell/components/Forbidden";
 import { can } from "@/shared/model/access";
 import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";

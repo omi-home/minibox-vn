@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { RoleList, type RoleRow } from "./RoleList";
-import { permissionGroups } from "./permissions";
+import { permissionGroups } from "../model/permissions";
 
 const owner: RoleRow = {
   code: "owner",

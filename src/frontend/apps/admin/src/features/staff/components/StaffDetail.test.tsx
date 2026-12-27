@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { actionLabel, valueLabel } from "@/features/audit/actions";
+import { actionLabel, valueLabel } from "@/features/audit/model/actions";
 import { StaffDetail, type StaffProfile } from "./StaffDetail";
 
 afterEach(cleanup);

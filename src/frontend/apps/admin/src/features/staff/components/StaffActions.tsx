@@ -3,7 +3,7 @@ import { ArrowsClockwiseIcon, LockKeyIcon, LockKeyOpenIcon } from "@phosphor-ico
 import { Button, ConfirmDialog, toast } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { useStepUp } from "@/features/auth/StepUpProvider";
+import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { api } from "@/shared/api/client";
 import { errorText } from "@/shared/model/errorText";
 import { messages } from "@/shared/model/messages";

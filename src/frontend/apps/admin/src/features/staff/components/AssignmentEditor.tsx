@@ -2,7 +2,7 @@
 import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { Button, Input, RadioGroup, Select } from "@minibox/ui";
 import { messages } from "@/shared/model/messages";
-import { type Draft, draftErrors, ownerRole } from "./assignments";
+import { type Draft, draftErrors, ownerRole } from "../model/assignments";
 
 const text = messages.assignment;
 

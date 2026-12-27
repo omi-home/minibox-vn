@@ -1,9 +1,9 @@
 import { Button, EmptyState } from "@minibox/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { RoleEditor } from "@/features/roles/RoleEditor";
-import { Forbidden } from "@/features/shell/Forbidden";
-import { PageLeaf } from "@/features/shell/PageLeaf";
+import { RoleEditor } from "@/features/roles/components/RoleEditor";
+import { Forbidden } from "@/features/shell/components/Forbidden";
+import { PageLeaf } from "@/features/shell/components/PageLeaf";
 import { can } from "@/shared/model/access";
 import { bff } from "@/shared/api/bff";
 import { getSession } from "@/shared/use-cases/session";

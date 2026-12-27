@@ -1,7 +1,7 @@
 import { toast } from "@minibox/ui";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { StepUpProvider } from "@/features/auth/StepUpProvider";
+import { StepUpProvider } from "@/features/auth/components/StepUpProvider";
 import { type RoleDetail, RoleEditor } from "./RoleEditor";
 
 // Radix đo ô đánh dấu bằng ResizeObserver, jsdom không có.

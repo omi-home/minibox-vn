@@ -3,7 +3,7 @@ import { Box, Combobox, DataTable, DateRangePicker, formatDateTime, PageHeader, 
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { messages } from "@/shared/model/messages";
-import { actionLabel, valueLabel } from "./actions";
+import { actionLabel, valueLabel } from "../model/actions";
 
 /** Một dòng nhật ký (`GET /api/audit`). */
 export type AuditRow = {

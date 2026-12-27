@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { StepUpProvider } from "@/features/auth/StepUpProvider";
-import { Shell } from "@/features/shell/Shell";
+import { StepUpProvider } from "@/features/auth/components/StepUpProvider";
+import { Shell } from "@/features/shell/components/Shell";
 import { getSession } from "@/shared/use-cases/session";
 import { THEME_COOKIE, themeOf } from "@/shared/model/theme";
 

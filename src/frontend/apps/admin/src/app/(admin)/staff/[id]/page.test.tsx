@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { StepUpProvider } from "@/features/auth/StepUpProvider";
-import { PageLeafContext } from "@/features/shell/PageLeaf";
+import { StepUpProvider } from "@/features/auth/components/StepUpProvider";
+import { PageLeafContext } from "@/features/shell/components/PageLeaf";
 import StaffDetailPage from "./page";
 
 const state = vi.hoisted(() => ({ session: undefined as unknown, get: undefined as unknown as (path: string, init?: unknown) => Promise<unknown> }));

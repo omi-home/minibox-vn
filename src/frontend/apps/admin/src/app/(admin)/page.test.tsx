@@ -1,8 +1,8 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useStepUp } from "@/features/auth/StepUpProvider";
-import { Forbidden } from "@/features/shell/Forbidden";
-import { type Section, sections } from "@/features/shell/Sections";
+import { useStepUp } from "@/features/auth/components/StepUpProvider";
+import { Forbidden } from "@/features/shell/components/Forbidden";
+import { type Section, sections } from "@/features/shell/components/Sections";
 import type { Session } from "@/shared/model/session";
 import AdminLayout from "./layout";
 import HomePage from "./page";

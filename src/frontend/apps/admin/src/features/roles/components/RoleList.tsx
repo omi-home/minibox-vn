@@ -2,7 +2,7 @@
 import { DataTable, PageHeader } from "@minibox/ui";
 import Link from "next/link";
 import { messages } from "@/shared/model/messages";
-import { permissionGroups } from "./permissions";
+import { permissionGroups } from "../model/permissions";
 
 /** Phần của một vai trò (`GET /api/roles`) mà danh sách dùng. */
 export type RoleRow = {
