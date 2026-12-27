@@ -52,37 +52,29 @@ test("/activate luôn vào được dù đã đăng nhập hay chưa", async () 
 test("mfa_required: mọi trang trừ /mfa và /activate thì về /mfa", async () => {
   for (const path of ["/", "/orders", "/login", "/mfa/setup"]) {
     expect(await go(path, session("mfa_required")), path).toBe("/mfa");
-    expect(gate(path, "mfa_required"), path).toBe("/mfa");
   }
   expect(await go("/mfa", session("mfa_required"))).toBeNull();
   expect(await go("/activate", session("mfa_required"))).toBeNull();
-  expect(gate("/mfa", "mfa_required")).toBeUndefined();
   expect(gate("/api/anything", "mfa_required")).toBeUndefined();
 });
 
 test("mfa_setup_required: về /mfa/setup trừ /mfa/setup và /activate", async () => {
   for (const path of ["/", "/orders", "/login", "/mfa"]) {
     expect(await go(path, session("mfa_setup_required")), path).toBe("/mfa/setup");
-    expect(gate(path, "mfa_setup_required"), path).toBe("/mfa/setup");
   }
   expect(await go("/mfa/setup", session("mfa_setup_required"))).toBeNull();
   expect(await go("/activate", session("mfa_setup_required"))).toBeNull();
-  expect(gate("/mfa/setup", "mfa_setup_required")).toBeUndefined();
 });
 
 test("signed_in vào /login hoặc /mfa thì về /, vào /mfa/setup được ở lại", async () => {
   expect(await go("/mfa", session("signed_in"))).toBe("/");
   expect(await go("/mfa/setup", session("signed_in"))).toBeNull();
-  expect(gate("/mfa", "signed_in")).toBe("/");
-  expect(gate("/mfa/setup", "signed_in")).toBeUndefined();
   expect(gate("/login", "signed_in")).toBe("/");
 });
 
 test("anonymous vào /mfa hoặc /mfa/setup thì về /login", async () => {
   expect(await go("/mfa", session("anonymous"))).toBe("/login");
   expect(await go("/mfa/setup", session("anonymous"))).toBe("/login");
-  expect(gate("/mfa", "anonymous")).toBe("/login");
-  expect(gate("/mfa/setup", "anonymous")).toBe("/login");
 });
 
 test("BFF lỗi thì không chuyển trang với mọi trạng thái MFA chờ", async () => {
