@@ -111,6 +111,18 @@ func (e *relayEnv) state(t *testing.T, id uuid.UUID) outboxState {
 	return s
 }
 
+// dbClock trả clock_timestamp() của PostgreSQL: cùng đồng hồ với các mốc do
+// database tính (next_attempt_at, sent_at, updated_at), không lệch với đồng
+// hồ của máy chạy test.
+func (e *relayEnv) dbClock(t *testing.T) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := e.pool.QueryRow(testContext(t), `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatalf("đọc clock_timestamp(): %v", err)
+	}
+	return now
+}
+
 // wantUnchanged kiểm dòng id còn y nguyên như before.
 func (e *relayEnv) wantUnchanged(t *testing.T, id uuid.UUID, before outboxState) {
 	t.Helper()
@@ -302,11 +314,11 @@ func TestSendBatchPostponesRejectedEvent(t *testing.T) {
 				if m.ID != firstID {
 					return nil
 				}
-				rejectedAt = time.Now().Truncate(time.Microsecond)
+				rejectedAt = e.dbClock(t)
 				return errors.New("broker từ chối")
 			}}
 			wantBatch(t, e.relay(pub), 1)
-			after := time.Now()
+			after := e.dbClock(t)
 
 			pub.wantIDs(t, firstID, secondID)
 			e.wantSent(t, secondID)
