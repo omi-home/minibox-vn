@@ -248,7 +248,7 @@ test("dòng null đi thẳng ra write như dòng không phải JSON", () => {
 });
 
 test("bật tùy chọn in test đạt: một dòng cho test đạt, gồm subtest, không lẫn log của test", () => {
-  const { r, text } = reader(true);
+  const { r, text } = reader({ printPass: true });
   r.push(ev("run", "p", "TestĐạt"));
   r.push(ev("output", "p", "TestĐạt", "=== RUN   TestĐạt\n"));
   r.push(ev("output", "p", "TestĐạt", "    x_test.go:3: log Ánh\n"));
@@ -256,13 +256,14 @@ test("bật tùy chọn in test đạt: một dòng cho test đạt, gồm subte
   r.push(ev("output", "p", "TestĐạt/sub", "--- PASS: TestĐạt/sub (0.01s)\n"));
   r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt/sub", Elapsed: 0.01 }) + "\n");
   r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt", Elapsed: 0.02 }) + "\n");
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestNhanh", Elapsed: 0 }) + "\n");
   r.end();
-  assert.equal(text(), "PASS p TestĐạt/sub (0.01s)\nPASS p TestĐạt (0.02s)\n");
-  assert.equal(r.count, 2);
+  assert.equal(text(), "PASS p TestĐạt/sub (0.01s)\nPASS p TestĐạt (0.02s)\nPASS p TestNhanh (0s)\n");
+  assert.equal(r.count, 3);
 });
 
 test("bật tùy chọn in test đạt: test bị bỏ qua in một dòng riêng, đếm chỉ test đạt+hỏng", () => {
-  const { r, text } = reader(true);
+  const { r, text } = reader({ printPass: true });
   r.push(ev("output", "p", "TestBỏ", "--- SKIP: TestBỏ (0.00s)\n"));
   r.push(JSON.stringify({ Action: "skip", Package: "p", Test: "TestBỏ", Elapsed: 0.005 }) + "\n");
   r.push(ev("output", "p", "TestĐạt", "--- PASS: TestĐạt (0.00s)\n"));

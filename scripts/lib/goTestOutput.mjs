@@ -5,11 +5,11 @@
  * Mặc định test đạt không in gì thêm; bật `deps.printPass` thì mỗi test đạt/bị bỏ qua
  * in một dòng `PASS|SKIP <gói> <test> (<thời gian>s)`. `count` đếm số test đã chạy xong (pass/fail cấp test).
  * @param {(s: string) => void} write
- * @param {{printPass?: boolean} | boolean} [deps] đối tượng tùy chọn, hoặc `true` nghĩa là bật printPass
+ * @param {{printPass?: boolean}} [deps]
  * @returns {{ push: (chunk: string) => void, end: () => void, count: number }}
  */
 export function createGoTestReader(write, deps = {}) {
-  const printPass = deps === true || deps?.printPass === true;
+  const printPass = deps?.printPass === true;
   let buf = "";
   let count = 0;
   // Output đang giữ, khóa theo `${Package}\u0000${Test}` hoặc `${Package}` cho cấp gói.
@@ -72,7 +72,7 @@ export function createGoTestReader(write, deps = {}) {
         held.delete(ev.Package + "\u0000" + ev.Test);
         if (ev.Action === "pass") count++;
         if (printPass) {
-          const elapsed = typeof ev.Elapsed === "number" && ev.Elapsed > 0 ? ` (${ev.Elapsed}s)` : "";
+          const elapsed = typeof ev.Elapsed === "number" ? ` (${ev.Elapsed}s)` : "";
           write(`${ev.Action === "pass" ? "PASS" : "SKIP"} ${ev.Package} ${ev.Test}${elapsed}\n`);
         }
       } else if (ev.Action === "pass") {

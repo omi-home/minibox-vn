@@ -227,7 +227,7 @@ test("nhóm rabbitmq in tên test đạt kèm tổng số test", async () => {
   assert.equal(code, 0);
   assert.ok(text.includes("PASS minibox/pkg/rabbitmq TestPublishDeliversMessage (0.12s)\n"), text);
   assert.ok(text.includes("PASS minibox/pkg/rabbitmq TestPublishDeliversMessage/sub (0.01s)\n"), text);
-  assert.ok(text.includes("SKIP minibox/pkg/rabbitmq TestBỏQua\n"), text);
+  assert.ok(text.includes("SKIP minibox/pkg/rabbitmq TestBỏQua (0s)\n"), text);
   assert.ok(text.includes("rabbitmq: 2 test đã chạy\n"), text);
 });
 
