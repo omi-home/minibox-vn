@@ -26,12 +26,8 @@ const SERVICE_SPECS = [
     namePrefix: "minibox-test-rabbitmq-",
     containerPort: 5672,
     image: RABBITMQ_IMAGE,
-    runArgs: () => [
-      // `--user rabbitmq` bắt buộc: xem chú thích SERVICE_SPECS ở đầu file.
-      "--user", "rabbitmq",
-      "-e", "RABBITMQ_DEFAULT_USER=guest",
-      "-e", "RABBITMQ_DEFAULT_PASS=guest",
-    ],
+    // `--user rabbitmq` bắt buộc: xem chú thích SERVICE_SPECS ở đầu file.
+    runArgs: ["--user", "rabbitmq", "-e", "RABBITMQ_DEFAULT_USER=guest", "-e", "RABBITMQ_DEFAULT_PASS=guest"],
     url: (port) => `amqp://guest:guest@127.0.0.1:${port}/`,
     readyArgs: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"],
   },
@@ -41,10 +37,7 @@ const SERVICE_SPECS = [
     namePrefix: "minibox-test-postgres-",
     containerPort: 5432,
     image: POSTGRES_IMAGE,
-    runArgs: () => [
-      "-e", "POSTGRES_PASSWORD=postgres",
-      "-e", "POSTGRES_DB=postgres",
-    ],
+    runArgs: ["-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=postgres"],
     url: (port) => `postgres://postgres:postgres@127.0.0.1:${port}/postgres?sslmode=disable`,
     // Cần `-h 127.0.0.1`: server tạm lúc khởi tạo chỉ nghe Unix socket, `pg_isready`
     // không có `-h` sẽ báo sẵn sàng quá sớm.
@@ -94,29 +87,25 @@ async function waitReady(deps, name, readyArgs, timeoutMs) {
 }
 
 /**
- * removeContainers xóa các container đã dựng (best-effort, không ném lỗi).
+ * removeContainers xóa các container trong danh sách dùng chung.
  * @param {typeof run} runner
- * @param {string[]} names
+ * @param {string[]} names danh sách tên dùng chung, bị rỗng hóa sau khi xóa
  * @returns {Promise<void>}
  */
 async function removeContainers(runner, names) {
-  for (const name of names) {
-    try {
-      await runner("docker", ["rm", "-f", name], {});
-    } catch {
-      // Đã xóa hoặc Docker chết: xóa là dọn dẹp, không che lỗi chính.
-    }
-  }
+  for (const name of names) await runner("docker", ["rm", "-f", name], {});
+  names.length = 0;
 }
 
 /**
  * ensureTestContainers dựng container tạm cho từng URL còn thiếu trong env,
- * chờ chính dịch vụ sẵn sàng qua `docker exec`, và luôn xóa đúng các container
- * đã dựng khi `cleanup()` được gọi (kể cả khi `docker run` hỏng giữa chừng).
+ * chờ chính dịch vụ sẵn sàng qua `docker exec`. Tên container được ghi vào
+ * `deps.containers` (danh sách dùng chung) TRƯỚC khi gọi `docker run` để
+ * handler tín hiệu xóa đúng kể cả khi tiến trình sắp thoát.
  * Docker không chạy, `docker run` hỏng, hoặc container quá hạn không sẵn sàng
- * đều ném lỗi nêu rõ container/bước; container đã dựng trước đó vẫn bị xóa.
+ * đều ném lỗi nêu rõ container/bước.
  * @param {NodeJS.ProcessEnv} env biến môi trường hiện tại (không bị sửa)
- * @param {{run?: typeof run, freePort?: () => Promise<number>, readyTimeoutMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number}} [deps]
+ * @param {{run?: typeof run, freePort?: () => Promise<number>, readyTimeoutMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, containers?: string[]}} [deps]
  * @returns {Promise<{env: NodeJS.ProcessEnv, containers: string[], cleanup: () => Promise<void>}>}
  */
 export async function ensureTestContainers(env, deps = {}) {
@@ -125,73 +114,71 @@ export async function ensureTestContainers(env, deps = {}) {
   const timeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const sleep = deps.sleep ?? defaultSleep;
   const now = deps.now ?? Date.now;
+  const containers = deps.containers ?? [];
+  const cleanup = () => removeContainers(runner, containers);
   const needed = SERVICE_SPECS.filter((s) => !env[s.envKey]);
   const outEnv = { ...env };
-  const containers = [];
-  const cleanup = () => removeContainers(runner, containers);
   if (needed.length === 0) return { env: outEnv, containers, cleanup };
-  try {
-    if ((await runner("docker", ["info"], {})) !== 0) {
-      throw new Error("Docker không chạy nên không dựng được container tạm");
-    }
-    for (const spec of needed) {
-      const port = await portOf();
-      const name = `${spec.namePrefix}${port}`;
-      containers.push(name);
-      outEnv[spec.envKey] = spec.url(port);
-      const runCode = await runner("docker", ["run", "-d", "--rm", "--name", name, "-p", `127.0.0.1:${port}:${spec.containerPort}`, ...spec.runArgs(port), spec.image], {});
-      if (runCode !== 0) throw new Error(`không dựng được container ${spec.label} tạm ${name} (mã ${runCode})`);
-      const ready = await waitReady({ run: runner, sleep, now }, name, spec.readyArgs, timeoutMs);
-      if (!ready) throw new Error(`container ${spec.label} tạm ${name} không sẵn sàng sau ${timeoutMs} ms`);
-    }
-    return { env: outEnv, containers, cleanup };
-  } catch (e) {
-    await cleanup();
-    throw e;
+  if ((await runner("docker", ["info"], {})) !== 0) {
+    throw new Error("Docker không chạy nên không dựng được container tạm");
   }
+  for (const spec of needed) {
+    const port = await portOf();
+    const name = `${spec.namePrefix}${port}`;
+    containers.push(name);
+    outEnv[spec.envKey] = spec.url(port);
+    const runCode = await runner("docker", ["run", "-d", "--rm", "--name", name, "-p", `127.0.0.1:${port}:${spec.containerPort}`, ...spec.runArgs, spec.image], {});
+    if (runCode !== 0) throw new Error(`không dựng được container ${spec.label} tạm ${name} (mã ${runCode})`);
+    const ready = await waitReady({ run: runner, sleep, now }, name, spec.readyArgs, timeoutMs);
+    if (!ready) throw new Error(`container ${spec.label} tạm ${name} không sẵn sàng sau ${timeoutMs} ms`);
+  }
+  return { env: outEnv, containers, cleanup };
 }
 
 /**
  * withTestContainers chạy `fn(env)` với các container tạm đã sẵn sàng, luôn xóa
- * container khi xong (kể cả khi fn hỏng). SIGINT/SIGTERM trên `deps.signals`
- * (mặc định `process`) xóa container đã dựng rồi gọi `deps.exit(code)` với mã
- * khác 0; handler được gỡ khi hàm trả về trong mọi trường hợp.
+ * container khi xong kể cả khi dựng/chạy hỏng. Danh sách tên dùng chung được
+ * ghi TRƯỚC mỗi lần `docker run`; SIGINT/SIGTERM tự xóa mọi tên trong danh sách
+ * rồi mới gọi `exit(1)` — không dựa vào `catch`, vì `process.exit` thật kết thúc
+ * ngay. Tín hiệu thứ hai khi đang dọn không dọn lại lần nữa (danh sách đã rỗng).
+ * Handler được gỡ khi hàm trả về trong mọi trường hợp.
  * @template T
  * @param {NodeJS.ProcessEnv} env
  * @param {{run?: typeof run, freePort?: () => Promise<number>, readyTimeoutMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, signals?: import("node:events").EventEmitter, exit?: (code: number) => void}} [deps]
  * @param {(env: NodeJS.ProcessEnv) => Promise<T>} fn
- * @returns {Promise<number>} mã của fn, hoặc 1 khi dựng container hỏng / có tín hiệu dừng
+ * @returns {Promise<number>} mã của fn, hoặc 1 khi dựng container hỏng / fn ném lỗi
  */
 export async function withTestContainers(env, deps = {}, fn) {
   const runner = deps.run ?? run;
   const signals = deps.signals ?? process;
   const exit = deps.exit ?? ((code) => process.exit(code));
-  let stopped = false;
-  let handle = null;
+  const containers = [];
+  let stopping = false;
   const onSignal = async () => {
-    stopped = true;
-    if (handle) await handle.cleanup().catch(() => {});
+    if (stopping) return;
+    stopping = true;
+    await removeContainers(runner, containers);
     exit(1);
   };
-  // Tín hiệu tới trước khi ensure xong: ensureTestContainers vẫn tự dọn khi lỗi
   signals.on("SIGINT", onSignal);
   signals.on("SIGTERM", onSignal);
   try {
+    let handle;
     try {
-      handle = await ensureTestContainers(env, deps);
+      handle = await ensureTestContainers(env, { ...deps, containers });
     } catch (e) {
       console.error(e.message);
+      await removeContainers(runner, containers);
       return 1;
     }
-    if (stopped) return 1;
+    if (stopping) return 1;
     try {
-      const code = await fn(handle.env);
-      return stopped ? 1 : code;
+      return await fn(handle.env);
     } catch (e) {
       console.error(e.message);
       return 1;
     } finally {
-      await handle.cleanup();
+      await removeContainers(runner, containers);
     }
   } finally {
     signals.off("SIGINT", onSignal);
