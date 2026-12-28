@@ -16,6 +16,7 @@ erDiagram
     account ||--o{ idempotency_key : "chống trùng"
     account |o--o{ audit_log : "thực hiện"
     attempt_limit
+    outbox
     role ||--o{ role_permission : "có quyền"
     account ||--o{ role_assignment : "được giao"
     role ||--o{ role_assignment : "được giao"
