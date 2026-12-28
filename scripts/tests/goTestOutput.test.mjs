@@ -60,7 +60,7 @@ test("test hỏng giữa hai test đạt: chỉ in của test hỏng", () => {
   assert.equal(r.count, 3);
 });
 
-test("subtest hỏng: output của parent và subtest con đều được in cùng lúc", () => {
+test("subtest hỏng: output của parent và subtest con đều được in", () => {
   const { r, text } = reader();
   r.push(ev("run", "p", "TestParent"));
   r.push(ev("run", "p", "TestParent/sub"));
