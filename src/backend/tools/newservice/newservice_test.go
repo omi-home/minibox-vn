@@ -205,7 +205,7 @@ func TestGenerateDemo(t *testing.T) {
 		"internal/domain/demo_item.go",
 		"internal/store/demo_item_repo.go",
 		"internal/store/queries/demo_item.sql",
-		"internal/store/queries/demo_item.sql",
+		"internal/app/command/create_demo_item.go",
 	} {
 		if _, err := os.Stat(filepath.Join(svc, rel)); err != nil {
 			t.Errorf("thiếu file đã sinh %s: %v", rel, err)
@@ -366,8 +366,9 @@ func TestGenerateExistingContract(t *testing.T) {
 // lỗi ở mọi quyền và hệ điều hành, không cần chmod hay t.Skip.
 func TestGenerateMidWriteFailureLeavesNothing(t *testing.T) {
 	repo := newRepo(t)
-	// File và thư mục cùng đích demo_item_repo.go: WalkDir gặp file trước
-	// (file được ghi), rồi thư mục cùng đích khiến ghi tiếp theo lỗi.
+	// Thư mục demo_item_repo.go được tạo trước trong bản chép mẫu: sau đổi
+	// tên nó cùng đích với file sample_item_repo.go, nên os.WriteFile lên
+	// đích đó lỗi giữa chừng ở mọi quyền và hệ điều hành.
 	clashDir := filepath.Join(repo, "src/backend/templates/service/internal/store/demo_item_repo.go")
 	if err := os.MkdirAll(clashDir, 0o755); err != nil {
 		t.Fatal(err)

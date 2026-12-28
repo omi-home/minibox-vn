@@ -153,7 +153,6 @@ func generate(repo, name string) (created []string, err error) {
 		if err != nil {
 			_ = os.RemoveAll(staging)
 			_ = os.Remove(contractStaging)
-			_ = os.Remove(contractStaging)
 		}
 	}()
 
