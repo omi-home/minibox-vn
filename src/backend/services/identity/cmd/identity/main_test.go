@@ -7,17 +7,21 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,8 +29,11 @@ import (
 	"uuid"
 
 	"minibox/internal/pgtest"
+	"minibox/internal/testwait"
 	"minibox/pkg/httpx"
+	"minibox/pkg/idempotency"
 	"minibox/pkg/migrate"
+	"minibox/pkg/outbox"
 	"minibox/pkg/uow"
 	"minibox/services/identity/database"
 	"minibox/services/identity/internal/app"
@@ -38,6 +45,9 @@ const (
 	adminOrigin = "https://admin.minibox.test"
 	testIssuer  = "https://identity.test"
 )
+
+// testWait chặn trên cho mọi lần chờ ngoài synctest, để test hỏng thay vì treo.
+const testWait = 30 * time.Second
 
 var linkRE = regexp.MustCompile(`^` + regexp.QuoteMeta(adminOrigin) + `/activate#token=[A-Za-z0-9_-]+\n$`)
 
@@ -500,5 +510,164 @@ func TestHealthcheckNotReady(t *testing.T) {
 	serveHealth(t, func(context.Context) error { return errors.New("db down") })
 	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
 		t.Fatalf("code = %d, muốn 1", code)
+	}
+}
+
+// useFreePort trỏ server sang một cổng trống và trả địa chỉ của nó.
+func useFreePort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	prev := listenAddr
+	t.Cleanup(func() { listenAddr = prev })
+	listenAddr = l.Addr().String()
+	return listenAddr
+}
+
+func accepts(addr string) bool {
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// receive chờ một giá trị từ ch; hết giờ thì test hỏng.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(testWait):
+		t.Fatalf("hết %s mà chưa thấy: %s", testWait, what)
+		panic("không tới đây")
+	}
+}
+
+// TestServeStopsBackgroundAfterRequests kiểm lúc dừng: relay còn gửi khi request
+// cuối chưa xong, và serve chỉ trả về khi relay đã trả kết nối về pool.
+func TestServeStopsBackgroundAfterRequests(t *testing.T) {
+	newDB(t)
+	captureLogs(t)
+	addr, pool := useFreePort(t), openPool(t)
+	tx := uow.New(pool)
+
+	publishing := make(chan uuid.UUID, 1)
+	pub := fakePublisher{publish: func(ctx context.Context, m outbox.Message) error {
+		publishing <- m.ID
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	inFlight, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(inFlight)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	type result struct {
+		err  error
+		busy int32
+	}
+	served := make(chan result, 1)
+	go func() {
+		err := serve(ctx, h, tx, pub, idempotency.New(tx))
+		served <- result{err, pool.Stat().AcquiredConns()}
+	}()
+	t.Cleanup(cancel)
+	t.Cleanup(releaseOnce)
+	testwait.Until(t, testWait, "server nhận kết nối", func() bool { return accepts(addr) })
+
+	status := make(chan string, 1)
+	go func() {
+		resp, err := http.Get("http://" + addr + "/")
+		if err != nil {
+			status <- err.Error()
+			return
+		}
+		resp.Body.Close()
+		status <- resp.Status
+	}()
+	receive(t, inFlight, "request đang chạy")
+	cancel()
+	testwait.Until(t, testWait, "server thôi nhận kết nối", func() bool { return !accepts(addr) })
+
+	event := insertEvent(t, pool, 0)
+	if got := receive(t, publishing, "relay gửi sự kiện khi request cuối chưa xong"); got != event {
+		t.Errorf("relay gửi %v, muốn %v", got, event)
+	}
+	releaseOnce()
+	if got := receive(t, status, "phản hồi của request cuối"); got != "204 No Content" {
+		t.Errorf("request cuối nhận %q, muốn 204", got)
+	}
+	got := receive(t, served, "serve trả về")
+	if got.err != nil || got.busy != 0 {
+		t.Errorf("serve trả %v với %d kết nối còn giữ, muốn nil và 0", got.err, got.busy)
+	}
+}
+
+// TestServerWorksWithoutBroker chạy server thật khi RabbitMQ ngừng: vẫn sẵn sàng,
+// tạo nhân viên vẫn thành công, sự kiện nằm chờ, việc dọn vẫn chạy, và log không
+// lộ mật khẩu broker.
+func TestServerWorksWithoutBroker(t *testing.T) {
+	newDB(t)
+	pool := openPool(t)
+	insertKey(t, pool, insertAccount(t, pool), 25*time.Hour)
+	signer, keyPEM := newSigner(t)
+	brokerAddr := useFreePort(t) // không ai lắng nghe ở đây
+	addr := useFreePort(t)
+	t.Setenv("JWT_ISSUER", testIssuer)
+	t.Setenv("JWT_SIGNING_KEY", string(keyPEM))
+	t.Setenv("MFA_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("RABBITMQ_URL", fmt.Sprintf("amqp://identity:mat-khau-broker@%s/", brokerAddr))
+
+	logs := captureLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	code := make(chan int, 1)
+	go func() { code <- run(ctx, nil, logs, logs) }()
+	t.Cleanup(cancel)
+	testwait.Until(t, testWait, "server nhận kết nối", func() bool { return accepts(addr) })
+
+	r := newStaffRequest(t, pool, signer)
+	r.RequestURI = "" // request của httptest dùng cho server; client không nhận trường này
+	r.URL.Scheme, r.URL.Host = "http", addr
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("tạo nhân viên khi broker ngừng: %s, muốn 201", resp.Status)
+	}
+	testwait.Until(t, testWait, "relay và Declare báo lỗi broker", func() bool {
+		s := logs.String()
+		return strings.Contains(s, "outbox: gửi lô sự kiện lỗi") && strings.Contains(s, "khai exchange lỗi")
+	})
+	ready, err := http.Get("http://" + addr + "/health/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready.Body.Close()
+	if ready.StatusCode != http.StatusOK {
+		t.Errorf("/health/ready = %s, muốn 200", ready.Status)
+	}
+	// Khóa của request vừa rồi còn; khóa 25 giờ bị dọn.
+	testwait.Until(t, testWait, "khóa quá hạn bị dọn", func() bool { return len(queryIDs(t, pool, allKeys)) == 1 })
+
+	cancel()
+	if got := receive(t, code, "server thoát"); got != 0 {
+		t.Errorf("mã thoát = %d, muốn 0: %s", got, logs)
+	}
+	if rows := queryIDs(t, pool, `SELECT id FROM outbox WHERE sent_at IS NULL AND attempt_count = 0`); len(rows) != 1 {
+		t.Errorf("sự kiện nằm chờ = %v, muốn đúng 1", rows)
+	}
+	if strings.Contains(logs.String(), "mat-khau-broker") {
+		t.Errorf("log lộ mật khẩu broker: %s", logs)
 	}
 }
