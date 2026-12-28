@@ -368,9 +368,12 @@ func TestSendBatchCancelledKeepsEventUntouched(t *testing.T) {
 	}}
 
 	sent, err := e.relay(pub).SendBatch(ctx)
-	// So bằng ==: dừng vì ctx hủy, không phải vì câu ghi lần lỗi hỏng theo.
-	if sent != 1 || err != context.Canceled {
+	if sent != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("SendBatch = %d, %v, muốn 1, context.Canceled", sent, err)
+	}
+	// Dừng vì ctx hủy, không phải vì câu ghi lần lỗi hỏng theo.
+	if strings.Contains(err.Error(), "outbox: lùi lần gửi") {
+		t.Errorf("err = %v, muốn không thử ghi lần lỗi", err)
 	}
 	e.wantSent(t, firstID)
 	e.wantUnchanged(t, secondID, second)
