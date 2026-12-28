@@ -60,6 +60,8 @@ const sent = async (call: number) => {
   const request = fetchMock.mock.calls[call]![0] as Request;
   return [request.method, new URL(request.url).pathname, await request.clone().json()];
 };
+const keyOf = (call: number) => (fetchMock.mock.calls[call]![0] as Request).headers.get("Idempotency-Key");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 test("tiêu đề, gợi ý và đường Hủy về danh sách", () => {
   mount();
@@ -130,6 +132,51 @@ test.each([
   submit();
   expect(await screen.findByRole("dialog", { name: "Đã tạo tài khoản Đức Ánh" })).toBeTruthy();
   expect(screen.queryByText(text)).toBeNull();
+});
+
+test("mất mạng rồi bấm lại không sửa gì thì cùng khóa; sửa một ô thì khóa khác", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(created());
+  mount();
+  fill();
+  submit();
+  expect(keyOf(0)).toMatch(UUID);
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  submit();
+  expect(keyOf(1)).toBe(keyOf(0));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  type(email(), "duc@minibox.test");
+  submit();
+  expect(keyOf(2)).toMatch(UUID);
+  expect(keyOf(2)).not.toBe(keyOf(0));
+  expect(await screen.findByRole("dialog", { name: "Đã tạo tài khoản Đức Ánh" })).toBeTruthy();
+});
+
+test("401 step_up_required xác thực xong thì lần gửi thứ hai cùng khóa", async () => {
+  fetchMock.mockResolvedValueOnce(problem(401, "step_up_required")).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(created());
+  mount();
+  fill();
+  submit();
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  type(screen.getByLabelText(/Mã xác thực/), "123456");
+  fireEvent.click(screen.getByRole("button", { name: "Xác thực và tiếp tục" }));
+  expect(await screen.findByRole("dialog", { name: "Đã tạo tài khoản Đức Ánh" })).toBeTruthy();
+  expect(keyOf(0)).toMatch(UUID);
+  expect(keyOf(2)).toBe(keyOf(0));
+});
+
+test("409 idempotency_result_withheld: hiện đúng câu Task 6 cuối form, không mở hộp thoại link, gửi lại dùng khóa mới", async () => {
+  fetchMock.mockResolvedValueOnce(problem(409, "idempotency_result_withheld")).mockResolvedValueOnce(created());
+  mount();
+  fill();
+  submit();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(router.replace).not.toHaveBeenCalled();
+  submit();
+  expect(await screen.findByRole("dialog", { name: "Đã tạo tài khoản Đức Ánh" })).toBeTruthy();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
 test("bấm hai lần khi đang gửi chỉ gửi một lần", async () => {
