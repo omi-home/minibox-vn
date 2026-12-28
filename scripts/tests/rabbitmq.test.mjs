@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { provisionRabbitmq, rabbitmqPermissions } from "../lib/rabbitmq.mjs";
+import { provisionRabbitmq, rabbitmqExec, rabbitmqPermissions } from "../lib/rabbitmq.mjs";
 
 const ADMIN_PASSWORD = "mat-khau-admin-A123";
 const IDENTITY_PASSWORD = "mat-khau-identity-B456";
@@ -251,76 +251,53 @@ test("tên container không hợp lệ thì ném lỗi, không gọi exec", asyn
 });
 
 /**
- * fakeDockerViaPath tạo một lệnh `docker` giả trên thư mục tạm: chạy
- * `process.execPath` với một script Node ghi argv và stdin xuống `logFile`.
- * Script đóng vai docker được chạy qua cả Windows lẫn Linux.
+ * recorderScript tạo một script Node đóng vai lệnh chạy: ghi argv và stdin
+ * xuống `logFile` (mỗi lần gọi một dòng JSON), thoát với mã trong `exitCode`.
+ * Test gọi trực tiếp `rabbitmqExec(process.execPath, [script, ...], input)`
+ * nên chạy được trên cả Windows lẫn Linux.
  */
-async function fakeDockerViaPath() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "fake-docker-"));
-  const logFile = path.join(dir, "log.json");
-  const runner = path.join(dir, "docker-runner.cjs");
-  const runnerBody = [
+async function recorderScript(exitCode) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rabbitmq-exec-"));
+  const logFile = path.join(dir, "log.jsonl");
+  const script = path.join(dir, "recorder.cjs");
+  const body = [
     "const fs = require('node:fs');",
     "let data = '';",
     "process.stdin.setEncoding('utf8');",
     "process.stdin.on('data', (c) => { data += c; });",
     "process.stdin.on('end', () => {",
     "  fs.appendFileSync(process.argv[2], JSON.stringify({ argv: process.argv.slice(3), stdin: data }) + '\\n');",
+    `  process.exit(${exitCode});`,
     "});",
     "",
   ].join("\n");
-  await writeFile(runner, runnerBody);
-  const scriptName = process.platform === "win32" ? "docker.cmd" : "docker";
-  const script = path.join(dir, scriptName);
-  if (process.platform === "win32") {
-    await writeFile(script, `@echo off\r\n"${process.execPath}" "${runner}" "${logFile}" %*\r\n`);
-  } else {
-    await writeFile(script, `#!/bin/sh\nexec "${process.execPath}" "${runner}" "${logFile}" "$@"\n`);
-    const { chmod } = await import("node:fs/promises");
-    await chmod(script, 0o755);
-  }
-  return { dir, logFile };
+  await writeFile(script, body);
+  return { script, logFile };
 }
 
-test("rabbitmqExec mặc định: docker giả trên PATH ghi argv không chứa mật khẩu, stdin chứa mật khẩu", async () => {
-  const { dir, logFile } = await fakeDockerViaPath();
-  const secrets = await makeSecrets();
-  const prevPath = process.env.PATH;
-  process.env.PATH = `${dir}${path.delimiter}${prevPath ?? ""}`;
-  try {
-    await provisionRabbitmq(CONTAINER, secrets);
-  } finally {
-    if (prevPath === undefined) delete process.env.PATH;
-    else process.env.PATH = prevPath;
-  }
-  const raw = await readFile(logFile, "utf8");
-  const records = raw.trim().split("\n").map((l) => JSON.parse(l));
-  const allArgv = JSON.stringify(records.map((r) => r.argv));
-  const allStdin = records.map((r) => r.stdin).join("\n");
-  assert.ok(records.length >= 7, `docker giả phải nhận mọi lệnh, nhận ${records.length}`);
-  assert.ok(!allArgv.includes(ADMIN_PASSWORD), "mật khẩu admin xuất hiện trong argv");
-  assert.ok(!allArgv.includes(IDENTITY_PASSWORD), "mật khẩu identity xuất hiện trong argv");
-  assert.ok(allStdin.includes(ADMIN_PASSWORD), "mật khẩu admin không nằm trong stdin");
-  assert.ok(allStdin.includes(IDENTITY_PASSWORD), "mật khẩu identity không nằm trong stdin");
+test("rabbitmqExec: mật khẩu qua stdin, không trong argv; argv đúng nội dung; mã thoát đúng", async () => {
+  const { script, logFile } = await recorderScript(0);
+  const args = ["exec", "-i", CONTAINER, "rabbitmqctl", "change_password", "minibox-admin"];
+  const password = `${ADMIN_PASSWORD}\n`;
+  const code = await rabbitmqExec(process.execPath, [script, logFile, ...args], password);
+  assert.equal(code, 0);
+
+  const records = (await readFile(logFile, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].argv, args);
+  assert.ok(!JSON.stringify(records[0].argv).includes(ADMIN_PASSWORD), "mật khẩu xuất hiện trong argv");
+  assert.equal(records[0].stdin, password);
 });
 
-test("rabbitmqExec mặc định: lệnh không tồn tại thì lỗi nêu bước, không chạy tiếp", async () => {
-  const emptyDir = await mkdtemp(path.join(os.tmpdir(), "empty-path-"));
-  const secrets = await makeSecrets();
-  const prevPath = process.env.PATH;
-  process.env.PATH = emptyDir;
-  try {
-    await assert.rejects(provisionRabbitmq(CONTAINER, secrets), (e) => {
-      assert.ok(e.message.includes("change_password"), e.message);
-      assert.ok(e.message.includes("minibox-admin"), e.message);
-      assert.ok(!e.message.includes(ADMIN_PASSWORD), e.message);
-      assert.ok(!e.message.includes(IDENTITY_PASSWORD), e.message);
-      return true;
-    });
-  } finally {
-    if (prevPath === undefined) delete process.env.PATH;
-    else process.env.PATH = prevPath;
-  }
+test("rabbitmqExec: mã thoát khác 0 của tiến trình con được trả đúng", async () => {
+  const { script, logFile } = await recorderScript(67);
+  const code = await rabbitmqExec(process.execPath, [script, logFile], "mat-khau\n");
+  assert.equal(code, 67);
+});
+
+test("rabbitmqExec: lệnh không tồn tại trả mã 1", async () => {
+  const code = await rabbitmqExec("lenh-nay-khong-ton-tai-minibox-xyz", [], "");
+  assert.equal(code, 1);
 });
 
 test("exec ném lỗi thì bọc thành lỗi nêu bước, không lộ mật khẩu, không chạy tiếp", async () => {

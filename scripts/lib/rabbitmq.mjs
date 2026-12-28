@@ -44,15 +44,16 @@ async function readSecretPassword(dir, name) {
 }
 
 /**
- * rabbitmqExec chạy `docker exec -i <container> rabbitmqctl ...`, đưa input
- * qua stdin và trả mã thoát (1 khi không khởi động được). `command` cho phép
- * test thay bằng một lệnh giả ghi lại argv và stdin.
+ * rabbitmqExec chạy một lệnh (mặc định `docker exec -i <container>
+ * rabbitmqctl ...` qua {@link provisionRabbitmq}), đưa input qua stdin và
+ * trả mã thoát (1 khi không khởi động được). `command` là tên lệnh để chạy;
+ * test truyền `process.execPath` cùng một script Node ghi lại argv và stdin.
  * @param {string} command
  * @param {string[]} args
  * @param {string} [input]
  * @returns {Promise<number>}
  */
-function rabbitmqExec(command, args, input) {
+export function rabbitmqExec(command, args, input) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: ["pipe", "inherit", "inherit"], shell: false });
     child.on("error", (e) => {
