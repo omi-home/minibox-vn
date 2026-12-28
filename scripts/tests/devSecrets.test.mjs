@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPrivateKey } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { RABBITMQ_HOST, RABBITMQ_SERVICES, ensureDevSecrets } from "../lib/devSecrets.mjs";
@@ -98,6 +98,17 @@ test("xóa RABBITMQ_URL rồi gọi lại tạo đúng mật khẩu cũ", async 
   await rm(path.join(dir, "identity.RABBITMQ_URL"));
   await ensureDevSecrets(dir);
   assert.equal(await read(dir, "identity.RABBITMQ_URL"), before);
+});
+
+test("RABBITMQ_URL sai được ghi lại đúng mật khẩu hiện có, mật khẩu không đổi", async () => {
+  const dir = await tmp();
+  await ensureDevSecrets(dir);
+  const passwordBefore = await read(dir, "rabbitmq.identity.password");
+  await writeFile(path.join(dir, "identity.RABBITMQ_URL"), "amqp://identity:mat-khau-cu@host-cu:5672/\n");
+  await ensureDevSecrets(dir);
+  const identity = passwordBefore.trim();
+  assert.equal((await read(dir, "identity.RABBITMQ_URL")).trim(), `amqp://identity:${identity}@infra-rabbitmq:5672/`);
+  assert.equal(await read(dir, "rabbitmq.identity.password"), passwordBefore);
 });
 
 test("thư mục secret của bản L2 chỉ thêm file RabbitMQ, giữ nguyên file cũ", async () => {

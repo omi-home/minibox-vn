@@ -83,7 +83,7 @@ export async function ensureDevSecrets(dir) {
   for (const svc of RABBITMQ_SERVICES) {
     await writeOnce(path.join(dir, `rabbitmq.${svc}.password`), () => randomBytes(32).toString("base64url") + "\n");
     const mqUrl = path.join(dir, `${svc}.RABBITMQ_URL`);
-    const mqWant = rabbitmqUrl(svc, (await readFile(path.join(dir, `rabbitmq.${svc}.password`), "utf8")).trim()) + "\n";
+    const mqWant = rabbitmqUrl(svc, await readPassword(dir, `rabbitmq.${svc}`)) + "\n";
     const mqHave = await readFile(mqUrl, "utf8").catch(() => "");
     if (mqHave !== mqWant) await writeFile(mqUrl, mqWant, { mode: 0o644 });
   }
