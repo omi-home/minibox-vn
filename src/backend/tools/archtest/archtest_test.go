@@ -149,6 +149,14 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
+			name: "thư mục services ngoài module không phải service",
+			pkg:  Package{ImportPath: demo + "/internal/app", Imports: []string{"example.com/services/foo/internal/x"}},
+		},
+		{
+			name: "templates/service ngoài module không phải service mẫu",
+			pkg:  Package{ImportPath: demo + "/internal/app", Imports: []string{"example.com/templates/service/internal/x"}},
+		},
+		{
 			name: "gói ngoài service không thuộc luật này",
 			pkg:  Package{ImportPath: "minibox/pkg/audit", Imports: []string{"minibox/services/identity/internal/app"}},
 		},
