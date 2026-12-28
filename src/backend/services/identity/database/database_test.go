@@ -1,6 +1,7 @@
 package database_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -520,5 +522,96 @@ func TestSeedStaffRoles(t *testing.T) {
 	}
 	if customerAssignments != 0 {
 		t.Errorf("phân công của customer: %d, muốn 0", customerAssignments)
+	}
+}
+
+func TestIdempotencyKeyConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	const insertAccount = `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', $1, $1, $2, 'active', now(), now())
+		RETURNING id::text`
+	var anhID, ducID string
+	if err := conn.QueryRow(ctx, insertAccount, "anh@x.vn", "Ánh").Scan(&anhID); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, insertAccount, "duc@x.vn", "Đức").Scan(&ducID); err != nil {
+		t.Fatal(err)
+	}
+
+	const insert = `INSERT INTO identity.idempotency_key
+		(id, account_id, request_key, request_hash, response_body, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NULL, $5, $6)`
+	const (
+		firstID    = "00000000-0000-0000-0000-000000000001"
+		secondID   = "00000000-0000-0000-0000-000000000002"
+		rejectedID = "00000000-0000-0000-0000-000000000003"
+		requestKey = "00000000-0000-0000-0000-0000000000aa"
+		newKey     = "00000000-0000-0000-0000-0000000000bb"
+		unknownID  = "00000000-0000-0000-0000-0000000000ff"
+	)
+	hash, now := []byte{1}, time.Now()
+	// response_body để NULL: thao tác có link không lưu nội dung trả về.
+	if _, err := conn.Exec(ctx, insert, firstID, anhID, requestKey, hash, now, now); err != nil {
+		t.Fatalf("khóa đầu tiên: %v", err)
+	}
+	if _, err := conn.Exec(ctx, insert, secondID, ducID, requestKey, hash, now, now); err != nil {
+		t.Fatalf("cùng request_key ở tài khoản khác: %v", err)
+	}
+
+	rejected := []struct {
+		name, code, detail string // detail: tên ràng buộc, hoặc tên cột với 23502
+		args               []any
+	}{
+		{"trùng tài khoản và khóa", "23505", "uq_idempotency_key_account_id_request_key",
+			[]any{rejectedID, anhID, requestKey, []byte{2}, now, now}},
+		{"trùng id", "23505", "pk_idempotency_key", []any{firstID, anhID, newKey, hash, now, now}},
+		{"tài khoản lạ", "23503", "fk_idempotency_key_account",
+			[]any{rejectedID, unknownID, newKey, hash, now, now}},
+		{"thiếu account_id", "23502", "account_id", []any{rejectedID, nil, newKey, hash, now, now}},
+		{"thiếu request_key", "23502", "request_key", []any{rejectedID, anhID, nil, hash, now, now}},
+		{"thiếu request_hash", "23502", "request_hash", []any{rejectedID, anhID, newKey, nil, now, now}},
+		{"thiếu created_at", "23502", "created_at", []any{rejectedID, anhID, newKey, hash, nil, now}},
+		{"thiếu updated_at", "23502", "updated_at", []any{rejectedID, anhID, newKey, hash, now, nil}},
+	}
+	for _, c := range rejected {
+		_, err := conn.Exec(ctx, insert, c.args...)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) {
+			t.Errorf("%s: cần SQLSTATE %s, nhận %v", c.name, c.code, err)
+		} else if got := cmp.Or(pgErr.ConstraintName, pgErr.ColumnName); pgErr.Code != c.code || got != c.detail {
+			t.Errorf("%s: nhận %s %s, muốn %s %s", c.name, pgErr.Code, got, c.code, c.detail)
+		}
+	}
+
+	var hasIndex bool
+	if err := conn.QueryRow(ctx,
+		`SELECT to_regclass('identity.ix_idempotency_key_created_at') IS NOT NULL`).Scan(&hasIndex); err != nil {
+		t.Fatal(err)
+	}
+	if !hasIndex {
+		t.Error("thiếu index ix_idempotency_key_created_at")
+	}
+
+	rows, err := conn.Query(ctx, `SELECT id::text FROM identity.idempotency_key ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, []string{firstID, secondID}) {
+		t.Errorf("sau các lần bị từ chối còn %v, muốn hai dòng đầu", ids)
+	}
+
+	tag, err := conn.Exec(ctx, `DELETE FROM identity.idempotency_key WHERE id = $1`, firstID)
+	if err != nil {
+		t.Fatalf("role app xóa khóa: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("xóa %d dòng, muốn 1", tag.RowsAffected())
 	}
 }

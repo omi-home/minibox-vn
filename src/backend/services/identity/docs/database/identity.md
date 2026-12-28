@@ -13,6 +13,7 @@ erDiagram
     refresh_session ||--o{ refresh_token : "xoay vòng"
     account ||--o| totp_credential : "xác thực TOTP"
     account ||--o{ recovery_code : "khôi phục"
+    account ||--o{ idempotency_key : "chống trùng"
     account |o--o{ audit_log : "thực hiện"
     attempt_limit
     role ||--o{ role_permission : "có quyền"
@@ -191,3 +192,16 @@ Phạm vi farm hoặc kho của một phân công; không có dòng nghĩa là t
 | `kind` | text | `farm` hoặc `warehouse` (CHECK) |
 | `code` | text | mã trang trại hoặc kho, duy nhất theo phân công và loại |
 | `created_at`, `updated_at` | timestamptz | |
+
+## `idempotency_key`
+
+Khóa chống trùng của các thao tác ghi, riêng theo từng tài khoản. Role app được xóa dòng để dọn khóa quá hạn.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `request_key` | uuid | giá trị `Idempotency-Key`, duy nhất theo `account_id` |
+| `request_hash` | bytea | băm của nội dung gửi lên |
+| `response_body` | jsonb null | nội dung trả về của lần đầu; null khi không lưu |
+| `created_at`, `updated_at` | timestamptz | `created_at` có index để dọn khóa quá hạn |
