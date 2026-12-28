@@ -44,8 +44,11 @@ go run ./tools/newservice -n <svc>
 Tên phải khớp `^[a-z][a-z0-9_]*$` và không trùng từ khóa Go; tên sai hoặc
 service/hợp đồng đã tồn tại thì báo lỗi và không tạo file nào. Lệnh chạy
 `go generate` cho service mới rồi in các bước còn phải làm tay: khai trong
-Compose, thêm vào `RABBITMQ_SERVICES`, viết JSON Schema cho sự kiện, và
-(thêm vào `bootstrap.sql` cùng `run.mjs` khi tên chưa có trong 12 service).
+Compose, thêm vào `RABBITMQ_SERVICES`, viết JSON Schema cho sự kiện, thêm
+`<svc>.item.read`, `<svc>.item.manage` vào danh mục quyền của `identity`
+(`services/identity/internal/domain/permission.go`) và vào vai trò bằng một
+migration mới của `identity`, và (thêm vào `bootstrap.sql` cùng `run.mjs`
+khi tên chưa có trong 12 service).
 
 ## Nhánh
 

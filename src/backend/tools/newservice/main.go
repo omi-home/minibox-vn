@@ -99,6 +99,7 @@ func printRemaining(w io.Writer, name string, created []string) {
 	fmt.Fprintf(w, "- Khai service %s trong deploy/compose.yaml (image, secret RABBITMQ_URL, DATABASE_URL).\n", name)
 	fmt.Fprintf(w, "- Thêm %q vào RABBITMQ_SERVICES trong scripts/lib/devSecrets.mjs.\n", name)
 	fmt.Fprintf(w, "- Viết JSON Schema cho sự kiện của %s trong contracts/events/ (%s.<Event>.v1.schema.json) rồi chạy lại go generate.\n", name, name)
+	fmt.Fprintf(w, "- Thêm hai mã quyền %s.item.read, %s.item.manage vào danh mục quyền của identity (services/identity/internal/domain/permission.go) và vào vai trò bằng một migration mới của identity.\n", name, name)
 	if !slices.Contains(twelveServices, name) {
 		fmt.Fprintf(w, "- Thêm %q vào danh sách schema trong database/bootstrap/bootstrap.sql và SERVICES trong database/bootstrap/run.mjs.\n", name)
 	}

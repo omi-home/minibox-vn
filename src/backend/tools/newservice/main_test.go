@@ -234,6 +234,57 @@ func TestTwelveServicesMatchesRunMjs(t *testing.T) {
 	}
 }
 
+// guardPermissions đọc internal/api/guard.go của service vừa sinh và trả
+// các mã quyền khai bằng hằng (= "..."), theo thứ tự xuất hiện. Test so
+// dòng quyền trong stdout với các mã này thay vì chép cứng, để khi mẫu
+// đổi quyền thì test báo lệch thay vì âm thầm khớp mã cũ.
+func guardPermissions(t *testing.T, guardPath string) []string {
+	t.Helper()
+	content := readFile(t, guardPath)
+	matches := regexp.MustCompile(`=\s*"([^"]+)"`).FindAllStringSubmatch(content, -1)
+	var codes []string
+	for _, m := range matches {
+		codes = append(codes, m[1])
+	}
+	return codes
+}
+
+// TestRunPrintsPermissionStep kiểm stdout luôn nhắc thêm hai mã quyền của
+// service vừa tạo vào danh mục quyền của identity
+// (services/identity/internal/domain/permission.go) và vào vai trò bằng
+// một migration mới của identity, cho cả tên ngoài 12 service (demo) lẫn
+// tên trong 12 service (identity). Mã quyền kỳ vọng lấy từ hằng trong
+// guard.go của service vừa sinh, không chép cứng.
+func TestRunPrintsPermissionStep(t *testing.T) {
+	for _, name := range []string{"demo", "identity"} {
+		t.Run(name, func(t *testing.T) {
+			repo := newRepo(t)
+			t.Chdir(filepath.Join(repo, "src/backend"))
+
+			var calls []string
+			setGoGenerate(t, nil, &calls)
+			code, stdout, stderr := runMain(t, "-n", name)
+			if code != 0 {
+				t.Fatalf("code = %d, muốn 0 (stderr %q)", code, stderr)
+			}
+			codes := guardPermissions(t, filepath.Join(repo, "src/backend/services", name, "internal/api/guard.go"))
+			if len(codes) != 2 {
+				t.Fatalf("guard.go của %s: mã quyền = %v, muốn 2 mã", name, codes)
+			}
+			for _, perm := range codes {
+				if !strings.Contains(stdout, perm) {
+					t.Errorf("stdout thiếu mã quyền %q lấy từ guard.go:\n%s", perm, stdout)
+				}
+			}
+			for _, sub := range []string{"services/identity/internal/domain/permission.go", "migration"} {
+				if !strings.Contains(stdout, sub) {
+					t.Errorf("stdout thiếu %q:\n%s", sub, stdout)
+				}
+			}
+		})
+	}
+}
+
 // fileExists báo cáo path có tồn tại dưới dạng file thường.
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
