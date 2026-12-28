@@ -2,6 +2,8 @@ package httpx
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,5 +175,65 @@ func TestRequestLogSkipsHealth(t *testing.T) {
 		if logs.Len() == 0 {
 			t.Fatalf("%s không được bỏ qua log", p)
 		}
+	}
+}
+
+// validTrace kiểm tra id là 32 ký tự hex và không toàn số 0.
+func validTrace(t *testing.T, id string) {
+	t.Helper()
+	if len(id) != 32 {
+		t.Fatalf("trace id %q không đủ 32 ký tự", id)
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		t.Fatalf("trace id %q không phải hex: %v", id, err)
+	}
+	if id == strings.Repeat("0", 32) {
+		t.Fatalf("trace id toàn số 0")
+	}
+}
+
+func TestTraceparentRoundTrip(t *testing.T) {
+	const valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	ctx := WithTraceparent(context.Background(), valid)
+	if got := TraceID(ctx); got != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("TraceID = %q", got)
+	}
+	again := WithTraceparent(ctx, Traceparent(ctx))
+	if got := TraceID(again); got != TraceID(ctx) {
+		t.Fatalf("đi vòng giữ TraceID: %q, muốn %q", got, TraceID(ctx))
+	}
+}
+
+func TestWithTraceparentInvalidMakesNewTrace(t *testing.T) {
+	bad := map[string]string{
+		"rỗng":           "",
+		"sai định dạng":  "không-phải-traceparent",
+		"thiếu phần":     "00-4bf92f3577b34da6a3ce929d0e0e4736",
+		"không phải hex": "00-" + strings.Repeat("g", 32) + "-00f067aa0ba902b7-01",
+		"toàn số 0":      "00-" + strings.Repeat("0", 32) + "-00f067aa0ba902b7-01",
+	}
+	seen := map[string]bool{}
+	for name, h := range bad {
+		id := TraceID(WithTraceparent(context.Background(), h))
+		t.Run(name, func(t *testing.T) { validTrace(t, id) })
+		if seen[id] {
+			t.Fatalf("%s: trace id trùng", name)
+		}
+		if strings.Contains(h, id) {
+			t.Fatalf("%s: trace id %q lấy từ đầu vào sai", name, id)
+		}
+		seen[id] = true
+	}
+}
+
+func TestTraceparentWithoutTraceMakesNewTrace(t *testing.T) {
+	tp := Traceparent(context.Background())
+	parts := strings.Split(tp, "-")
+	if len(parts) != 4 || parts[0] != "00" || parts[3] != "01" || len(parts[2]) != 16 {
+		t.Fatalf("traceparent = %q", tp)
+	}
+	validTrace(t, parts[1])
+	if _, err := hex.DecodeString(parts[2]); err != nil {
+		t.Fatalf("span id %q không phải hex: %v", parts[2], err)
 	}
 }

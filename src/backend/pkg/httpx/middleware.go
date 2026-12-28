@@ -19,6 +19,21 @@ func TraceID(ctx context.Context) string {
 	return s
 }
 
+// WithTraceparent đặt trace_id của ctx lấy từ header traceparent (W3C), thiếu hoặc sai thì sinh mới.
+func WithTraceparent(ctx context.Context, traceparent string) context.Context {
+	return context.WithValue(ctx, ctxKey{}, traceFrom(traceparent))
+}
+
+// Traceparent trả header traceparent W3C mang trace_id của ctx với span_id mới;
+// ctx chưa có trace thì sinh trace_id mới.
+func Traceparent(ctx context.Context) string {
+	trace := TraceID(ctx)
+	if trace == "" {
+		trace = randomHex(16)
+	}
+	return "00-" + trace + "-" + randomHex(8) + "-01"
+}
+
 // traceFrom lấy trace_id từ header traceparent (W3C), thiếu hoặc sai thì sinh mới.
 func traceFrom(h string) string {
 	parts := strings.Split(h, "-")
@@ -27,7 +42,12 @@ func traceFrom(h string) string {
 			return strings.ToLower(parts[1])
 		}
 	}
-	b := make([]byte, 16)
+	return randomHex(16)
+}
+
+// randomHex trả n byte ngẫu nhiên dạng hex.
+func randomHex(n int) string {
+	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
@@ -65,8 +85,8 @@ func RequestLog(next http.Handler) http.Handler {
 			return
 		}
 		start := time.Now()
-		trace := traceFrom(r.Header.Get("traceparent"))
-		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, trace))
+		r = r.WithContext(WithTraceparent(r.Context(), r.Header.Get("traceparent")))
+		trace := TraceID(r.Context())
 		sw := &statusWriter{ResponseWriter: w}
 		defer func() {
 			v := recover()
