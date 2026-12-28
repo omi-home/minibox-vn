@@ -103,6 +103,10 @@ func renamedPath(rel, name string) string { return rename(rel, name) }
 // đổi tên mà không phụ thuộc quyền thư mục.
 var renameFile = os.Rename
 
+// createTemp tạo file tạm; biến để test gây lỗi tạo file tạm mà không phụ
+// thuộc quyền thư mục.
+var createTemp = os.CreateTemp
+
 // checkFree báo lỗi khi path đã tồn tại; path chưa có thì đạt.
 func checkFree(path, what string) error {
 	if _, err := os.Stat(path); err == nil {
@@ -142,19 +146,19 @@ func generate(repo, name string) (created []string, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("tạo thư mục tạm: %w", err)
 	}
-	contractTmp, err := os.CreateTemp(servicesDir, ".newservice-contract-*")
-	if err != nil {
-		return nil, fmt.Errorf("tạo hợp đồng tạm: %w", err)
-	}
-	contractStaging := contractTmp.Name()
-	// Đóng ngay sau khi tạo: trên Windows file đang mở không xoá được, nên
-	// đường lỗi phải không giữ handle nào trong lúc dọn file tạm.
+	var contractStaging string
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(staging)
 			_ = os.Remove(contractStaging)
 		}
 	}()
+	contractTmp, err := createTemp(servicesDir, ".newservice-contract-*")
+	if err != nil {
+		return nil, fmt.Errorf("tạo hợp đồng tạm: %w", err)
+	}
+	contractStaging = contractTmp.Name()
+	// Đóng ngay sau khi tạo: trên Windows file đang mở không xoá được.
 	if cerr := contractTmp.Close(); cerr != nil {
 		return nil, fmt.Errorf("đóng hợp đồng tạm: %w", cerr)
 	}

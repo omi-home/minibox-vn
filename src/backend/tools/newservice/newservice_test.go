@@ -121,6 +121,22 @@ func openFDs(t *testing.T, repo string) int {
 	return count
 }
 
+// assertNoStaging kiểm services/ không còn thư mục tạm .newservice-* nào;
+// snapshot chỉ liệt kê file nên thư mục tạm rỗng sót lại không hiện ở đó.
+func assertNoStaging(t *testing.T, repo string) {
+	t.Helper()
+	services := filepath.Join(repo, "src/backend/services")
+	entries, err := os.ReadDir(services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".newservice") {
+			t.Errorf("còn sót thư mục/file tạm %s trong services/", e.Name())
+		}
+	}
+}
+
 // assertUnchanged kiểm cây thư mục dưới root không đổi so với before.
 func assertUnchanged(t *testing.T, root string, before map[string]string) {
 	t.Helper()
@@ -444,4 +460,26 @@ func TestGenerateContractRenameFailure(t *testing.T) {
 		t.Errorf("thư mục service phải bị gỡ khi đổi tên hợp đồng lỗi (err=%v)", err)
 	}
 	assertUnchanged(t, repo, before)
+}
+
+// TestGenerateContractTempFailure kiểm tạo file tạm hợp đồng lỗi thì
+// thư mục tạm của service bị gỡ, cây thư mục không đổi. Lỗi gây qua
+// createTemp giả lập, chạy được cả khi là root và trên Windows.
+func TestGenerateContractTempFailure(t *testing.T) {
+	repo := newRepo(t)
+	before := snapshot(t, repo)
+
+	prev := createTemp
+	t.Cleanup(func() { createTemp = prev })
+	createTemp = func(dir, pattern string) (*os.File, error) {
+		return nil, fmt.Errorf("giả lập lỗi tạo file tạm hợp đồng")
+	}
+
+	created, err := generate(repo, "demo")
+	assertErrContains(t, err, "tạo hợp đồng tạm")
+	if len(created) != 0 {
+		t.Errorf("created = %v, muốn rỗng", created)
+	}
+	assertUnchanged(t, repo, before)
+	assertNoStaging(t, repo)
 }
