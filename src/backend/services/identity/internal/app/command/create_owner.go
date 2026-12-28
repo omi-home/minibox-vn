@@ -7,6 +7,7 @@ import (
 
 	"uuid"
 
+	"minibox/services/identity/contracts"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/domain"
 )
@@ -27,21 +28,25 @@ type CreateOwnerOutput struct {
 
 // CreateOwner tạo tài khoản chủ shop chưa kích hoạt và cấp link kích hoạt.
 // Ở L1 chủ shop là tài khoản staff bất kỳ. Chủ shop mới được giao vai trò
-// Chủ shop toàn hệ thống cùng transaction.
+// Chủ shop toàn hệ thống cùng transaction và phát sự kiện
+// identity.AccountRegistered.v1. Chạy lại để lấy link mới không phát lần nữa.
 type CreateOwner struct {
 	tx          app.Transactor
 	accounts    app.AccountRepository
 	assignments app.AssignmentRepository
+	events      app.EventPublisher
 	clock       app.Clock
 }
 
 // NewCreateOwner tạo use case CreateOwner.
-func NewCreateOwner(tx app.Transactor, accounts app.AccountRepository, assignments app.AssignmentRepository, clock app.Clock) *CreateOwner {
-	return &CreateOwner{tx: tx, accounts: accounts, assignments: assignments, clock: clock}
+func NewCreateOwner(tx app.Transactor, accounts app.AccountRepository, assignments app.AssignmentRepository, events app.EventPublisher, clock app.Clock) *CreateOwner {
+	return &CreateOwner{tx: tx, accounts: accounts, assignments: assignments, events: events, clock: clock}
 }
 
 // Handle tạo chủ shop, hoặc cấp link mới và hủy link cũ khi chủ shop cùng email chưa kích hoạt.
 // Đã có chủ shop khác email hoặc đã kích hoạt thì trả domain.ErrOwnerExists.
+// Chỉ nhánh tạo mới phát identity.AccountRegistered.v1 trong cùng transaction;
+// cấp lại link và các nhánh từ chối không phát thêm sự kiện nào.
 func (c *CreateOwner) Handle(ctx context.Context, in CreateOwnerInput) (CreateOwnerOutput, error) {
 	norm, err := domain.NormalizeEmail(in.Email)
 	if err != nil {
@@ -65,6 +70,13 @@ func (c *CreateOwner) Handle(ctx context.Context, in CreateOwnerInput) (CreateOw
 				return err
 			}
 			if err := c.assignments.Replace(ctx, owner.ID(), []domain.Assignment{{RoleCode: domain.OwnerRole}}, now); err != nil {
+				return err
+			}
+			if err := c.events.AccountRegistered(ctx, contracts.AccountRegistered{
+				AccountID:    owner.ID(),
+				Kind:         string(domain.KindStaff),
+				RegisteredAt: now,
+			}); err != nil {
 				return err
 			}
 		case owner.EmailNormalized() != norm || owner.Status() != domain.StatusPending:

@@ -113,7 +113,7 @@ func runCreateOwner(ctx context.Context, email, displayName string, stdout io.Wr
 	}
 	defer pool.Close()
 
-	out, err := command.NewCreateOwner(uow.New(pool), store.NewAccountRepo(pool), store.NewAssignmentRepo(), systemClock{}).
+	out, err := command.NewCreateOwner(uow.New(pool), store.NewAccountRepo(pool), store.NewAssignmentRepo(), store.NewEventPublisher(), systemClock{}).
 		Handle(ctx, command.CreateOwnerInput{Email: email, DisplayName: displayName})
 	if err != nil {
 		return fmt.Errorf("tạo chủ shop: %w", err)

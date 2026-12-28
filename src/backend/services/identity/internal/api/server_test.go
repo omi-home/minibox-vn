@@ -123,7 +123,7 @@ func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := command.NewCreateOwner(tx, accounts, assignments, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
+	out, err := command.NewCreateOwner(tx, accounts, assignments, store.NewEventPublisher(), clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,8 +610,9 @@ func (e *env) outboxRows(t *testing.T) []outboxBodyRow {
 }
 
 // TestCreateStaffViaAPIWritesOneAccountRegistered kiểm POST /staff thành công
-// qua wiring thật của api: đúng một dòng outbox identity.AccountRegistered.v1
-// với accountId của nhân viên vừa tạo, kind staff, không chứa email/tên/token.
+// qua wiring thật của api: outbox có dòng của chủ shop (setup tạo, Task 21) và
+// đúng một dòng identity.AccountRegistered.v1 cho nhân viên vừa tạo, kind staff,
+// không chứa email/tên/token của nhân viên đó. Tổng hai dòng, so cả nội dung.
 func TestCreateStaffViaAPIWritesOneAccountRegistered(t *testing.T) {
 	e := setup(t)
 	e.activate(t)
@@ -625,28 +626,59 @@ func TestCreateStaffViaAPIWritesOneAccountRegistered(t *testing.T) {
 	})
 	id, token := wantCreatedStaff(t, r)
 	rows := e.outboxRows(t)
-	if len(rows) != 1 {
-		t.Fatalf("outbox = %d dòng, muốn đúng 1: %+v", len(rows), rows)
+	if len(rows) != 2 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 2 (chủ shop từ setup + nhân viên vừa tạo): %+v", len(rows), rows)
 	}
-	if rows[0].event != "identity.AccountRegistered.v1" {
-		t.Errorf("event_name = %q, muốn identity.AccountRegistered.v1", rows[0].event)
+	for i, row := range rows {
+		if row.event != "identity.AccountRegistered.v1" {
+			t.Errorf("dòng %d event_name = %q, muốn identity.AccountRegistered.v1", i, row.event)
+		}
 	}
 	var evt struct {
 		AccountID    string `json:"accountId"`
 		Kind         string `json:"kind"`
 		RegisteredAt string `json:"registeredAt"`
 	}
-	if err := json.Unmarshal(rows[0].body, &evt); err != nil {
+	// Dòng nhân viên là dòng khớp id vừa tạo; dòng còn lại là chủ shop khác id.
+	var staffRow, ownerRow outboxBodyRow
+	for _, row := range rows {
+		var e1 struct {
+			AccountID string `json:"accountId"`
+		}
+		if err := json.Unmarshal(row.body, &e1); err != nil {
+			t.Fatal(err)
+		}
+		if e1.AccountID == id {
+			staffRow = row
+		} else {
+			ownerRow = row
+		}
+	}
+	if staffRow.body == nil || ownerRow.body == nil {
+		t.Fatalf("outbox thiếu dòng nhân viên hoặc chủ shop: %+v", rows)
+	}
+	if err := json.Unmarshal(staffRow.body, &evt); err != nil {
 		t.Fatal(err)
 	}
 	if evt.AccountID != id || evt.Kind != "staff" || evt.RegisteredAt == "" {
-		t.Errorf("sự kiện = %+v, muốn accountId %s kind staff registeredAt có giá trị", evt, id)
+		t.Errorf("sự kiện nhân viên = %+v, muốn accountId %s kind staff registeredAt có giá trị", evt, id)
 	}
-	body := string(rows[0].body)
+	body := string(staffRow.body)
 	for _, secret := range []string{"anh-api@minibox.vn", "Ánh", token} {
 		if strings.Contains(body, secret) {
-			t.Errorf("body chứa %q: %s", secret, body)
+			t.Errorf("body nhân viên chứa %q: %s", secret, body)
 		}
+	}
+	// Dòng chủ shop không mang id nhân viên và không chứa bí mật của nhân viên.
+	var ownerEvt struct {
+		AccountID string `json:"accountId"`
+		Kind      string `json:"kind"`
+	}
+	if err := json.Unmarshal(ownerRow.body, &ownerEvt); err != nil {
+		t.Fatal(err)
+	}
+	if ownerEvt.AccountID == "" || ownerEvt.AccountID == id || ownerEvt.Kind != "staff" {
+		t.Errorf("sự kiện chủ shop = %+v, muốn accountId khác nhân viên và kind staff", ownerEvt)
 	}
 }
 
