@@ -67,8 +67,7 @@ async function gitTreeFiles(dir, root) {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.startsWith("100644 ") || l.startsWith("100755 "))
-    .map((l) => l.slice(l.indexOf("\t") + 1))
-    .filter((n) => n !== "" && !n.includes("/"));
+    .map((l) => l.slice(l.indexOf("\t") + 1));
 }
 
 const BAD_JSON = Symbol("badJson");
