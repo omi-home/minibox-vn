@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/oapi-codegen/runtime/types"
-
 	"minibox/bff/admin/internal/api/gen"
 	"minibox/bff/admin/internal/clients/identity"
 )
@@ -89,7 +87,7 @@ func (s *server) ChangeRole(w http.ResponseWriter, r *http.Request, code string,
 		Version:     body.Version,
 		Permissions: body.Permissions,
 	}
-	forward := &identity.ChangeRoleParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
+	forward := &identity.ChangeRoleParams{IdempotencyKey: idempotencyKey(params.IdempotencyKey)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
 		return s.deps.Identity.ChangeRole(ctx, code, forward, req, bearer)
 	}, func(resp *http.Response) error {
