@@ -637,23 +637,18 @@ func TestRoleChangeForwardsBrowserKey(t *testing.T) {
 func TestRoleChangeInvalidBrowserKeyIs400(t *testing.T) {
 	cases := []struct {
 		name string
-		edit func(*http.Request)
+		edit func(*http.Cookie) func(*http.Request)
 	}{
-		{"khóa abc", func(r *http.Request) { r.Header.Set("Idempotency-Key", "abc") }},
-		{"hai dòng header", func(r *http.Request) {
-			r.Header.Add("Idempotency-Key", roleBrowserKey)
-			r.Header.Add("Idempotency-Key", roleBrowserKey)
+		{"khóa abc", func(c *http.Cookie) func(*http.Request) { return withIdempotencyKey("abc", c) }},
+		{"hai dòng header", func(c *http.Cookie) func(*http.Request) {
+			return withTwoIdempotencyKeys(roleBrowserKey, roleBrowserKey, c)
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			setRoleHandlers(e, &roleCapture{})
-			cookie := e.cookie(t, freshData())
-			res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, func(r *http.Request) {
-				tc.edit(r)
-				r.AddCookie(cookie)
-			})
+			res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, tc.edit(e.cookie(t, freshData())))
 			wantProblem(t, res, http.StatusBadRequest, "invalid_request")
 			wantNoSetCookie(t, res)
 			if n := e.f.count("PUT /roles/warehouse/permissions"); n != 0 {
