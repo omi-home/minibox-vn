@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,10 +123,8 @@ func buildSchema(t *testing.T, svc string, databaseDir fs.FS, dirs []sqlDir) (st
 // extraFor trả [svc] khi svc ngoài Services, rỗng khi svc đã có trong
 // Services; AssertState tự xin thêm schema cho service lạ.
 func extraFor(svc string) []string {
-	for _, known := range Services {
-		if known == svc {
-			return nil
-		}
+	if slices.Contains(Services, svc) {
+		return nil
 	}
 	return []string{svc}
 }
