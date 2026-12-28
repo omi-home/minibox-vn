@@ -277,31 +277,14 @@ func TestRoleGetReturnsHolders(t *testing.T) {
 	if len(holders) != 1 {
 		t.Fatalf("technical.holders = %+v, muốn 1 (Ánh)", holders)
 	}
-	holder := holders[0]
-	if holder["displayName"] != "Ánh" || holder["id"] != scopedID.String() {
-		t.Fatalf("technical.holder = %+v, muốn Ánh/%s", holder, scopedID)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holder["farms"]}, "x"); !slices.Equal(got, []string{"farm-01"}) {
-		t.Errorf("technical Ánh.farms = %v, muốn [farm-01]", got)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holder["warehouses"]}, "x"); len(got) != 0 {
-		t.Errorf("technical Ánh.warehouses = %v, muốn rỗng", got)
-	}
+	wantHolder(t, holders[0], scopedID, "Ánh", []string{"farm-01"}, []string{})
 
 	item = e.getRole(t, mfaAccess, "owner")
 	holders = roleHolders(t, item)
 	if len(holders) != 1 {
 		t.Fatalf("owner.holders = %+v, muốn 1 (chủ shop)", holders)
 	}
-	if holders[0]["displayName"] != "Chủ shop" || holders[0]["id"] != ownerID.String() {
-		t.Errorf("owner.holder = %+v, muốn Chủ shop/%s", holders[0], ownerID)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holders[0]["farms"]}, "x"); len(got) != 0 {
-		t.Errorf("owner.holder.farms = %v, muốn rỗng (toàn hệ thống)", got)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holders[0]["warehouses"]}, "x"); len(got) != 0 {
-		t.Errorf("owner.holder.warehouses = %v, muốn rỗng (toàn hệ thống)", got)
-	}
+	wantHolder(t, holders[0], ownerID, "Chủ shop", []string{}, []string{})
 }
 
 // TestRoleGetNULCodeIs400 kiểm code chứa byte NUL (%00) bị bộ kiểm hợp đồng
