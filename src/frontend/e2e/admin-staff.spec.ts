@@ -301,9 +301,13 @@ test("gửi trùng tạo nhân viên cùng khóa trả 409 giữ kết quả, m�
 
   const audits = await listCreatedAuditApi(page, first.id ?? "");
   expect(audits).toHaveLength(1);
-  expect(audits).toContainEqual({
-    action: "staff_created",
-    targetName: ANH_TRUNG.name,
-    after: [`${ROLE}: ${ANH_TRUNG.warehouse}`],
-  });
+  expect(audits[0]).toEqual(
+    expect.objectContaining({
+      action: "staff_created",
+      actorName: "chu",
+      before: [],
+      targetName: ANH_TRUNG.name,
+      after: [`${ROLE}: ${ANH_TRUNG.warehouse}`],
+    }),
+  );
 });
