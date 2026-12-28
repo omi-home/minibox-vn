@@ -33,13 +33,25 @@ func Load(dir string) ([]Package, error) {
 // Cache của go test chỉ theo dõi những gì chính tiến trình test mở bằng gói os,
 // không thấy file mà go list đọc; thiếu bước này, test đạt giả từ cache sau khi
 // mã nguồn đổi. Mở thư mục giúp Go thấy file thêm, sửa, xóa; mở từng file giúp
-// Go không cache khi file vừa đổi dưới 2 giây.
+// Go không cache khi file vừa đổi dưới 2 giây. Trừ thư mục gốc (có thể tên ".."),
+// bỏ qua những gì go list ./... không đọc: testdata và tên bắt đầu bằng "." hay "_".
 func trackSources(dir string) error {
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || (filepath.Ext(path) != ".go" && d.Name() != "go.mod") {
+		if path == dir {
+			return nil
+		}
+		name := d.Name()
+		ignored := strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+		if d.IsDir() {
+			if ignored || name == "testdata" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if ignored || (filepath.Ext(name) != ".go" && name != "go.mod") {
 			return nil
 		}
 		f, err := os.Open(path)

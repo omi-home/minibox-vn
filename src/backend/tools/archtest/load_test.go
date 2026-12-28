@@ -47,6 +47,28 @@ func TestLoadFailsWhenSourceUnreadable(t *testing.T) {
 	}
 }
 
+// TestLoadSkipsWhatGoListIgnores đặt symlink .go hỏng, mở là lỗi, ở những chỗ
+// go list không đọc.
+func TestLoadSkipsWhatGoListIgnores(t *testing.T) {
+	for _, file := range []string{
+		".#domain.go", "_domain.go", "testdata/bad.go", ".hidden/bad.go", "_hidden/bad.go",
+	} {
+		t.Run(file, func(t *testing.T) {
+			dir := newModule(t)
+			path := filepath.Join(dir, demoDomain, file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("missing", path); err != nil {
+				t.Skipf("máy không tạo được symlink: %v", err)
+			}
+			if _, err := Load(dir); err != nil {
+				t.Errorf("Load = lỗi %v, muốn bỏ qua %s", err, file)
+			}
+		})
+	}
+}
+
 func TestParseKeepsOnlyModulePackages(t *testing.T) {
 	got, err := parse(strings.NewReader(`{"ImportPath":"minibox/pkg/apperr"} {"ImportPath":"github.com/google/uuid"}`))
 	if err != nil {
