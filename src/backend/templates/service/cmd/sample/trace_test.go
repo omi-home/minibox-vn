@@ -58,8 +58,8 @@ func brokerURL(t *testing.T) string {
 }
 
 // declareEvent khai exchange của event bằng Publisher thật rồi gắn vào đó một
-// queue mới, để message gửi trước khi consumer chạy vẫn nằm chờ. Exchange, queue
-// và dead-letter của queue bị xóa khi test xong.
+// queue mới, để message gửi trước khi consumer chạy vẫn nằm chờ. Queue và
+// dead-letter của nó bị xóa khi test xong.
 func declareEvent(t *testing.T, url, event string) (*rabbitmq.Publisher, rabbitmq.Queue) {
 	t.Helper()
 	conn, err := amqp.Dial(url)
@@ -72,13 +72,13 @@ func declareEvent(t *testing.T, url, event string) (*rabbitmq.Publisher, rabbitm
 		t.Fatal(err)
 	}
 	q := rabbitmq.Queue{Name: "trace-test." + rand.Text(), Events: []string{event}}
+	// Không xóa exchange của event: nó mang tên sự kiện thật, và broker của test có thể đang phục vụ service khác.
 	t.Cleanup(func() {
 		_, queueErr := ch.QueueDelete(q.Name, false, false, false)
 		_, deadErr := ch.QueueDelete(q.Name+".dead-letter", false, false, false)
 		if err := errors.Join(queueErr, deadErr,
-			ch.ExchangeDelete(q.Name+".dead-letter", false, false),
-			ch.ExchangeDelete(event, false, false)); err != nil {
-			t.Errorf("xóa queue %s và exchange %s: %v", q.Name, event, err)
+			ch.ExchangeDelete(q.Name+".dead-letter", false, false)); err != nil {
+			t.Errorf("xóa queue %s: %v", q.Name, err)
 		}
 	})
 
