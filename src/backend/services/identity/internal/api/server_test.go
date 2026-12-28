@@ -146,7 +146,7 @@ func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 		VerifyMFA:         command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
 		ChangePassword:    command.NewChangePassword(tx, accounts, sessions, hasher, limiter, audit.Writer{}, clock),
 		Staff:             query.NewStaff(tx, store.NewStaffReader()),
-		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
+		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, store.NewEventPublisher(), audit.Writer{}, clock),
 		ChangeAssignments: command.NewChangeAssignments(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
 		LockStaff:         command.NewLockStaff(tx, accounts, sessions, assignments, audit.Writer{}, clock),
 		ResetStaff:        command.NewResetStaff(tx, accounts, sessions, mfa, assignments, audit.Writer{}, clock),
@@ -577,6 +577,76 @@ func TestLoginIPv6PrefixSharesCounter(t *testing.T) {
 	// /64 khác vẫn đăng nhập được.
 	if r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "2001:db8:1:2::1"); r.status != http.StatusOK {
 		t.Fatalf("đăng nhập từ /64 khác: %d %s", r.status, r.body)
+	}
+}
+
+// outboxBodyRow là một dòng outbox đọc bằng pool riêng của env.
+type outboxBodyRow struct {
+	event string
+	body  []byte
+}
+
+// outboxRows đọc mọi dòng outbox theo thứ tự id.
+func (e *env) outboxRows(t *testing.T) []outboxBodyRow {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(),
+		`SELECT event_name, body FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []outboxBodyRow
+	for rows.Next() {
+		var r outboxBodyRow
+		if err := rows.Scan(&r.event, &r.body); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestCreateStaffViaAPIWritesOneAccountRegistered kiểm POST /staff thành công
+// qua wiring thật của api: đúng một dòng outbox identity.AccountRegistered.v1
+// với accountId của nhân viên vừa tạo, kind staff, không chứa email/tên/token.
+func TestCreateStaffViaAPIWritesOneAccountRegistered(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+	r := e.doJSON(t, http.MethodPost, "/staff", mfaAccess, map[string]any{
+		"displayName": "Ánh",
+		"email":       "anh-api@minibox.vn",
+		"assignments": []map[string]any{
+			assignmentJSON("warehouse", []string{}, []string{"kho-hn", "kho-hcm"}),
+		},
+	})
+	id, token := wantCreatedStaff(t, r)
+	rows := e.outboxRows(t)
+	if len(rows) != 1 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 1: %+v", len(rows), rows)
+	}
+	if rows[0].event != "identity.AccountRegistered.v1" {
+		t.Errorf("event_name = %q, muốn identity.AccountRegistered.v1", rows[0].event)
+	}
+	var evt struct {
+		AccountID    string `json:"accountId"`
+		Kind         string `json:"kind"`
+		RegisteredAt string `json:"registeredAt"`
+	}
+	if err := json.Unmarshal(rows[0].body, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if evt.AccountID != id || evt.Kind != "staff" || evt.RegisteredAt == "" {
+		t.Errorf("sự kiện = %+v, muốn accountId %s kind staff registeredAt có giá trị", evt, id)
+	}
+	body := string(rows[0].body)
+	for _, secret := range []string{"anh-api@minibox.vn", "Ánh", token} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body chứa %q: %s", secret, body)
+		}
 	}
 }
 

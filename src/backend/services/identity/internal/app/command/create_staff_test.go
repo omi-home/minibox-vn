@@ -2,6 +2,9 @@ package command_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"minibox/pkg/apperr"
 	"minibox/pkg/audit"
 	"minibox/pkg/currentuser"
+	"minibox/services/identity/contracts"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/domain"
@@ -35,7 +39,7 @@ func newStaffEnv(t *testing.T) *staffEnv {
 	t.Helper()
 	e := setup(t)
 	s := &staffEnv{env: e, auditor: audit.Writer{}}
-	s.createStaff = command.NewCreateStaff(e.tx, e.accounts, store.NewRoleRepo(), e.assignments, s.auditor, e.clock)
+	s.createStaff = command.NewCreateStaff(e.tx, e.accounts, store.NewRoleRepo(), e.assignments, store.NewEventPublisher(), s.auditor, e.clock)
 	s.ownerID = s.addActor(t, "owner@minibox.vn", "Người Thực Hiện", []domain.Assignment{{RoleCode: domain.OwnerRole}})
 	// Người quản lý không phải chủ shop: vai trò warehouse có phạm vi trong DB, quyền chỉ ở context.
 	s.managerID = s.addActor(t, "manager@minibox.vn", "Người Quản Lý", []domain.Assignment{{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}}})
@@ -287,5 +291,176 @@ func TestCreateStaffNonOwnerAssigningOwnerGetsPrivilegeExceeded(t *testing.T) {
 	}
 	if rows := s.auditRows(t); len(rows) != 0 {
 		t.Fatalf("audit rows = %d, muốn không tạo gì", len(rows))
+	}
+	if rows := staffOutboxRows(t, s.env); len(rows) != 0 {
+		t.Fatalf("outbox rows = %d, muốn không có sự kiện khi vượt quyền: %+v", len(rows), rows)
+	}
+}
+
+// outboxRow là một dòng outbox đọc bằng kết nối riêng ngoài transaction.
+type outboxRow struct {
+	event       string
+	body        []byte
+	traceparent string
+	sentNull    bool
+}
+
+// staffOutboxRows đọc mọi dòng outbox theo thứ tự id, so cả nội dung chứ không chỉ đếm.
+func staffOutboxRows(t *testing.T, e *env) []outboxRow {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(),
+		`SELECT event_name, body, traceparent, sent_at IS NULL FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []outboxRow
+	for rows.Next() {
+		var r outboxRow
+		if err := rows.Scan(&r.event, &r.body, &r.traceparent, &r.sentNull); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// fakeEventPublisher ghi lại các sự kiện đã phát; err khác nil thì từ chối ghi.
+type fakeEventPublisher struct {
+	events []contracts.AccountRegistered
+	err    error
+}
+
+// AccountRegistered ghi lại sự kiện hoặc trả err cho trước.
+func (f *fakeEventPublisher) AccountRegistered(_ context.Context, e contracts.AccountRegistered) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.events = append(f.events, e)
+	return nil
+}
+
+// TestCreateStaffPublishesAccountRegistered kiểm tạo Ánh thành công phát đúng
+// một dòng outbox identity.AccountRegistered.v1 với accountId vừa tạo, kind
+// staff, registeredAt bằng giờ của clock, body không chứa email/tên/token.
+func TestCreateStaffPublishesAccountRegistered(t *testing.T) {
+	s := newStaffEnv(t)
+	out, err := s.createStaff.Handle(s.ownerCtx(), command.CreateStaffInput{
+		DisplayName: "Ánh", Email: "anh@minibox.vn", Assignments: warehouseAssignments(),
+	})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	rows := staffOutboxRows(t, s.env)
+	if len(rows) != 1 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 1: %+v", len(rows), rows)
+	}
+	r := rows[0]
+	if r.event != contracts.AccountRegisteredV1 {
+		t.Errorf("event_name = %q, muốn %q", r.event, contracts.AccountRegisteredV1)
+	}
+	if !r.sentNull {
+		t.Errorf("sent_at phải null khi relay chưa gửi")
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(r.body, &raw); err != nil {
+		t.Fatalf("body %q: %v", r.body, err)
+	}
+	want := map[string]any{
+		"accountId":    out.ID.String(),
+		"kind":         "staff",
+		"registeredAt": staffNow.Format(time.RFC3339Nano),
+	}
+	if !reflect.DeepEqual(raw, want) {
+		t.Errorf("body = %s, muốn đúng %v", r.body, want)
+	}
+	var evt contracts.AccountRegistered
+	if err := json.Unmarshal(r.body, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if evt.AccountID != out.ID || evt.Kind != "staff" || !evt.RegisteredAt.Equal(staffNow) {
+		t.Errorf("sự kiện = %+v, muốn {id %s staff %v}", evt, out.ID, staffNow)
+	}
+	body := string(r.body)
+	for _, secret := range []string{"anh@minibox.vn", "Ánh", out.ActivationToken} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body chứa %q: %s", secret, body)
+		}
+	}
+}
+
+// TestCreateStaffDuplicateEmailNoOutbox kiểm email trùng khác hoa thường:
+// không có dòng outbox thứ hai và chỉ một tài khoản/staff_created.
+func TestCreateStaffDuplicateEmailNoOutbox(t *testing.T) {
+	s := newStaffEnv(t)
+	ctx := s.ownerCtx()
+	if _, err := s.createStaff.Handle(ctx, command.CreateStaffInput{
+		DisplayName: "Ánh", Email: "trung@minibox.vn", Assignments: warehouseAssignments(),
+	}); err != nil {
+		t.Fatalf("tạo đầu tiên: %v", err)
+	}
+	_, err := s.createStaff.Handle(ctx, command.CreateStaffInput{
+		DisplayName: "Ánh Hai", Email: "TRUNG@minibox.vn", Assignments: warehouseAssignments(),
+	})
+	wantCode(t, err, "email_taken")
+	if n := s.countByEmailNorm(t, "trung@minibox.vn"); n != 1 {
+		t.Fatalf("số tài khoản = %d, muốn 1", n)
+	}
+	if rows := s.auditRows(t); len(rows) != 1 {
+		t.Fatalf("audit rows = %d, muốn 1", len(rows))
+	}
+	if rows := staffOutboxRows(t, s.env); len(rows) != 1 {
+		t.Fatalf("outbox sau email trùng = %d dòng, muốn giữ đúng 1 của lần tạo đầu: %+v", len(rows), rows)
+	}
+}
+
+// TestCreateStaffAuditorErrorNoOutbox kiểm lỗi khi ghi nhật ký rollback cả sự kiện.
+func TestCreateStaffAuditorErrorNoOutbox(t *testing.T) {
+	s := newStaffEnv(t)
+	boom := errors.New("ghi nhật ký hỏng")
+	uc := command.NewCreateStaff(s.tx, s.accounts, store.NewRoleRepo(), s.assignments,
+		store.NewEventPublisher(), &fakeAuditor{err: boom}, s.clock)
+	_, err := uc.Handle(s.ownerCtx(), command.CreateStaffInput{
+		DisplayName: "Ánh", Email: "anh-audit@minibox.vn", Assignments: warehouseAssignments(),
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn boom", err)
+	}
+	if n := s.countByEmailNorm(t, "anh-audit@minibox.vn"); n != 0 {
+		t.Fatalf("tài khoản = %d, muốn 0 sau rollback", n)
+	}
+	if rows := staffOutboxRows(t, s.env); len(rows) != 0 {
+		t.Fatalf("outbox = %d dòng, muốn 0 khi auditor lỗi (cùng transaction rollback): %+v", len(rows), rows)
+	}
+}
+
+// TestCreateStaffEventErrorNoAccount kiểm ghi sự kiện lỗi thì không có tài khoản,
+// nhật ký hay outbox nào.
+func TestCreateStaffEventErrorNoAccount(t *testing.T) {
+	s := newStaffEnv(t)
+	boom := errors.New("ghi sự kiện hỏng")
+	fake := &fakeEventPublisher{err: boom}
+	uc := command.NewCreateStaff(s.tx, s.accounts, store.NewRoleRepo(), s.assignments,
+		fake, audit.Writer{}, s.clock)
+	_, err := uc.Handle(s.ownerCtx(), command.CreateStaffInput{
+		DisplayName: "Ánh", Email: "anh-event@minibox.vn", Assignments: warehouseAssignments(),
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn boom", err)
+	}
+	if len(fake.events) != 0 {
+		t.Fatalf("fake ghi %d sự kiện dù lỗi, muốn 0", len(fake.events))
+	}
+	if n := s.countByEmailNorm(t, "anh-event@minibox.vn"); n != 0 {
+		t.Fatalf("tài khoản = %d, muốn 0 khi ghi sự kiện lỗi", n)
+	}
+	if rows := s.auditRows(t); len(rows) != 0 {
+		t.Fatalf("audit rows = %d, muốn 0 khi ghi sự kiện lỗi (sự kiện ghi trước nhật ký)", len(rows))
+	}
+	if rows := staffOutboxRows(t, s.env); len(rows) != 0 {
+		t.Fatalf("outbox = %d dòng, muốn 0", len(rows))
 	}
 }

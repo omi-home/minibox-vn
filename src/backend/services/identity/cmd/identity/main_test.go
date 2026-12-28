@@ -313,6 +313,101 @@ func TestHealthcheck(t *testing.T) {
 	}
 }
 
+// TestHandlerCreateStaffWritesAccountRegistered kiểm handler mà service thật
+// dùng (newHandler) nối EventPublisher vào CreateStaff: tạo Ánh qua HTTP ghi
+// đúng một dòng outbox identity.AccountRegistered.v1, body không chứa
+// email/tên/token.
+func TestHandlerCreateStaffWritesAccountRegistered(t *testing.T) {
+	newDB(t)
+	ctx, pool, now := context.Background(), openPool(t), time.Now()
+	// Chủ shop mang đủ quyền và xác thực MFA+step-up qua handler guard:
+	// Issue với AuthTime = now và Methods pwd/mfa, token mang quyền toàn hệ thống.
+	chu := domain.NewAccount(uuid.NewV7(), domain.KindStaff, "chu-main@minibox.vn", "chu-main@minibox.vn", "Chủ shop", now)
+	if err := uow.New(pool).Do(ctx, func(ctx context.Context) error {
+		return store.NewAccountRepo(pool).Add(ctx, chu)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const issuer = "https://identity.test"
+	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := store.NewSecretCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(ctx, pool, issuer, signer, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := signer.Issue(app.TokenSubject{Account: *chu, AuthTime: now, Methods: []string{"pwd", "mfa"},
+		Permissions: map[string][]string{"*": {domain.PermStaffManage, domain.PermAssignmentManage}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"displayName":"Ánh","email":"anh-main@minibox.vn","assignments":[{"roleCode":"warehouse","farms":[],"warehouses":["kho-hn","kho-hcm"]}]}`
+	r := httptest.NewRequest(http.MethodPost, "/staff", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Idempotency-Key", uuid.New().String())
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST /staff: %d %s", w.Code, w.Body)
+	}
+	var created struct {
+		ID              string `json:"id"`
+		ActivationToken string `json:"activationToken"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.ActivationToken == "" {
+		t.Fatalf("body thiếu id/token: %s", w.Body)
+	}
+	var n int
+	var eventName string
+	var outBody []byte
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n == 1 {
+		if err := pool.QueryRow(ctx, `SELECT event_name, body FROM outbox`).Scan(&eventName, &outBody); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 1 qua newHandler", n)
+	}
+	if eventName != "identity.AccountRegistered.v1" {
+		t.Errorf("event_name = %q, muốn identity.AccountRegistered.v1", eventName)
+	}
+	var evt struct {
+		AccountID string `json:"accountId"`
+		Kind      string `json:"kind"`
+	}
+	if err := json.Unmarshal(outBody, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if evt.AccountID != created.ID || evt.Kind != "staff" {
+		t.Errorf("sự kiện = %+v, muốn accountId %s kind staff", evt, created.ID)
+	}
+	for _, secret := range []string{"anh-main@minibox.vn", "Ánh", created.ActivationToken} {
+		if strings.Contains(string(outBody), secret) {
+			t.Errorf("body chứa %q: %s", secret, outBody)
+		}
+	}
+}
+
 func TestHealthcheckNotReady(t *testing.T) {
 	serveHealth(t, func(context.Context) error { return errors.New("db down") })
 	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
