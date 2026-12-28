@@ -16,6 +16,10 @@ export const messages = {
     email_invalid: "Địa chỉ email chưa hợp lệ. Hãy kiểm tra lại email.",
     email_taken: "Email này đã được sử dụng. Hãy dùng email khác.",
     forbidden: "Bạn không có quyền thực hiện thao tác này.",
+    idempotency_in_progress: "Thao tác đang được xử lý. Hãy chờ vài giây rồi thử lại.",
+    idempotency_key_reused: "Yêu cầu không khớp với lần gửi trước. Hãy thử lại.",
+    idempotency_result_withheld:
+      "Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.",
     invalid_credentials: "Email hoặc mật khẩu không đúng.",
     invalid_request: "Thông tin gửi lên chưa hợp lệ. Hãy kiểm tra lại rồi thử lại.",
     last_owner: "Không thể bỏ chủ shop cuối cùng còn hoạt động. Hãy giao vai trò Chủ shop cho người khác trước.",
