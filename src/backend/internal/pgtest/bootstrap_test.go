@@ -255,9 +255,10 @@ func TestNewRejectsBadServiceName(t *testing.T) {
 		db := New(t, "Sample")
 		t.Fatalf("New chấp nhận tên sai mẫu, đã tạo database %s", db.name)
 	}
+	clusterURL := getCluster(t).server.String()
 	var out bytes.Buffer
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNewRejectsBadServiceName$", "-test.v", "-test.count=1")
-	cmd.Env = append(os.Environ(), pgtestChildEnv+"=1")
+	cmd.Env = append(os.Environ(), pgtestChildEnv+"=1", "TEST_DATABASE_URL="+clusterURL)
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err == nil {
@@ -266,12 +267,16 @@ func TestNewRejectsBadServiceName(t *testing.T) {
 	if !strings.Contains(out.String(), "không khớp") {
 		t.Fatalf("tiến trình con phải in lỗi không khớp:\n%s", out.String())
 	}
-	db := New(t)
-	admin := connect(t, db.AdminURL())
-	got := queryStrings(t, admin,
-		`SELECT nspname::text FROM pg_namespace WHERE nspname = 'Sample'`)
-	if len(got) != 0 {
-		t.Errorf("schema Sample tồn tại sau khi New bị từ chối: %v", got)
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatalf("kết nối cụm: %v", err)
+	}
+	defer admin.Close(ctx)
+	roles := queryStrings(t, admin,
+		`SELECT rolname::text FROM pg_roles WHERE rolname IN ('Sample_app', 'Sample_migrator')`)
+	if len(roles) != 0 {
+		t.Errorf("role Sample tồn tại sau khi New bị từ chối: %v", roles)
 	}
 }
 
