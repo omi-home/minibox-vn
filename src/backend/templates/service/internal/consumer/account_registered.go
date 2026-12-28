@@ -1,5 +1,5 @@
 // Khi chép mẫu: đổi tên queue và sự kiện nhận; giữ việc giải mã body thành ErrMalformed khi hỏng.
-//
+
 // Package consumer chứa các handler nhận sự kiện của service mẫu.
 package consumer
 
@@ -25,8 +25,8 @@ func AccountRegistered(h *command.RememberAccount) inbox.Handler {
 		if err := json.Unmarshal(m.Body, &e); err != nil {
 			return fmt.Errorf("%w: %w", inbox.ErrMalformed, err)
 		}
-		if e.AccountID == (uuid.UUID{}) || (e.Kind != "customer" && e.Kind != "staff") {
-			return fmt.Errorf("%w: thiếu accountId hoặc kind sai", inbox.ErrMalformed)
+		if e.AccountID == (uuid.UUID{}) || (e.Kind != "customer" && e.Kind != "staff") || e.RegisteredAt.IsZero() {
+			return fmt.Errorf("%w: thiếu accountId, kind sai hoặc thiếu registeredAt", inbox.ErrMalformed)
 		}
 		return h.Handle(ctx, e.AccountID, e.Kind, e.RegisteredAt)
 	}

@@ -251,7 +251,7 @@ func TestAccountRegisteredHaiMessageCungTaiKhoan(t *testing.T) {
 	}
 }
 
-// TestAccountRegisteredBodyHong kiểm body không phải JSON, thiếu accountId, kind sai và registeredAt hỏng đều trả ErrMalformed và không ghi gì.
+// TestAccountRegisteredBodyHong kiểm body không phải JSON, thiếu accountId, kind sai, registeredAt hỏng và thiếu registeredAt đều trả ErrMalformed và không ghi gì.
 func TestAccountRegisteredBodyHong(t *testing.T) {
 	e := setup(t)
 	p := e.processor()
@@ -268,6 +268,7 @@ func TestAccountRegisteredBodyHong(t *testing.T) {
 		{"kind sai", `{"accountId":"` + accountID.String() + `","kind":"admin","registeredAt":"` + at + `"}`},
 		{"registeredAt hỏng", `{"accountId":"` + accountID.String() + `","kind":"staff","registeredAt":"không-phải-thời-gian"}`},
 		{"accountId không phải uuid", `{"accountId":"không-phải-uuid","kind":"staff","registeredAt":"` + at + `"}`},
+		{"thiếu registeredAt", `{"accountId":"` + accountID.String() + `","kind":"staff"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
