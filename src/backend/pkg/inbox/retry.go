@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"minibox/pkg/httpx"
@@ -36,7 +37,11 @@ func retry(ctx context.Context, m Message, handle Handler, ping func(context.Con
 		}
 		malformed := errors.Is(err, ErrMalformed)
 		if !malformed {
-			if pingErr := ping(ctx); pingErr != nil {
+			pingErr := ping(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if pingErr != nil {
 				log.WarnContext(ctx, "inbox: mất kết nối DB khi xử lý message, chờ DB trở lại",
 					"attempt_count", failures, "err", err, "ping_err", pingErr)
 				if err := waitForDatabase(ctx, ping); err != nil {
@@ -56,11 +61,11 @@ func retry(ctx context.Context, m Message, handle Handler, ping func(context.Con
 	}
 }
 
-// protect chạy handle và đổi panic thành lỗi.
+// protect chạy handle và đổi panic thành lỗi mang stack của nơi panic.
 func protect(ctx context.Context, m Message, handle Handler) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("inbox: handler panic: %v", r)
+			err = fmt.Errorf("inbox: handler panic: %v\n%s", r, debug.Stack())
 		}
 	}()
 	return handle(ctx, m)

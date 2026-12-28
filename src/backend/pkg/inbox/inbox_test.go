@@ -353,6 +353,18 @@ func TestProcessPanicRollsBack(t *testing.T) {
 	e.wantItems(t)
 }
 
+// TestPanicStackSurvivesRollback kiểm nơi panic vẫn còn trong lỗi sau khi uow
+// rollback và ném lại panic.
+func TestPanicStackSurvivesRollback(t *testing.T) {
+	e := setup(t)
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: func(context.Context, Message) error {
+		panicInHandler()
+		return nil
+	}})
+	wantPanicError(t, protect(testContext(t), message(firstID, "Ánh"), p.handleOnce))
+	e.wantInbox(t)
+}
+
 func TestHandleOnceUnknownEvent(t *testing.T) {
 	e := setup(t)
 	var rec recorder

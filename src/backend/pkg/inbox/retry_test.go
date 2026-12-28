@@ -142,18 +142,39 @@ func TestRetryMalformedSkipsWaiting(t *testing.T) {
 	})
 }
 
+// panicInHandler là hàm mà stack trong lỗi phải nêu tên.
+func panicInHandler() { panic("boom") }
+
 func TestRetryCountsPanicAsFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &script{start: time.Now()}
 		err := retry(t.Context(), message(firstID, "Ánh"), func(ctx context.Context, m Message) error {
 			_ = s.handle(ctx, m)
-			panic("boom")
+			panicInHandler()
+			return nil
 		}, s.ping)
-		if !errors.Is(err, ErrDeadLetter) || !strings.Contains(err.Error(), "boom") {
-			t.Errorf("err = %v, muốn ErrDeadLetter mang giá trị panic", err)
+		if !errors.Is(err, ErrDeadLetter) {
+			t.Errorf("err = %v, muốn ErrDeadLetter", err)
 		}
+		wantPanicError(t, err)
 		wantTimes(t, "handler chạy", s.runs, 0, 1, 6, 36, 156)
 	})
+}
+
+// wantPanicError kiểm err mang giá trị panic và nơi panic, không mang body "Ánh".
+func wantPanicError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("err = nil, muốn lỗi của panic")
+	}
+	for _, want := range []string{"boom", "panicInHandler", "retry_test.go:"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, muốn có %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "Ánh") {
+		t.Errorf("err = %v, không được có body", err)
+	}
 }
 
 // TestRetryWaitsForDatabase cho mất DB ở lần chạy đầu và ngay trước lần lỗi thứ
@@ -225,6 +246,38 @@ func TestRetryCancelledInHandler(t *testing.T) {
 			t.Errorf("log = %v, muốn không có", got)
 		}
 	})
+}
+
+// TestRetryCancelledInPing kiểm đang dừng không bị ghi nhầm thành mất DB hay
+// message lỗi, dù ping trả gì.
+func TestRetryCancelledInPing(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		pingErr error
+	}{
+		{"ping lỗi", errPing},
+		{"ping đạt", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := captureLogs(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s := &script{start: time.Now(), results: []error{errHandler}}
+				err := retry(ctx, message(firstID, "Ánh"), s.handle, func(context.Context) error {
+					cancel()
+					return c.pingErr
+				})
+				if !errors.Is(err, context.Canceled) || errors.Is(err, ErrDeadLetter) {
+					t.Errorf("err = %v, muốn context.Canceled, không phải ErrDeadLetter", err)
+				}
+				wantTimes(t, "handler chạy", s.runs, 0)
+				if got := logRecords(t, logs); len(got) != 0 {
+					t.Errorf("log = %v, muốn không có", got)
+				}
+			})
+		})
+	}
 }
 
 // TestRetryLogsEachFailure so trọn từng dòng log, nên body lọt vào log cũng bị lộ.
