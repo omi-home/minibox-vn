@@ -313,6 +313,83 @@ func TestHealthcheck(t *testing.T) {
 	}
 }
 
+// TestCreateOwnerWritesAccountRegisteredWithoutRabbitMQ kiểm --create-owner
+// chạy được khi RABBITMQ_URL trống và ghi đúng một dòng sự kiện cho chủ shop
+// mới; chạy lại lấy link mới vẫn một dòng (F: Task 21 Step 1).
+func TestCreateOwnerWritesAccountRegisteredWithoutRabbitMQ(t *testing.T) {
+	newDB(t)
+	t.Setenv("RABBITMQ_URL", "")
+	code, out, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn", "--name", "Chủ shop")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q, muốn 0 khi RABBITMQ_URL trống", code, errOut)
+	}
+	if !linkRE.MatchString(out) {
+		t.Errorf("stdout = %q, muốn đúng một dòng link kích hoạt", out)
+	}
+	tok := out[strings.Index(out, "=")+1 : len(out)-1]
+	pool := openPool(t)
+	rows := readOutboxRows(t, pool)
+	if len(rows) != 1 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 1 sau tạo chủ shop mới: %+v", len(rows), rows)
+	}
+	if rows[0].eventName != "identity.AccountRegistered.v1" {
+		t.Errorf("event_name = %q, muốn identity.AccountRegistered.v1", rows[0].eventName)
+	}
+	var evt struct {
+		AccountID string `json:"accountId"`
+		Kind      string `json:"kind"`
+	}
+	if err := json.Unmarshal(rows[0].body, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if evt.Kind != "staff" || evt.AccountID == "" {
+		t.Errorf("sự kiện = %+v, muốn kind staff và accountId có giá trị", evt)
+	}
+	for _, secret := range []string{"chu@minibox.vn", "Chủ shop", tok} {
+		if strings.Contains(string(rows[0].body), secret) {
+			t.Errorf("body chứa %q: %s", secret, rows[0].body)
+		}
+	}
+	// Chạy lại cùng email pending: vẫn một dòng, link mới khác link cũ.
+	code, out2, errOut2 := exec(t, "--create-owner", "--email", "CHU@minibox.vn", "--name", "Chủ shop")
+	if code != 0 {
+		t.Fatalf("chạy lại: code = %d, stderr = %q", code, errOut2)
+	}
+	if out2 == out {
+		t.Errorf("chạy lại phải cấp link mới, stdout không đổi: %q", out2)
+	}
+	if rows2 := readOutboxRows(t, pool); len(rows2) != 1 {
+		t.Fatalf("outbox sau chạy lại = %d dòng, muốn giữ đúng 1: %+v", len(rows2), rows2)
+	}
+}
+
+type outboxRow struct {
+	eventName string
+	body      []byte
+}
+
+// readOutboxRows đọc mọi dòng outbox theo thứ tự id (mẫu staffOutboxRows).
+func readOutboxRows(t *testing.T, pool *pgxpool.Pool) []outboxRow {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), `SELECT event_name, body FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []outboxRow
+	for rows.Next() {
+		var r outboxRow
+		if err := rows.Scan(&r.eventName, &r.body); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // TestHandlerCreateStaffWritesAccountRegistered kiểm handler mà service thật
 // dùng (newHandler) nối EventPublisher vào CreateStaff: tạo Ánh qua HTTP ghi
 // đúng một dòng outbox identity.AccountRegistered.v1, body không chứa
@@ -374,20 +451,11 @@ func TestHandlerCreateStaffWritesAccountRegistered(t *testing.T) {
 	if created.ID == "" || created.ActivationToken == "" {
 		t.Fatalf("body thiếu id/token: %s", w.Body)
 	}
-	var n int
-	var eventName string
-	var outBody []byte
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n); err != nil {
-		t.Fatal(err)
+	rows := readOutboxRows(t, pool)
+	if len(rows) != 1 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 1 qua newHandler: %+v", len(rows), rows)
 	}
-	if n == 1 {
-		if err := pool.QueryRow(ctx, `SELECT event_name, body FROM outbox`).Scan(&eventName, &outBody); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n != 1 {
-		t.Fatalf("outbox = %d dòng, muốn đúng 1 qua newHandler", n)
-	}
+	eventName, outBody := rows[0].eventName, rows[0].body
 	if eventName != "identity.AccountRegistered.v1" {
 		t.Errorf("event_name = %q, muốn identity.AccountRegistered.v1", eventName)
 	}
