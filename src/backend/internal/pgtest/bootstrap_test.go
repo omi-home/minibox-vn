@@ -267,12 +267,7 @@ func TestNewRejectsBadServiceName(t *testing.T) {
 	if !strings.Contains(out.String(), "không khớp") {
 		t.Fatalf("tiến trình con phải in lỗi không khớp:\n%s", out.String())
 	}
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, clusterURL)
-	if err != nil {
-		t.Fatalf("kết nối cụm: %v", err)
-	}
-	defer admin.Close(ctx)
+	admin := connect(t, clusterURL)
 	roles := queryStrings(t, admin,
 		`SELECT rolname::text FROM pg_roles WHERE rolname IN ('Sample_app', 'Sample_migrator')`)
 	if len(roles) != 0 {
