@@ -257,9 +257,10 @@ test("bật tùy chọn in test đạt: một dòng cho test đạt, gồm subte
   r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt/sub", Elapsed: 0.01 }) + "\n");
   r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt", Elapsed: 0.02 }) + "\n");
   r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestNhanh", Elapsed: 0 }) + "\n");
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestX" }) + "\n");
   r.end();
-  assert.equal(text(), "PASS p TestĐạt/sub (0.01s)\nPASS p TestĐạt (0.02s)\nPASS p TestNhanh (0s)\n");
-  assert.equal(r.count, 3);
+  assert.equal(text(), "PASS p TestĐạt/sub (0.01s)\nPASS p TestĐạt (0.02s)\nPASS p TestNhanh (0s)\nPASS p TestX\n");
+  assert.equal(r.count, 4);
 });
 
 test("bật tùy chọn in test đạt: test bị bỏ qua in một dòng riêng, đếm chỉ test đạt+hỏng", () => {
