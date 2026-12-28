@@ -1,0 +1,1142 @@
+openapi: 3.1.0
+info:
+  title: bff-admin
+  version: 2.0.0
+  description: Hợp đồng API của BFF admin (mặt tiền phiên đăng nhập cho app admin). Không response nào chứa token; phiên chỉ nằm trong cookie mã hóa của trình duyệt.
+paths:
+  /api/session:
+    get:
+      operationId: getSession
+      summary: Trạng thái phiên hiện tại.
+      responses:
+        "200":
+          description: "`anonymous` khi chưa đăng nhập hoặc phiên hết hạn; `mfa_required` khi đã đăng nhập, đã bật MFA nhưng phiên chưa qua MFA; `mfa_setup_required` khi chưa bật MFA; `signed_in` kèm thông tin người dùng khi phiên đã qua MFA."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/activate:
+    post:
+      operationId: activate
+      summary: Đặt mật khẩu bằng link kích hoạt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivateRequest"
+      responses:
+        "204":
+          description: Đã đặt mật khẩu.
+        "400":
+          description: Yêu cầu sai (`invalid_request`) hoặc mật khẩu không hợp lệ. `code` là `invalid_request`, `password_too_short`, `password_too_long` hoặc `password_too_common`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "410":
+          description: Link kích hoạt không hợp lệ (`activation_link_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/login:
+    post:
+      operationId: login
+      summary: Đăng nhập bằng email và mật khẩu.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "204":
+          description: Đăng nhập thành công; phiên nằm trong cookie.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Sai thông tin đăng nhập (`invalid_credentials`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/logout:
+    post:
+      operationId: logout
+      summary: Đăng xuất; luôn xóa cookie phiên và trả 204.
+      responses:
+        "204":
+          description: Phiên đã được hủy.
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+  /api/auth/mfa/enroll:
+    post:
+      operationId: enrollMfa
+      summary: Bắt đầu đăng ký MFA, trả secret TOTP và URI otpauth.
+      responses:
+        "200":
+          description: Secret và URI để đăng ký ứng dụng xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollMFAResponse"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Đã bật MFA (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/mfa/confirm:
+    post:
+      operationId: confirmMfa
+      summary: Xác nhận đăng ký MFA bằng mã TOTP đầu tiên.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MFACodeRequest"
+      responses:
+        "200":
+          description: Mười mã khôi phục; token mới nằm trong cookie phiên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfirmMFAResponse"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Chưa đăng ký (`mfa_not_enabled`) hoặc đã bật (`mfa_already_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/auth/mfa/verify:
+    post:
+      operationId: verifyMfa
+      summary: Xác minh MFA khi đăng nhập hoặc xác thực lại.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MFACodeRequest"
+      responses:
+        "204":
+          description: Đã xác minh; token mới nằm trong cookie phiên.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mã sai (`mfa_code_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          description: Chưa bật MFA (`mfa_not_enabled`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/me/password:
+    post:
+      operationId: changePassword
+      summary: Đổi mật khẩu của chính người dùng; cần phiên đã qua MFA.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: Đã đổi mật khẩu; phiên hiện tại còn dùng được, phiên khác bị thu hồi.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), mật khẩu mới không hợp lệ (`password_too_short`, `password_too_long`, `password_too_common`) hoặc mật khẩu hiện tại sai (`current_password_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`) hoặc chưa qua MFA (`mfa_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          description: Quá nhiều lần thử mật khẩu hiện tại sai (`too_many_attempts`); kèm header `Retry-After`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff:
+    get:
+      operationId: listStaff
+      summary: Danh sách nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống.
+      responses:
+        "200":
+          description: Danh sách nhân viên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffList"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    post:
+      operationId: createStaff
+      summary: Tạo nhân viên mới; cần phiên đã qua MFA, quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống. Link kích hoạt một lần được dựng từ origin của app admin và chỉ trả về trình duyệt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStaffRequest"
+      responses:
+        "201":
+          description: Đã tạo nhân viên; trả id và link kích hoạt một lần.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedStaff"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`), tên hiển thị không hợp lệ (`display_name_invalid`), email không hợp lệ (`email_invalid`) hoặc phân công không hợp lệ (`assignment_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc giao vai trò vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Email đã được sử dụng (`email_taken`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}:
+    get:
+      operationId: getStaff
+      summary: Chi tiết một nhân viên; cần phiên đã qua MFA và quyền identity.staff.read ở phạm vi toàn hệ thống.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "200":
+          description: Thông tin nhân viên.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Staff"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}/assignments:
+    put:
+      operationId: changeAssignments
+      summary: Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeAssignmentsRequest"
+      responses:
+        "204":
+          description: Đã thay phân công; phiên của nhân viên bị đổi không bị thu hồi.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`) hoặc phân công không hợp lệ (`assignment_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi vai trò vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}/lock:
+    post:
+      operationId: lockStaff
+      summary: Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Đã khóa nhân viên và thu hồi mọi phiên của người đó.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc khóa nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}/unlock:
+    post:
+      operationId: unlockStaff
+      summary: Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Đã mở khóa nhân viên; không thu hồi phiên nào.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc mở khóa nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/staff/{id}/activation-link:
+    post:
+      operationId: resetStaff
+      summary: Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây. Link kích hoạt một lần được dựng từ origin của app admin và chỉ trả về trình duyệt.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Đã cấp lại link kích hoạt; trả link một lần và thu hồi mọi phiên của người đó.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffActivationLink"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc cấp lại link của nhân viên vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có nhân viên với id này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/roles:
+    get:
+      operationId: listRoles
+      summary: Danh sách vai trò; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống.
+      responses:
+        "200":
+          description: Danh sách vai trò.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleList"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/roles/{code}:
+    get:
+      operationId: getRole
+      summary: Chi tiết một vai trò kèm người giữ; cần phiên đã qua MFA và quyền identity.role.read ở phạm vi toàn hệ thống.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9_-]+$"
+      responses:
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "200":
+          description: Thông tin vai trò kèm người giữ.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có vai trò với mã này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/roles/{code}/permissions:
+    put:
+      operationId: changeRole
+      summary: Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9_-]+$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeRoleRequest"
+      responses:
+        "204":
+          description: Đã thay tập quyền của vai trò.
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`) hoặc mã quyền ngoài danh mục (`permission_unknown`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`), access token không hợp lệ (`unauthorized`) hoặc lần xác thực gần nhất đã quá 5 phút (`step_up_required`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Thiếu hoặc sai `Origin` (`origin_rejected`), chưa qua MFA (`mfa_required`), thiếu quyền ở phạm vi toàn hệ thống (`forbidden`) hoặc đổi quyền vượt quyền của mình (`privilege_exceeded`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: Không có vai trò với mã này (`not_found`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/audit:
+    get:
+      operationId: listAudit
+      summary: Danh sách nhật ký đã lọc và phân trang; cần phiên đã qua MFA và quyền identity.audit.read ở phạm vi toàn hệ thống.
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Số trang bắt đầu từ 1; mỗi trang có `pageSize` cố định là 20. Trang vượt cuối trả danh sách rỗng nhưng `total` vẫn đúng.
+          schema:
+            type: integer
+            minimum: 1
+        - name: actorId
+          in: query
+          required: false
+          description: Chỉ lấy dòng do tài khoản này thực hiện.
+          schema:
+            type: string
+            format: uuid
+        - name: subjectId
+          in: query
+          required: false
+          description: Chỉ lấy dòng có tài khoản này là người thực hiện hoặc đối tượng bị tác động.
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          required: false
+          description: Chỉ lấy dòng có mã thao tác này, ví dụ `staff_locked`.
+          schema:
+            type: string
+            pattern: "^[a-z0-9_-]+$"
+        - name: from
+          in: query
+          required: false
+          description: Mốc thời gian bắt đầu, tính cả mốc; định dạng RFC 3339.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Mốc thời gian kết thúc, không tính mốc; định dạng RFC 3339.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Một trang nhật ký kèm tổng số dòng khớp bộ lọc.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: Tham số truy vấn sai (`invalid_request`), ví dụ `page` nhỏ hơn 1, `actorId` không phải UUID hoặc `from`/`to` sai định dạng.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Thiếu hoặc hết hạn phiên (`session_expired`) hoặc access token không hợp lệ (`unauthorized`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+components:
+  responses:
+    InvalidRequest:
+      description: Yêu cầu không hợp lệ (`invalid_request`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    OriginRejected:
+      description: Thiếu hoặc sai `Origin` (`origin_rejected`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RequestTooLarge:
+      description: Body quá lớn (`request_too_large`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ServiceUnavailable:
+      description: Dịch vụ identity tạm thời không khả dụng (`service_unavailable`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ActivateRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 512
+        password:
+          type: string
+          maxLength: 1024
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    EnrollMFAResponse:
+      type: object
+      required: [secret, otpauthUri]
+      properties:
+        secret:
+          type: string
+        otpauthUri:
+          type: string
+    MFACodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+    ConfirmMFAResponse:
+      type: object
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        newPassword:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    StaffList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Staff"
+    Staff:
+      type: object
+      required: [id, displayName, email, status, mfaEnabled, version, lastActiveOwner, assignments]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        email:
+          type: string
+        status:
+          type: string
+          enum: [pending, active, locked]
+        mfaEnabled:
+          type: boolean
+          description: Tài khoản đã đăng ký và xác nhận MFA hay chưa.
+        lastSignInAt:
+          type: string
+          format: date-time
+          description: Thời điểm đăng nhập sau MFA gần nhất; vắng mặt khi chưa từng đăng nhập sau MFA.
+        version:
+          type: integer
+          description: Số phiên bản để khóa lạc quan.
+        lastActiveOwner:
+          type: boolean
+          description: Đây là chủ shop đang hoạt động cuối cùng (toàn hệ thống).
+        assignments:
+          type: array
+          description: Các phân công vai trò của nhân viên kèm phạm vi.
+          items:
+            $ref: "#/components/schemas/StaffAssignment"
+    StaffAssignment:
+      type: object
+      required: [roleCode, roleName, farms, warehouses]
+      properties:
+        roleCode:
+          type: string
+        roleName:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+    AssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [roleCode]
+      properties:
+        roleCode:
+          type: string
+          minLength: 1
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; vắng mặt hoặc rỗng cùng `warehouses` nghĩa là toàn hệ thống.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; vắng mặt hoặc rỗng cùng `farms` nghĩa là toàn hệ thống.
+          items:
+            type: string
+    CreateStaffRequest:
+      type: object
+      additionalProperties: false
+      required: [displayName, email]
+      properties:
+        displayName:
+          type: string
+          maxLength: 1024
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+        assignments:
+          type: array
+          description: Các phân công vai trò kèm phạm vi giao cho nhân viên mới; vắng mặt hoặc rỗng nghĩa là chưa giao phân công nào.
+          items:
+            $ref: "#/components/schemas/AssignmentInput"
+    CreatedStaff:
+      type: object
+      required: [id, activationUrl]
+      properties:
+        id:
+          type: string
+          format: uuid
+        activationUrl:
+          type: string
+          description: Link kích hoạt một lần dạng `<ADMIN_ORIGIN>/activate#token=<token>`; chỉ trả một lần và không được ghi nhật ký.
+    StaffActivationLink:
+      type: object
+      required: [activationUrl]
+      properties:
+        activationUrl:
+          type: string
+          description: Link kích hoạt một lần dạng `<ADMIN_ORIGIN>/activate#token=<token>`; chỉ trả một lần và không được ghi nhật ký.
+    ChangeAssignmentsRequest:
+      type: object
+      additionalProperties: false
+      required: [version, assignments]
+      properties:
+        version:
+          type: integer
+          description: Version tài khoản đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+        assignments:
+          type: array
+          description: Toàn bộ phân công mới; rỗng nghĩa là gỡ hết phân công.
+          items:
+            $ref: "#/components/schemas/AssignmentInput"
+    RoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+    Role:
+      type: object
+      required: [code, name, description, limitation, permissions, holderCount, version, holders]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        limitation:
+          type: string
+        permissions:
+          type: array
+          description: Tập mã quyền hiện tại, đã sắp theo danh mục.
+          items:
+            type: string
+        holderCount:
+          type: integer
+          description: Số phân công đang giữ vai trò.
+        version:
+          type: integer
+          description: Số phiên bản để khóa lạc quan khi sửa quyền.
+        holders:
+          type: array
+          description: Người đang giữ vai trò kèm phạm vi đã giao; ở danh sách luôn rỗng.
+          items:
+            $ref: "#/components/schemas/RoleHolder"
+    RoleHolder:
+      type: object
+      required: [id, displayName, farms, warehouses]
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+    ChangeRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [version, permissions]
+      properties:
+        version:
+          type: integer
+          description: Version vai trò đã đọc; cũ hơn version hiện tại thì trả 409 `conflict`.
+        permissions:
+          type: array
+          description: Toàn bộ tập quyền mới; rỗng nghĩa là gỡ hết quyền, trùng được gộp và sắp theo danh mục.
+          items:
+            type: string
+    AuditList:
+      type: object
+      required: [items, total, pageSize]
+      properties:
+        items:
+          type: array
+          description: Các dòng nhật ký của trang hiện tại theo thứ tự mới nhất trước.
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        total:
+          type: integer
+          description: Tổng số dòng khớp bộ lọc ở mọi trang.
+        pageSize:
+          type: integer
+          description: Số dòng tối đa mỗi trang.
+    AuditEntry:
+      type: object
+      required: [id, at, action, targetName, before, after]
+      properties:
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+          description: Thời điểm ghi nhật ký.
+        actorName:
+          type: string
+          description: Tên người thực hiện; vắng mặt khi không có người thực hiện.
+        action:
+          type: string
+          description: Mã thao tác, ví dụ `staff_locked`.
+        targetName:
+          type: string
+          description: Tên đối tượng bị tác động tại thời điểm ghi.
+        before:
+          type: array
+          description: Các giá trị trước khi đổi.
+          items:
+            type: string
+        after:
+          type: array
+          description: Các giá trị sau khi đổi.
+          items:
+            type: string
+    Session:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [anonymous, signed_in, mfa_required, mfa_setup_required]
+        user:
+          $ref: "#/components/schemas/User"
+    User:
+      type: object
+      required: [id, email, displayName, kind, permissions, roles, mfaEnabled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        displayName:
+          type: string
+        kind:
+          type: string
+          enum: [customer, staff]
+        permissions:
+          type: array
+          description: Quyền hiệu lực ở phạm vi toàn hệ thống (`*`) lấy từ access token.
+          items:
+            type: string
+        roles:
+          type: array
+          description: Các phân công vai trò của tài khoản kèm phạm vi.
+          items:
+            $ref: "#/components/schemas/UserRole"
+        mfaEnabled:
+          type: boolean
+          description: Tài khoản đã đăng ký và xác nhận MFA hay chưa.
+    UserRole:
+      type: object
+      required: [code, name, farms, warehouses]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        farms:
+          type: array
+          description: Mã trang trại giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+        warehouses:
+          type: array
+          description: Mã kho giới hạn phạm vi; phân công là toàn hệ thống chỉ khi cả `farms` và `warehouses` đều rỗng, một danh sách rỗng còn danh sách kia có mã thì không áp dụng cho loại rỗng.
+          items:
+            type: string
+    Problem:
+      type: object
+      description: Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string

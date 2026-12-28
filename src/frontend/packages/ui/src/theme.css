@@ -1,0 +1,442 @@
+/*
+ * Design token Minibox dùng chung cho shop và admin (spec §6.4).
+ * Tailwind v4 sinh utility từ các biến @theme (bg-surface, text-muted, rounded-box, shadow-box-2, chamfer, sm:/lg:/2xl:…);
+ * `static` xuất mọi biến trên :root để CSS thường dùng var(--…).
+ * Mỗi màu khai light-dark(sáng, tối): chế độ theo hệ điều hành, hoặc ép bằng data-theme="light|dark" trên <html>.
+ * Bộ nhận diện "Rừng sâu" (PO chốt OPEN-08): xanh rừng đậm làm mảng thương hiệu + xương lạnh, điểm hổ phách (highlight) rất ít.
+ * App dùng: globals.css = `@import "tailwindcss"; @import "@minibox/ui/theme.css";`, <html className={fontVariables}>.
+ */
+
+/* Cho Tailwind của app quét class trong component của package này. */
+@source "./";
+
+@theme static {
+  /*
+   * Màu ngữ nghĩa. primary là MỘT màu nhấn; accent là sắc nhạt của primary (nền mục đang chọn), không phải màu thứ hai.
+   * success/warning/danger/info chỉ cho trạng thái, luôn kèm icon/chữ; -soft là nền nhạt cho badge/alert (chữ dùng màu trạng thái).
+   * Ngưỡng tương phản khoá bằng contrast.test.ts (chữ chính ≥ 7, chữ phụ ≥ 4.5, viền/focus ≥ 3).
+   */
+  --color-*: initial;
+  --color-white: oklch(0.995 0 0);
+  --color-black: oklch(0.15 0.005 260);
+  --color-background: light-dark(oklch(0.97 0.006 160), oklch(0.165 0.015 165));
+  --color-surface: light-dark(oklch(0.993 0.003 160), oklch(0.205 0.018 165));
+  --color-surface-sunken: light-dark(oklch(0.945 0.008 160), oklch(0.14 0.014 165));
+  --color-surface-raised: light-dark(oklch(1 0 0), oklch(0.245 0.02 165));
+  --color-foreground: light-dark(oklch(0.22 0.02 165), oklch(0.95 0.008 160));
+  --color-muted: light-dark(oklch(0.47 0.02 165), oklch(0.73 0.02 160));
+  --color-border: light-dark(oklch(0.89 0.01 160), oklch(0.31 0.02 165));
+  --color-border-strong: light-dark(oklch(0.79 0.014 160), oklch(0.43 0.024 165));
+  --color-primary: light-dark(oklch(0.38 0.08 165), oklch(0.72 0.1 160));
+  --color-primary-hover: light-dark(oklch(0.33 0.075 165), oklch(0.78 0.09 160));
+  --color-primary-foreground: light-dark(oklch(0.97 0.015 160), oklch(0.18 0.04 165));
+  --color-accent: light-dark(oklch(0.93 0.03 165), oklch(0.3 0.05 165));
+  --color-accent-foreground: light-dark(oklch(0.36 0.07 165), oklch(0.86 0.07 160));
+  /* Mảng thương hiệu xanh rừng (sidebar admin, thanh app mobile): đậm ở cả hai chế độ; muted cho nhãn nhóm, active cho mục đang chọn. */
+  --color-brand: light-dark(oklch(0.3 0.06 165), oklch(0.22 0.045 165));
+  --color-brand-foreground: light-dark(oklch(0.97 0.012 160), oklch(0.94 0.012 160));
+  --color-brand-muted: light-dark(oklch(0.8 0.035 160), oklch(0.74 0.03 160));
+  --color-brand-active: light-dark(oklch(0.38 0.07 165), oklch(0.3 0.055 165));
+  --color-brand-border: light-dark(oklch(0.37 0.06 165), oklch(0.29 0.045 165));
+  --color-highlight: light-dark(oklch(0.78 0.14 75), oklch(0.8 0.13 75));
+  --color-focus: light-dark(oklch(0.55 0.1 165), oklch(0.75 0.1 160));
+  --color-success: light-dark(oklch(0.5 0.12 150), oklch(0.76 0.13 150));
+  --color-success-soft: light-dark(oklch(0.95 0.03 150), oklch(0.27 0.05 150));
+  --color-warning: light-dark(oklch(0.52 0.11 60), oklch(0.8 0.13 75));
+  --color-warning-soft: light-dark(oklch(0.95 0.04 75), oklch(0.27 0.05 75));
+  --color-danger: light-dark(oklch(0.53 0.19 27), oklch(0.72 0.16 25));
+  --color-danger-hover: light-dark(oklch(0.47 0.18 27), oklch(0.77 0.14 25));
+  --color-danger-foreground: light-dark(oklch(0.99 0.005 27), oklch(0.18 0.04 25));
+  --color-danger-soft: light-dark(oklch(0.95 0.03 27), oklch(0.27 0.06 25));
+  --color-info: light-dark(oklch(0.52 0.13 245), oklch(0.76 0.11 245));
+  --color-info-soft: light-dark(oklch(0.95 0.03 245), oklch(0.27 0.05 245));
+
+
+  /* Chữ: tiêu đề Space Grotesk (font-display), chữ thường Be Vietnam Pro, mono cho SKU/kích thước/giá. Biến font do next/font gắn trên <html>. */
+  --font-display: var(--font-heading, var(--font-body)), system-ui, sans-serif;
+  --font-sans: var(--font-body, ui-sans-serif), system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-code, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Khoảng cách: thang Tailwind (bội số của --spacing) + khoảng cách giữa các khối. */
+  --spacing: 0.25rem;
+  --spacing-box: 1rem;
+  --spacing-box-lg: 1.5rem;
+
+  /*
+   * Hình khối, quy tắc cố định: control (nút, ô nhập) rounded-box; khối chứa (thẻ, bảng, sheet) rounded-lg;
+   * nhãn nhỏ rounded-sm. Khối chứa vát góc trên phải như mép hộp giấy: thêm `chamfer` (badge/tem: `chamfer-sm`).
+   */
+  --radius-sm: 0.1875rem;
+  --radius-box: 0.375rem;
+  --radius-lg: 0.5rem;
+  --chamfer: 0.875rem;
+  --chamfer-sm: 0.5rem;
+
+  /*
+   * Độ sâu tiết chế: viền sáng mảnh phía trên (nắp hộp, --rim) + bóng mềm nhiều lớp pha màu nền. 3 tầng: thẻ nằm → thẻ nổi → lớp phủ.
+   * shadow-inset cho ô nhập; shadow-plinth là bóng tiếp xúc dưới sản phẩm trên bục trưng bày.
+   */
+  --shadow-box-1: inset 0 1px 0 var(--rim), 0 1px 2px color-mix(in oklab, var(--shade) 8%, transparent), 0 2px 8px -2px color-mix(in oklab, var(--shade) 8%, transparent);
+  --shadow-box-2: inset 0 1px 0 var(--rim), 0 2px 4px color-mix(in oklab, var(--shade) 6%, transparent), 0 12px 28px -8px color-mix(in oklab, var(--shade) 18%, transparent);
+  --shadow-box-3: inset 0 1px 0 var(--rim), 0 4px 8px color-mix(in oklab, var(--shade) 8%, transparent), 0 32px 64px -16px color-mix(in oklab, var(--shade) 32%, transparent);
+  --shadow-inset: inset 0 1px 2px color-mix(in oklab, var(--shade) 8%, transparent);
+  --shadow-plinth: 0 18px 24px -14px color-mix(in oklab, var(--shade) 45%, transparent);
+
+  /* Lớp xếp chồng: dính (header) → nền mờ → hộp thoại/sheet → thông báo. */
+  --z-index-sticky: 20;
+  --z-index-overlay: 40;
+  --z-index-modal: 50;
+  --z-index-toast: 60;
+
+  /* Breakpoint 4 nhóm thiết bị: mobile < 640 (mặc định), sm: tablet 640–1023, lg: laptop 1024–1535, 2xl: desktop lớn ≥ 1536. */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 40rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-2xl: 96rem;
+
+  /* Giới hạn độ dài dòng ~75 ký tự (max-w-prose); khung trang không kéo giãn vô hạn trên desktop lớn (max-w-page). */
+  --container-prose: 75ch;
+  --container-page: 80rem;
+
+  /*
+   * Chuyển động "mở hộp": vào giảm tốc, ra tăng tốc và ngắn hơn. Chỉ transform/opacity; tắt dưới prefers-reduced-motion.
+   * lid: hộp thoại/popover lật như nắp hộp từ cạnh trên; slot: thông báo trượt ra như thẻ rút khỏi khe.
+   */
+  --ease-out-box: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in-box: cubic-bezier(0.4, 0, 1, 1);
+  --animate-sheet-up: sheet-up 320ms var(--ease-out-box);
+  --animate-sheet-down: sheet-up 200ms var(--ease-in-box) reverse;
+  --animate-sheet-left: sheet-left 320ms var(--ease-out-box);
+  --animate-sheet-right: sheet-left 200ms var(--ease-in-box) reverse;
+  --animate-drawer-in: drawer 320ms var(--ease-out-box);
+  --animate-drawer-out: drawer 200ms var(--ease-in-box) reverse;
+  --animate-fade-in: fade 200ms ease-out;
+  --animate-fade-out: fade 150ms ease-in reverse;
+  --animate-rise: rise 600ms var(--ease-out-box) both;
+  --animate-lid-open: lid 260ms var(--ease-out-box);
+  --animate-lid-close: lid 160ms var(--ease-in-box) reverse;
+  --animate-slot-in: slot 280ms var(--ease-out-box);
+  --animate-slot-out: slot 160ms var(--ease-in-box) reverse;
+  --animate-cube-spin: cube 1.6s var(--ease-out-box) infinite;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+
+  @keyframes sheet-up {
+    from { transform: translateY(100%); }
+  }
+  @keyframes sheet-left {
+    from { transform: translateX(100%); }
+  }
+  @keyframes drawer {
+    from { transform: translateX(-100%); }
+  }
+  @keyframes fade {
+    from { opacity: 0; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(16px); }
+  }
+  @keyframes lid {
+    from { opacity: 0; transform: perspective(60rem) rotateX(-10deg) translateY(-6px); }
+  }
+  @keyframes slot {
+    from { opacity: 0; transform: translateY(110%) scale(0.97); }
+  }
+  @keyframes cube {
+    0%, 15% { transform: rotate(0deg); }
+    50%, 65% { transform: rotate(120deg); }
+    100% { transform: rotate(240deg); }
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+}
+
+/* Góc vát nắp hộp: viền, bóng và focus đi theo góc vát; trình duyệt chưa hỗ trợ corner-shape thì thành góc bo. */
+@utility chamfer {
+  border-top-right-radius: var(--chamfer);
+  corner-top-right-shape: bevel;
+}
+@utility chamfer-sm {
+  border-top-right-radius: var(--chamfer-sm);
+  corner-top-right-shape: bevel;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    /* Viền sáng phía trên khối (nắp hộp). */
+    --rim: light-dark(oklch(1 0 0 / 0.8), oklch(1 0 0 / 0.06));
+    /* Màu pha vào bóng (không đen thuần), theo sắc nền; ngoài @theme để Tailwind không chép cứng vào utility. */
+    --shade: light-dark(oklch(0.3 0.04 165), oklch(0 0 0));
+    /* Chiều cao control: 44px cho ngón tay; admin bật data-density="compact". */
+    --control-h: 2.75rem;
+
+    /*
+     * Cảnh nền (scene.tsx): sáng = buổi sáng, tối = ban đêm. Lớp xa/giữa/gần cùng tông sáng với nền để chữ trên nền vẫn đọc được.
+     * Cảnh rừng thông trong sương sớm / dưới trăng, đom đóm hổ phách.
+     */
+    --scene-sun: light-dark(oklch(0.96 0.09 92), transparent);
+    --scene-moon: light-dark(transparent, oklch(0.93 0.03 95));
+    --scene-halo: light-dark(oklch(0.98 0.06 92 / 0.7), oklch(0.9 0.03 95 / 0.18));
+    --scene-star: light-dark(transparent, oklch(0.95 0.02 95));
+    --scene-cloud: light-dark(oklch(1 0 0 / 0.7), oklch(1 0 0 / 0.04));
+    --scene-sky: light-dark(oklch(0.93 0.04 115), oklch(0.24 0.035 200));
+    --scene-far: light-dark(oklch(0.935 0.02 160), oklch(0.215 0.03 170));
+    --scene-mid: light-dark(oklch(0.905 0.035 160), oklch(0.19 0.028 170));
+    --scene-near: light-dark(oklch(0.875 0.05 162), oklch(0.165 0.022 170));
+    --scene-glow: light-dark(transparent, oklch(0.88 0.16 95));
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+  [data-density="compact"] {
+    --control-h: 2.25rem;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+@layer components {
+  /*
+   * Logo: khối hộp isometric chữ M trên mặt phải, cùng hình hộp in ở màn đăng nhập shop (SVG trong brand.tsx). Mặt trái màu
+   * chính, mặt phải tối hơn, nắp sáng hơn dán băng keo hổ phách, vân lớp in ngang hai mặt bên. Khi tải, thân khối được in dựng từ
+   * dưới lên theo từng lớp (steps) rồi nắp đậy lại. Màu theo --cube-face (mặt) và --cube-ink (chữ, vân); trên nền màu chính thì đảo.
+   */
+  .logo-cube {
+    --cube-face: var(--color-primary);
+    --cube-ink: var(--color-primary-foreground);
+    display: inline-block;
+    flex-shrink: 0;
+    /* Chữ M trên mặt phải cao xấp xỉ chữ "inibox" bên cạnh. */
+    height: 1.7em;
+    margin-inline: 0.02em 0;
+  }
+  .logo-cube svg {
+    display: block;
+    width: auto;
+    height: 100%;
+    overflow: visible;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    /* Chỉ giữ clip khi đang in (backwards): in xong bỏ clip để hoa giấy bay ra ngoài khung khối. */
+    animation: logo-print 1.4s steps(12, end) backwards;
+  }
+  .logo-cube [data-face="left"] { fill: var(--cube-face); }
+  .logo-cube [data-face="right"] { fill: color-mix(in oklab, var(--cube-face) 74%, var(--color-black)); }
+  .logo-cube [data-face="layers"] { fill: none; stroke: var(--cube-ink); stroke-opacity: 0.16; stroke-width: 0.35; }
+  .logo-cube [data-face="mark"] { fill: none; stroke: var(--cube-ink); stroke-width: 1.5; }
+  .logo-cube [data-face="lid-left"] { fill: color-mix(in oklab, var(--cube-face) 92%, var(--color-black)); }
+  .logo-cube [data-face="lid-right"] { fill: color-mix(in oklab, var(--cube-face) 66%, var(--color-black)); }
+  .logo-cube [data-face="lid-top"] { fill: color-mix(in oklab, var(--cube-face) 86%, var(--cube-ink)); }
+  .logo-cube [data-face="tape"] { fill: none; stroke: var(--color-highlight); stroke-width: 1.4; stroke-linecap: butt; }
+  .logo-cube [data-face^="lid"],
+  .logo-cube [data-face="tape"] {
+    animation: logo-cap 0.35s var(--ease-out-box) 1.4s both;
+  }
+  @keyframes logo-print {
+    from { clip-path: inset(100% 0 0 0); }
+    to { clip-path: inset(0); }
+  }
+  @keyframes logo-cap {
+    from { opacity: 0; }
+  }
+  /*
+   * Mở hộp tung hoa (lặp mỗi 6s sau khi in xong): nắp bật quanh cạnh sau như hộp in ở màn đăng nhập, 8 mảnh hoa giấy nằm sẵn trong
+   * miệng hộp bắn lên thành hình quạt rồi rơi mờ dần, nắp đậy lại. Giảm chuyển động: khối đứng yên đậy nắp, không có hoa.
+   */
+  .logo-cube [data-part="lid"] {
+    transform-box: fill-box;
+    transform-origin: 50% 0%;
+    animation: logo-lid 6s var(--ease-out-box) 2s infinite;
+  }
+  /* Lòng hộp chỉ hiện trong lúc nắp mở (cùng nhịp logo-lid); đậy nắp thì ẩn để viền miệng không lấn ra mặt bên. */
+  .logo-cube [data-part="inside"] {
+    opacity: 0;
+    animation: logo-inside 6s linear 2s infinite;
+  }
+  .logo-cube [data-face="hollow"] { fill: color-mix(in oklab, var(--cube-face) 28%, var(--color-black)); }
+  .logo-cube [data-face="wall-left"] { fill: color-mix(in oklab, var(--cube-face) 58%, var(--color-black)); }
+  .logo-cube [data-face="wall-right"] { fill: color-mix(in oklab, var(--cube-face) 44%, var(--color-black)); }
+  .logo-cube [data-face="rim"] { fill: none; stroke: color-mix(in oklab, var(--cube-face) 70%, var(--color-white)); stroke-width: 0.45; }
+  .logo-cube [data-part="confetti"] > * {
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: logo-confetti 6s cubic-bezier(0.2, 0.7, 0.4, 1) 2s infinite;
+  }
+  .logo-cube [data-part="confetti"] > :nth-child(3n + 1) { fill: var(--color-highlight); }
+  .logo-cube [data-part="confetti"] > :nth-child(3n + 2) { fill: var(--color-danger); }
+  .logo-cube [data-part="confetti"] > :nth-child(3n) { fill: var(--color-info); }
+  .logo-cube [data-part="confetti"] > :nth-child(1) { --x: -9px; --y: -5px; --r: -200deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(2) { --x: -6.5px; --y: -9px; --r: 160deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(3) { --x: -3.5px; --y: -11.5px; --r: -120deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(4) { --x: -1px; --y: -13px; --r: 220deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(5) { --x: 1.5px; --y: -12.5px; --r: -180deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(6) { --x: 4px; --y: -11px; --r: 140deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(7) { --x: 7px; --y: -8.5px; --r: -240deg; }
+  .logo-cube [data-part="confetti"] > :nth-child(8) { --x: 9.5px; --y: -4.5px; --r: 190deg; }
+  @keyframes logo-lid {
+    0%, 60%, 100% { transform: none; }
+    66%, 82% { transform: translate(-1.5px, -3.5px) rotate(-20deg); }
+    90% { transform: none; }
+  }
+  @keyframes logo-inside {
+    0%, 60%, 91%, 100% { opacity: 0; }
+    61%, 90% { opacity: 1; }
+  }
+  @keyframes logo-confetti {
+    0%, 64% { opacity: 0; transform: none; }
+    65% { opacity: 1; transform: none; }
+    78% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+    92%, 100% { opacity: 0; transform: translate(calc(var(--x) * 1.15), calc(var(--y) + 4px)) rotate(calc(var(--r) * 2)); }
+  }
+
+  /*
+   * Chữ "inibox.vn" được in như vật in 3D: hiện dần từ dưới lên theo 8 lớp, đầu phun chạy qua lại mỗi lớp một lượt và nâng lên
+   * theo lớp đang in. Lặp theo chu kỳ --cycle (in trong 20% đầu, giữ chữ phần còn lại); đầu phun chỉ
+   * hiện lúc đang in. Giảm chuyển động: chữ hiện ngay, không có đầu phun.
+   */
+  .logo-word {
+    --cycle: 12s;
+    position: relative;
+    display: inline-block;
+  }
+  .logo-word-ink {
+    display: inline-block;
+    animation: logo-word-print var(--cycle) steps(8, end) 0.2s infinite both;
+  }
+  /* Khung trùng vùng chữ; dịch từ đáy lên đỉnh theo từng lớp, cùng nhịp với chữ. */
+  .logo-nozzle {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    animation:
+      logo-nozzle-rise var(--cycle) steps(8, end) 0.2s infinite both,
+      logo-nozzle-show var(--cycle) linear 0.2s infinite both;
+  }
+  /* Rãnh rộng bằng chữ; dịch -100% → 0 nên đầu phun (mép phải rãnh) đi từ trái sang phải rồi quay lại, mỗi lượt một lớp. */
+  .logo-nozzle > span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    animation: logo-nozzle-pass calc(var(--cycle) * 0.2 / 8) linear 0.2s infinite alternate both;
+  }
+  /* Thân đầu phun (hình thang, màu chữ) + chấm nóng hổ phách ở đầu, đặt ngay trên lớp đang in. */
+  .logo-nozzle > span::after {
+    content: "";
+    position: absolute;
+    right: -0.17em;
+    bottom: 0;
+    width: 0.34em;
+    height: 0.42em;
+    background: linear-gradient(to bottom, currentColor 0 78%, var(--color-highlight) 78%);
+    clip-path: polygon(0 0, 100% 0, 100% 45%, 62% 78%, 58% 100%, 42% 100%, 38% 78%, 0 45%);
+  }
+  @keyframes logo-word-print {
+    0% { clip-path: inset(100% 0 0 0); }
+    20%, 100% { clip-path: inset(0); }
+  }
+  @keyframes logo-nozzle-rise {
+    0% { transform: translateY(100%); }
+    20%, 100% { transform: translateY(0); }
+  }
+  @keyframes logo-nozzle-pass {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(0); }
+  }
+  @keyframes logo-nozzle-show {
+    0%, 20% { opacity: 1; }
+    22%, 100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .logo-nozzle { display: none; }
+  }
+
+  /* Hộp bay vào giỏ (flyToCart trong brand.tsx): khối chữ M lộn một vòng trong lúc bay, không chạy hiệu ứng in. */
+  .cart-fly {
+    position: fixed;
+    z-index: var(--z-index-toast);
+    pointer-events: none;
+  }
+  .cart-fly > span {
+    display: block;
+  }
+  .cart-fly .logo-cube {
+    display: block;
+    margin: 0;
+  }
+  .cart-fly .logo-cube [data-face],
+  .cart-fly .logo-cube [data-part] {
+    animation: none;
+  }
+  .cart-fly .logo-cube svg {
+    animation: cart-spin 0.8s linear;
+  }
+  @keyframes cart-spin {
+    from { transform: rotate(-14deg); }
+    to { transform: rotate(346deg); }
+  }
+
+  /* Cảnh nền (scene.tsx): chuyển động nhẹ, tắt theo prefers-reduced-motion ở trên. */
+  .scene-drift {
+    animation: scene-drift 70s ease-in-out infinite alternate;
+  }
+  .scene-twinkle {
+    animation: scene-twinkle 3.5s ease-in-out infinite alternate;
+  }
+  .scene-float {
+    transform-box: fill-box;
+    animation: scene-float 5s ease-in-out infinite alternate;
+  }
+  @keyframes scene-drift {
+    from { transform: translateX(-80px); }
+    to { transform: translateX(120px); }
+  }
+  @keyframes scene-twinkle {
+    to { opacity: 0.25; }
+  }
+  @keyframes scene-float {
+    0% { transform: translate(0, 0); opacity: 0.2; }
+    50% { opacity: 1; }
+    100% { transform: translate(14px, -26px); opacity: 0.35; }
+  }
+}

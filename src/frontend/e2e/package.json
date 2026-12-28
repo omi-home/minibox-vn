@@ -1,0 +1,19 @@
+{
+  "name": "@minibox/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@minibox/config": "workspace:*",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.10",
+    "eslint": "10.17.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,247 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"minibox/internal/pgtest"
+	"minibox/pkg/httpx"
+	"minibox/pkg/migrate"
+	"minibox/services/identity/database"
+)
+
+const adminOrigin = "https://admin.minibox.test"
+
+var linkRE = regexp.MustCompile(`^` + regexp.QuoteMeta(adminOrigin) + `/activate#token=[A-Za-z0-9_-]+\n$`)
+
+// newDB dựng DB thật đã migrate và đặt biến cấu hình cho --create-owner.
+func newDB(t *testing.T) {
+	t.Helper()
+	db := pgtest.New(t)
+	scripts, err := fs.Sub(database.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Run(context.Background(), db.MigratorURL("identity"), "identity", scripts); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_URL", db.AppURL("identity"))
+	t.Setenv("ADMIN_ORIGIN", adminOrigin)
+}
+
+func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var o, e bytes.Buffer
+	code = run(context.Background(), args, &o, &e)
+	stderr = e.String()
+	assertJSONLines(t, stderr)
+	return code, o.String(), stderr
+}
+
+// assertJSONLines đảm bảo mỗi dòng không rỗng trong s là một đối tượng JSON.
+func assertJSONLines(t *testing.T, s string) {
+	t.Helper()
+	for _, line := range strings.Split(s, "\n") {
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			t.Errorf("dòng stderr không phải JSON: %q: %v", line, err)
+		}
+	}
+}
+
+func TestCreateOwnerPrintsOneLink(t *testing.T) {
+	newDB(t)
+	code, out, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn", "--name", "Chủ shop")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	if !linkRE.MatchString(out) {
+		t.Errorf("stdout = %q, muốn đúng một dòng link kích hoạt", out)
+	}
+	tok := out[strings.Index(out, "=")+1 : len(out)-1]
+	if strings.Contains(errOut, tok) || strings.Contains(errOut, "/activate") {
+		t.Errorf("stderr chứa link hoặc token: %q", errOut)
+	}
+}
+
+func TestCreateOwnerDefaultName(t *testing.T) {
+	newDB(t)
+	if code, _, errOut := exec(t, "--create-owner", "--email", "chu.shop@minibox.vn"); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, errOut)
+	}
+	pool := openPool(t)
+	var name string
+	if err := pool.QueryRow(context.Background(), "select display_name from identity.account").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if name != "chu.shop" {
+		t.Errorf("display_name = %q, muốn %q", name, "chu.shop")
+	}
+}
+
+func TestCreateOwnerAfterActivationFails(t *testing.T) {
+	newDB(t)
+	if code, _, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn"); code != 0 {
+		t.Fatalf("lần đầu: code = %d, stderr = %q", code, errOut)
+	}
+	pool := openPool(t)
+	if _, err := pool.Exec(context.Background(), "update identity.account set status = 'active'"); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn")
+	if code != 1 {
+		t.Errorf("code = %d, muốn 1", code)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, muốn rỗng", out)
+	}
+	if !strings.Contains(errOut, "đã tồn tại") {
+		t.Errorf("stderr = %q, muốn nêu lý do", errOut)
+	}
+}
+
+// TestServerWithoutMFAKey kiểm service không khởi động khi thiếu MFA_ENCRYPTION_KEY.
+func TestServerWithoutMFAKey(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+		t.Setenv(k, "")
+	}
+	code, _, errOut := exec(t)
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, errOut)
+	}
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+		if !strings.Contains(errOut, k) {
+			t.Errorf("stderr thiếu %s: %q", k, errOut)
+		}
+	}
+}
+
+// TestServerWithWrongMFAKeyLength kiểm service không khởi động khi khóa mã hóa
+// MFA không phải base64 đúng 32 byte.
+func TestServerWithWrongMFAKeyLength(t *testing.T) {
+	for k, v := range map[string]string{
+		"DATABASE_URL":       "postgres://x",
+		"JWT_ISSUER":         "https://identity.test",
+		"JWT_SIGNING_KEY":    "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n",
+		"MFA_ENCRYPTION_KEY": "AAAA", // 3 byte sau khi giải base64
+	} {
+		t.Setenv(k, v)
+	}
+	code, _, errOut := exec(t)
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, errOut)
+	}
+	if !strings.Contains(errOut, "MFA_ENCRYPTION_KEY") {
+		t.Errorf("stderr = %q, muốn nhắc MFA_ENCRYPTION_KEY", errOut)
+	}
+}
+
+func TestMissingConfigNamesVariables(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "ADMIN_ORIGIN", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
+		t.Setenv(k, "")
+	}
+	code, _, errOut := exec(t, "--create-owner", "--email", "chu@minibox.vn")
+	if code != 1 || !strings.Contains(errOut, "DATABASE_URL") || !strings.Contains(errOut, "ADMIN_ORIGIN") {
+		t.Errorf("create-owner: code = %d, stderr = %q", code, errOut)
+	}
+	code, _, errOut = exec(t)
+	if code != 1 {
+		t.Errorf("server: code = %d, muốn 1", code)
+	}
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
+		if !strings.Contains(errOut, k) {
+			t.Errorf("server: stderr = %q, thiếu %s", errOut, k)
+		}
+	}
+}
+
+func TestMigrateDoesNotNeedDatabaseURL(t *testing.T) {
+	for _, spelling := range []string{"--migrate", "-migrate", "--migrate=true"} {
+		t.Run(spelling, func(t *testing.T) {
+			db := pgtest.New(t)
+			t.Setenv("DATABASE_URL", "")
+			t.Setenv("MINIBOX_MIGRATOR_CONNECTION", db.MigratorURL("identity"))
+			code, _, errOut := exec(t, spelling)
+			if code != 0 {
+				t.Fatalf("code = %d, stderr = %q", code, errOut)
+			}
+			if strings.Contains(errOut, "DATABASE_URL") {
+				t.Errorf("stderr nhắc DATABASE_URL: %q", errOut)
+			}
+			// Migration thật đã chạy: bảng account có trong schema.
+			pool, err := pgxpool.New(context.Background(), db.AppURL("identity"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			var n int
+			if err := pool.QueryRow(context.Background(), "select count(*) from identity.account").Scan(&n); err != nil {
+				t.Errorf("migration chưa chạy: %v", err)
+			}
+		})
+	}
+}
+
+func TestMigrateWithoutConnectionFails(t *testing.T) {
+	t.Setenv("MINIBOX_MIGRATOR_CONNECTION", "")
+	if code, _, errOut := exec(t, "-migrate"); code != 1 || !strings.Contains(errOut, "MINIBOX_MIGRATOR_CONNECTION") {
+		t.Errorf("code = %d, stderr = %q", code, errOut)
+	}
+}
+
+func openPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// serveHealth chạy máy chủ health giả trên cổng ngẫu nhiên và trỏ --healthcheck vào đó.
+func serveHealth(t *testing.T, ready func(context.Context) error) (stop func()) {
+	t.Helper()
+	srv := httptest.NewServer(httpx.Health(ready))
+	prev := healthURL
+	healthURL = srv.URL + "/health/ready"
+	t.Cleanup(func() { healthURL = prev })
+	return srv.Close
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
+		t.Setenv(k, "") // không cần cấu hình
+	}
+	stop := serveHealth(t, nil)
+	if code, _, errOut := exec(t, "--healthcheck"); code != 0 {
+		t.Fatalf("server chạy: code = %d, stderr = %q", code, errOut)
+	}
+	stop()
+	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
+		t.Fatalf("server dừng: code = %d, muốn 1", code)
+	}
+}
+
+func TestHealthcheckNotReady(t *testing.T) {
+	serveHealth(t, func(context.Context) error { return errors.New("db down") })
+	if code, _, _ := exec(t, "--healthcheck"); code != 1 {
+		t.Fatalf("code = %d, muốn 1", code)
+	}
+}

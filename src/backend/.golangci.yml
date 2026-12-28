@@ -1,0 +1,48 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - errorlint
+    - ineffassign
+    - unused
+    - forbidigo
+    - funlen
+    - thelper
+    - nolintlint
+  settings:
+    staticcheck:
+      checks: ["SA*"]
+    errcheck:
+      exclude-functions:
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Conn).Close
+        - (*github.com/jackc/pgx/v5.Conn).Close
+    forbidigo:
+      forbid:
+        - pattern: ^time\.Sleep$
+      analyze-types: true
+    funlen:
+      lines: 60
+      statements: -1
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    rules:
+      - linters: [funlen]
+        path: _test\.go$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
