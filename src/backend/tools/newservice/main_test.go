@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -131,23 +133,105 @@ func TestRunGenerateError(t *testing.T) {
 	}
 }
 
-// TestRunGenerateFailureLeavesNoService kiểm tên không hợp lệ qua lệnh thì
-// thoát khác 0 và không tạo file nào.
-func TestRunGenerateFailureLeavesNoService(t *testing.T) {
+// TestRunInvalidNameLeavesNothing kiểm tên không hợp lệ qua lệnh thì thoát
+// 1, thông báo nêu nguyên nhân, và không tạo file nào.
+func TestRunInvalidNameLeavesNothing(t *testing.T) {
 	repo := newRepo(t)
 	t.Chdir(filepath.Join(repo, "src/backend"))
 
 	var calls []string
 	setGoGenerate(t, nil, &calls)
 	before := snapshot(t, repo)
-	code, _, _ := runMain(t, "-n", "Demo")
-	if code == 0 {
-		t.Fatal("tên không hợp lệ phải thoát khác 0")
+	code, _, stderr := runMain(t, "-n", "Demo")
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stderr, "không khớp") {
+		t.Errorf("stderr thiếu nguyên nhân tên sai: %q", stderr)
 	}
 	if len(calls) != 0 {
 		t.Errorf("go generate không được gọi khi sinh lỗi: %v", calls)
 	}
 	assertUnchanged(t, repo, before)
+}
+
+// TestRunUnknownFlag kiểm cờ lạ thì thoát 2, thông báo nêu cờ, không gọi
+// go generate và không tạo file nào.
+func TestRunUnknownFlag(t *testing.T) {
+	repo := newRepo(t)
+	t.Chdir(filepath.Join(repo, "src/backend"))
+
+	var calls []string
+	setGoGenerate(t, nil, &calls)
+	before := snapshot(t, repo)
+	code, stdout, stderr := runMain(t, "-x")
+	if code != 2 {
+		t.Fatalf("code = %d, muốn 2 (stdout %q, stderr %q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "-x") && !strings.Contains(stdout, "-x") {
+		t.Errorf("thông báo phải nêu cờ lạ -x (stdout %q, stderr %q)", stdout, stderr)
+	}
+	if len(calls) != 0 {
+		t.Errorf("go generate không được gọi với cờ lạ: %v", calls)
+	}
+	assertUnchanged(t, repo, before)
+}
+
+// TestRunNoRepoRoot kiểm thư mục không có src/backend/go.mod thì thoát 1,
+// thông báo nêu go.mod, không tạo file nào.
+func TestRunNoRepoRoot(t *testing.T) {
+	repo := newRepo(t)
+	// Gỡ go.mod để không còn gốc repo từ thư mục làm việc trở lên trong
+	// cây tạm; thư mục làm việc là chính repo tạm (không có go.mod ở đây
+	// hay cấp trên trong cây tạm).
+	if err := os.Remove(filepath.Join(repo, "src/backend/go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	var calls []string
+	setGoGenerate(t, nil, &calls)
+	before := snapshot(t, repo)
+	code, _, stderr := runMain(t, "-n", "demo")
+	if code != 1 {
+		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stderr, "go.mod") {
+		t.Errorf("stderr thiếu nguyên nhân thiếu go.mod: %q", stderr)
+	}
+	if len(calls) != 0 {
+		t.Errorf("go generate không được gọi khi thiếu go.mod: %v", calls)
+	}
+	assertUnchanged(t, repo, before)
+}
+
+// TestTwelveServicesMatchesRunMjs đọc database/bootstrap/run.mjs của repo
+// thật và so danh sách SERVICES với twelveServices.
+func TestTwelveServicesMatchesRunMjs(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runMjs := filepath.Join(wd, "../../../../database/bootstrap/run.mjs")
+	content := readFile(t, runMjs)
+	start := strings.Index(content, "const SERVICES = [")
+	if start < 0 {
+		t.Fatalf("%s thiếu const SERVICES", runMjs)
+	}
+	rest := content[start:]
+	end := strings.Index(rest, "];")
+	if end < 0 {
+		t.Fatalf("%s: danh sách SERVICES không đóng", runMjs)
+	}
+	block := rest[:end]
+	got := regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(block, -1)
+	var gotNames []string
+	for _, m := range got {
+		gotNames = append(gotNames, m[1])
+	}
+	if !reflect.DeepEqual(gotNames, twelveServices) {
+		t.Errorf("SERVICES trong run.mjs = %v, twelveServices = %v", gotNames, twelveServices)
+	}
 }
 
 // fileExists báo cáo path có tồn tại dưới dạng file thường.

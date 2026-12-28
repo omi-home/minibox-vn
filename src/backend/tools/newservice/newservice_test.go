@@ -141,6 +141,17 @@ func assertContains(t *testing.T, path, sub string) {
 	}
 }
 
+// assertErrContains kiểm err không nil và nêu đúng nguyên nhân sub.
+func assertErrContains(t *testing.T, err error, sub string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("err = nil, muốn lỗi nêu %q", sub)
+	}
+	if !strings.Contains(err.Error(), sub) {
+		t.Errorf("err = %q, muốn nêu %q", err.Error(), sub)
+	}
+}
+
 // assertNoSample kiểm mọi tên và nội dung dưới root không còn sample hay Sample.
 func assertNoSample(t *testing.T, root string) {
 	t.Helper()
@@ -239,6 +250,9 @@ func TestGenerateDemo(t *testing.T) {
 		`const DemoItemCreatedV1 = "demo.DemoItemCreated.v1"`)
 	assertContains(t, filepath.Join(svc, "internal/domain/demo_item.go"), "type DemoItem struct")
 	assertContains(t, filepath.Join(svc, "internal/api/guard.go"), `"demo.item.read"`)
+	if c := readFile(t, filepath.Join(svc, "internal/api/gen/generate.go")); strings.Contains(c, "Khi chép mẫu") {
+		t.Errorf("file gen sinh ra còn giữ dòng ghi chú chép mẫu:\n%s", c)
+	}
 
 	for _, want := range []string{
 		"contracts/openapi/demo.yaml",
@@ -276,30 +290,41 @@ func TestGenerateStockItem(t *testing.T) {
 	assertContains(t, filepath.Join(svc, "contracts/events.go"), `"stock_item.StockItemItemCreated.v1"`)
 	contract := filepath.Join(repo, "contracts/openapi/stock_item.yaml")
 	assertContains(t, contract, "title: stock_item")
+	// sample đứng trước chữ hoa đổi thành lowerCamel của tên.
+	assertContains(t, filepath.Join(svc, "internal/store/stock_item_item_repo.go"), "func stockItemItemFromRow")
+	assertContains(t, filepath.Join(svc, "database/database_test.go"), "stockItemCols")
+	assertContains(t, filepath.Join(svc, "database/database_test.go"), "stockItemScripts")
 }
 
-// TestGenerateInvalidNames kiểm tên sai mẫu hoặc là từ khóa Go bị từ chối,
-// cây thư mục giữ nguyên.
+// TestGenerateInvalidNames kiểm tên sai mẫu hoặc là từ khóa Go bị từ chối
+// với lỗi nêu đúng nguyên nhân, cây thư mục giữ nguyên.
 func TestGenerateInvalidNames(t *testing.T) {
-	for _, name := range []string{"Demo", "1demo", "demo-x", "", "func"} {
-		t.Run("name="+name, func(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"Demo", "không khớp"},
+		{"1demo", "không khớp"},
+		{"demo-x", "không khớp"},
+		{"", "không khớp"},
+		{"func", "từ khóa Go"},
+	}
+	for _, tc := range cases {
+		t.Run("name="+tc.name, func(t *testing.T) {
 			repo := newRepo(t)
 			before := snapshot(t, repo)
-			created, err := generate(repo, name)
-			if err == nil {
-				t.Fatalf("tên %q phải bị từ chối", name)
-			}
+			created, err := generate(repo, tc.name)
+			assertErrContains(t, err, tc.want)
 			if len(created) != 0 {
-				t.Errorf("tên %q: created = %v, muốn rỗng", name, created)
+				t.Errorf("tên %q: created = %v, muốn rỗng", tc.name, created)
 			}
 			assertUnchanged(t, repo, before)
 		})
 	}
 }
 
-// TestGenerateExistingService kiểm service đã tồn tại (kể cả thư mục rỗng,
-// thứ Rename đè được) thì báo lỗi và không đổi file nào, kể cả không tạo
-// hợp đồng.
+// TestGenerateExistingService kiểm service đã tồn tại thì báo lỗi nêu
+// nguyên nhân, không đổi file nào, kể cả không tạo hợp đồng.
 func TestGenerateExistingService(t *testing.T) {
 	repo := newRepo(t)
 	dir := filepath.Join(repo, "src/backend/services/demo")
@@ -308,9 +333,7 @@ func TestGenerateExistingService(t *testing.T) {
 	}
 	before := snapshot(t, repo)
 	created, err := generate(repo, "demo")
-	if err == nil {
-		t.Fatal("service đã tồn tại phải bị từ chối")
-	}
+	assertErrContains(t, err, "đã tồn tại")
 	if len(created) != 0 {
 		t.Errorf("created = %v, muốn rỗng", created)
 	}
@@ -320,8 +343,8 @@ func TestGenerateExistingService(t *testing.T) {
 	}
 }
 
-// TestGenerateExistingContract kiểm file hợp đồng đã tồn tại thì báo lỗi và
-// không đổi file nào, kể cả không tạo thư mục service.
+// TestGenerateExistingContract kiểm file hợp đồng đã tồn tại thì báo lỗi
+// nêu nguyên nhân và không đổi file nào, kể cả không tạo thư mục service.
 func TestGenerateExistingContract(t *testing.T) {
 	repo := newRepo(t)
 	contract := filepath.Join(repo, "contracts/openapi/demo.yaml")
@@ -330,35 +353,63 @@ func TestGenerateExistingContract(t *testing.T) {
 	}
 	before := snapshot(t, repo)
 	created, err := generate(repo, "demo")
-	if err == nil {
-		t.Fatal("hợp đồng đã tồn tại phải bị từ chối")
-	}
+	assertErrContains(t, err, "đã tồn tại")
 	if len(created) != 0 {
 		t.Errorf("created = %v, muốn rỗng", created)
 	}
 	assertUnchanged(t, repo, before)
 }
 
-// TestGenerateMidWriteFailureLeavesNothing kiểm ghi lỗi giữa chừng (file
-// mẫu không đọc được) không để lại file dở nào trong repo.
+// TestGenerateMidWriteFailureLeavesNothing kiểm ghi lỗi giữa chừng không
+// để lại file dở nào trong repo. Lỗi gây bằng va chạm file/thư mục trong
+// bản chép mẫu (một file mẫu và thư mục mẫu cùng đích sau đổi tên): ghi
+// lỗi ở mọi quyền và hệ điều hành, không cần chmod hay t.Skip.
 func TestGenerateMidWriteFailureLeavesNothing(t *testing.T) {
 	repo := newRepo(t)
-	before := snapshot(t, repo)
-	victim := filepath.Join(repo, "src/backend/templates/service/internal/store/sample_item_repo.go")
-	if err := os.Chmod(victim, 0o000); err != nil {
+	// File và thư mục cùng đích demo_item_repo.go: WalkDir gặp file trước
+	// (file được ghi), rồi thư mục cùng đích khiến ghi tiếp theo lỗi.
+	clashDir := filepath.Join(repo, "src/backend/templates/service/internal/store/demo_item_repo.go")
+	if err := os.MkdirAll(clashDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(victim, 0o644) })
+	if err := os.WriteFile(filepath.Join(clashDir, "inner.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, repo)
 
 	created, err := generate(repo, "demo")
-	if err == nil {
-		t.Fatal("đọc file mẫu lỗi giữa chừng phải báo lỗi")
-	}
+	assertErrContains(t, err, "chép mẫu")
 	if len(created) != 0 {
 		t.Errorf("created = %v, muốn rỗng", created)
 	}
-	if err := os.Chmod(victim, 0o644); err != nil {
-		t.Fatal(err)
+	assertUnchanged(t, repo, before)
+}
+
+// TestGenerateContractRenameFailure kiểm đổi tên lần thứ hai (file hợp
+// đồng) lỗi thì thư mục service vừa đưa vào bị gỡ, cây thư mục không đổi.
+// Lỗi gây qua renameFile giả lập, chạy được cả khi là root và trên Windows.
+func TestGenerateContractRenameFailure(t *testing.T) {
+	repo := newRepo(t)
+	before := snapshot(t, repo)
+
+	calls := 0
+	prev := renameFile
+	t.Cleanup(func() { renameFile = prev })
+	renameFile = func(oldpath, newpath string) error {
+		calls++
+		if calls == 2 {
+			return fmt.Errorf("giả lập lỗi đổi tên hợp đồng")
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	created, err := generate(repo, "demo")
+	assertErrContains(t, err, "đưa hợp đồng vào chỗ thật")
+	if len(created) != 0 {
+		t.Errorf("created = %v, muốn rỗng", created)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "src/backend/services/demo")); !os.IsNotExist(err) {
+		t.Errorf("thư mục service phải bị gỡ khi đổi tên hợp đồng lỗi (err=%v)", err)
 	}
 	assertUnchanged(t, repo, before)
 }

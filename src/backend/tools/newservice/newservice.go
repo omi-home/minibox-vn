@@ -50,21 +50,68 @@ func pascalName(name string) string {
 	return b.String()
 }
 
+// lowerCamelName đổi tên snake_case thành lowerCamelCase cho định danh
+// không xuất: stock_item thành stockItem.
+func lowerCamelName(name string) string {
+	p := pascalName(name)
+	if p == "" {
+		return p
+	}
+	return strings.ToLower(p[:1]) + p[1:]
+}
+
 // rename đổi mọi token mẫu trong s: đường go:generate của file gen trỏ tới
 // contracts/openapi của service mới ở gốc repo, đường import
 // templates/service thành services/<name>, Sample thành PascalCase của
-// name, sample thành name. Thứ tự quan trọng: thay đường dẫn dài trước.
+// name, sample đứng trước chữ hoa (như sampleItemFromRow) thành
+// lowerCamelCase của name, sample còn lại thành name. Thứ tự quan trọng:
+// thay đường dẫn dài và sample trước chữ hoa trước. Dòng ghi chú chép mẫu ở đầu
+// file gen bị bỏ khỏi bản sinh ra.
 func rename(s, name string) string {
+	s = strings.ReplaceAll(s, "// Khi chép mẫu: đổi đường dẫn hợp đồng ở dòng go:generate thành contracts/openapi/<svc>.yaml.\n", "")
 	s = strings.ReplaceAll(s, "../../../openapi.yaml",
 		"../../../../../../../contracts/openapi/"+name+".yaml")
 	s = strings.ReplaceAll(s, "minibox/templates/service", "minibox/services/"+name)
+	s = renameSampleBeforeUpper(s, name)
 	s = strings.ReplaceAll(s, "Sample", pascalName(name))
 	s = strings.ReplaceAll(s, "sample", name)
 	return s
 }
 
+// renameSampleBeforeUpper đổi "sample" đứng ngay trước chữ hoa thành
+// lowerCamelCase của name: sampleItemFromRow với stock_item thành
+// stockItemItemFromRow.
+func renameSampleBeforeUpper(s, name string) string {
+	lower := lowerCamelName(name)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if strings.HasPrefix(s[i:], "sample") && i+6 < len(s) && s[i+6] >= 'A' && s[i+6] <= 'Z' {
+			b.WriteString(lower)
+			i += 6
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
 // renamedPath đổi tên file hoặc thư mục theo cùng quy tắc rename.
 func renamedPath(rel, name string) string { return rename(rel, name) }
+
+// renameFile đổi tên file hoặc thư mục vào chỗ thật; biến để test gây lỗi
+// đổi tên mà không phụ thuộc quyền thư mục.
+var renameFile = os.Rename
+
+// checkFree báo lỗi khi path đã tồn tại; path chưa có thì đạt.
+func checkFree(path, what string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("%s đã tồn tại", what)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("kiểm tra %s: %w", what, err)
+	}
+	return nil
+}
 
 // generate chép mẫu thành service mới trong repo và trả danh sách file đã
 // tạo (đường tương đối so với repo, dùng dấu /). Mọi file chỉ được dựng
@@ -79,16 +126,11 @@ func generate(repo, name string) (created []string, err error) {
 	contractRel := "contracts/openapi/" + name + ".yaml"
 	svcDir := filepath.Join(repo, filepath.FromSlash(svcRel))
 	contract := filepath.Join(repo, filepath.FromSlash(contractRel))
-	if _, err := os.Stat(svcDir); err == nil {
-		return nil, fmt.Errorf("service %s đã tồn tại", name)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("kiểm tra thư mục service: %w", err)
+	if err := checkFree(svcDir, "service "+name); err != nil {
+		return nil, err
 	}
-
-	if _, err := os.Stat(contract); err == nil {
-		return nil, fmt.Errorf("hợp đồng %s đã tồn tại", contractRel)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("kiểm tra hợp đồng: %w", err)
+	if err := checkFree(contract, "hợp đồng "+contractRel); err != nil {
+		return nil, err
 	}
 
 	tmpl := filepath.Join(repo, "src/backend/templates/service")
@@ -111,6 +153,7 @@ func generate(repo, name string) (created []string, err error) {
 		if err != nil {
 			_ = os.RemoveAll(staging)
 			_ = os.Remove(contractStaging)
+			_ = os.Remove(contractStaging)
 		}
 	}()
 
@@ -124,10 +167,10 @@ func generate(repo, name string) (created []string, err error) {
 
 	// Cả hai đã sẵn sàng trong thư mục tạm; giờ mới đổi tên vào chỗ thật.
 	// Bước thứ hai lỗi thì gỡ bước thứ nhất.
-	if err := os.Rename(staging, svcDir); err != nil {
+	if err := renameFile(staging, svcDir); err != nil {
 		return nil, fmt.Errorf("đưa service vào chỗ thật: %w", err)
 	}
-	if err := os.Rename(contractStaging, contract); err != nil {
+	if err := renameFile(contractStaging, contract); err != nil {
 		_ = os.RemoveAll(svcDir)
 		return nil, fmt.Errorf("đưa hợp đồng vào chỗ thật: %w", err)
 	}
