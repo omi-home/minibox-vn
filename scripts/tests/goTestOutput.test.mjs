@@ -37,6 +37,8 @@ test("test hỏng: in toàn bộ output của test, đếm test hỏng/router", 
   r.push(ev("output", "p", "TestHỏng", "    x_test.go:7: Đức không có quyền\n"));
   r.push(ev("output", "p", "TestHỏng", "--- FAIL: TestHỏng (0.00s)\n"));
   r.push(ev("fail", "p", "TestHỏng"));
+  // Chưa có package fail vẫn phải đã in qua flush tại fail của test (assert trước fail của gói).
+  assert.equal(text(), "=== RUN   TestHỏng\n    x_test.go:7: Đức không có quyền\n--- FAIL: TestHỏng (0.00s)\n");
   r.push(ev("fail", "p"));
   r.end();
   assert.equal(text(), "=== RUN   TestHỏng\n    x_test.go:7: Đức không có quyền\n--- FAIL: TestHỏng (0.00s)\n");
