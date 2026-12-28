@@ -76,6 +76,19 @@ test("mở sheet với phân công hiện tại: vai trò, mã farm và mã kho"
   expect(values("Mã kho")).toEqual(["kho-hn, kho-hcm", ""]);
 });
 
+test("lưu thành công rồi lưu lại đúng nội dung đó với cùng version thì khóa khác", async () => {
+  fetchMock.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount();
+  open();
+  save();
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  open();
+  save();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+});
+
 test("mất mạng rồi bấm lại không sửa gì thì cùng khóa; sửa một ô thì khóa khác", async () => {
   fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
   mount();
