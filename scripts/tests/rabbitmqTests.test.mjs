@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { rabbitmqTests } from "../lib/rabbitmqTests.mjs";
+
+/** goJsonLine tạo một dòng output của `go test -json`. */
+const goJsonLine = (action, extra = {}) =>
+  JSON.stringify({ Time: "2026-01-01T00:00:00Z", Package: "minibox/pkg/rabbitmq", Action: action, ...extra }) + "\n";
+
+/**
+ * fakeRun ghi lại mọi lần gọi; docker info hỏng khi `dockerInfoFails`.
+ * Trả về { run, calls, portCalls } để test kiểm đúng lệnh đã gọi.
+ * @param {{dockerInfoFails?: boolean, goCode?: number, goLines?: string, port?: number, ports?: number[]}} opts
+ */
+function fakeRun({ dockerInfoFails = false, goCode = 0, goLines = goJsonLine("pass", { Test: "TestPublishDeliversMessage", Elapsed: 0.1 }), port, ports } = {}) {
+  const calls = [];
+  let portIndex = 0;
+  const run = async (cmd, args = [], opts = {}) => {
+    calls.push({ cmd, args: [...args], cwd: opts.cwd, env: opts.env, onStdout: typeof opts.onStdout === "function" });
+    if (cmd === "docker" && args[0] === "info") return dockerInfoFails ? 1 : 0;
+    if (cmd === "docker" && args[0] === "run") return 0;
+    if (cmd === "docker" && args[0] === "rm") return 0;
+    if (cmd === "docker" && args[0] === "inspect") return 0;
+    if (cmd === "go") {
+      if (opts.onStdout) opts.onStdout(goLines);
+      return goCode;
+    }
+    return 0;
+  };
+  const freePort = async () => {
+    const value = ports ? ports[Math.min(portIndex++, ports.length - 1)] : (port ?? 49152);
+    return value;
+  };
+  return { run, calls, freePort, portCalls: () => portIndex };
+}
+
+/** fixtureBackend dựng thư mục backend tạm với file tag rabbitmq cho trước. */
+function fixtureBackend(files) {
+  const dir = mkdtempSync(path.join(tmpdir(), "rabbitmq-backend-"));
+  const root = path.join(dir, "src", "backend");
+  for (const [rel, lines] of Object.entries(files)) {
+    const file = path.join(root, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, lines.join("\n") + "\n");
+  }
+  return root;
+}
+
+const RABBIT = ["//go:build rabbitmq", "", "package x", ""];
+const WITH_ENV = {
+  TEST_RABBITMQ_URL: "amqp://guest:guest@localhost:5672/",
+  TEST_DATABASE_URL: "postgres://postgres:pw@localhost:5432/postgres?sslmode=disable",
+};
+
+async function printed(fn) {
+  const saved = { error: console.error, log: console.log };
+  let text = "";
+  console.error = (...a) => (text += a.join(" ") + "\n");
+  console.log = (...a) => (text += a.join(" ") + "\n");
+  try {
+    return { code: await fn(), text };
+  } finally {
+    console.error = saved.error;
+    console.log = saved.log;
+  }
+}
+
+test("đủ TEST_RABBITMQ_URL và TEST_DATABASE_URL thì không gọi Docker", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({});
+  const code = await rabbitmqTests(backend, { run, env: { ...WITH_ENV } });
+  assert.equal(code, 0);
+  assert.ok(!calls.some((c) => c.cmd === "docker"), JSON.stringify(calls));
+  const go = calls.find((c) => c.cmd === "go");
+  assert.ok(go, "phải gọi go test");
+  assert.deepEqual(go.args.slice(0, 4), ["test", "-json", "-tags", "rabbitmq"]);
+  assert.ok(go.args.includes("./pkg/rabbitmq"), go.args.join(" "));
+  assert.equal(go.cwd, backend);
+  assert.equal(go.env.TEST_RABBITMQ_URL, WITH_ENV.TEST_RABBITMQ_URL);
+  assert.equal(go.env.TEST_DATABASE_URL, WITH_ENV.TEST_DATABASE_URL);
+});
+
+test("thiếu biến thì dựng container tạm 127.0.0.1 cổng ngẫu nhiên và luôn xóa đúng container đã dựng", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({ ports: [55101, 55102] });
+  const code = await rabbitmqTests(backend, { run, env: {}, freePort: async () => 55101, waitReady: async () => true });
+  assert.equal(code, 0, JSON.stringify(calls));
+  const dockerRuns = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run");
+  assert.equal(dockerRuns.length, 2, JSON.stringify(calls));
+  const names = dockerRuns.map((c) => c.args[c.args.indexOf("--name") + 1]);
+  for (const name of names) assert.ok(name.startsWith("minibox-test-"), name);
+  const joined = dockerRuns.map((c) => c.args.join(" "));
+  assert.ok(joined.some((s) => s.includes("127.0.0.1:") && s.includes(":5672")), joined.join(" | "));
+  assert.ok(joined.some((s) => s.includes("127.0.0.1:") && s.includes(":5432")), joined.join(" | "));
+  const go = calls.find((c) => c.cmd === "go");
+  assert.match(go.env.TEST_RABBITMQ_URL, /^amqp:\/\/[^@]+@127\.0\.0\.1:\d+\/$/);
+  assert.match(go.env.TEST_DATABASE_URL, /^postgres:\/\/[^@]+@127\.0\.0\.1:\d+\//);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm").map((c) => c.args.at(-1));
+  assert.deepEqual([...removals].sort(), [...names].sort());
+});
+
+test("chỉ thiếu một biến thì chỉ dựng container cho biến đó", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({});
+  const code = await rabbitmqTests(backend, {
+    run,
+    env: { TEST_RABBITMQ_URL: WITH_ENV.TEST_RABBITMQ_URL },
+    freePort: async () => 55103,
+    waitReady: async () => true,
+  });
+  assert.equal(code, 0);
+  const dockerRuns = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run");
+  assert.equal(dockerRuns.length, 1, JSON.stringify(dockerRuns));
+  assert.ok(dockerRuns[0].args.join(" ").includes(":5432"));
+  const go = calls.find((c) => c.cmd === "go");
+  assert.equal(go.env.TEST_RABBITMQ_URL, WITH_ENV.TEST_RABBITMQ_URL);
+  assert.match(go.env.TEST_DATABASE_URL, /127\.0\.0\.1:\d+/);
+});
+
+test("test hỏng vẫn xóa đúng container đã dựng", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({ goCode: 1, goLines: goJsonLine("fail", { Test: "TestPublishDeliversMessage" }) });
+  const code = await rabbitmqTests(backend, { run, env: {}, freePort: async () => 55104, waitReady: async () => true });
+  assert.equal(code, 1);
+  const names = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run").map((c) => c.args[c.args.indexOf("--name") + 1]);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm").map((c) => c.args.at(-1));
+  assert.deepEqual([...removals].sort(), [...names].sort());
+});
+
+test("Docker không chạy trả mã khác 0 kèm câu nêu lý do, không gọi go test", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({ dockerInfoFails: true });
+  const { code, text } = await printed(() => rabbitmqTests(backend, { run, env: {} }));
+  assert.notEqual(code, 0);
+  assert.match(text, /Docker/);
+  assert.ok(!calls.some((c) => c.cmd === "go"));
+  assert.ok(!calls.some((c) => c.cmd === "docker" && c.args[0] === "run"));
+});
+
+test("container không sẵn sàng sau 60 giây trả mã khác 0 kèm câu nêu lý do và không chạy go test", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run, calls } = fakeRun({});
+  const { code, text } = await printed(() =>
+    rabbitmqTests(backend, { run, env: {}, freePort: async () => 55105, readyTimeoutMs: 60_000, waitReady: async () => false }),
+  );
+  assert.notEqual(code, 0);
+  assert.match(text, /60 giây|không sẵn sàng/);
+  assert.ok(!calls.some((c) => c.cmd === "go"));
+});
+
+test("không có test nào trả mã khác 0 kèm câu nêu lý do", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const { run } = fakeRun({ goLines: "" });
+  const { code, text } = await printed(() => rabbitmqTests(backend, { run, env: { ...WITH_ENV } }));
+  assert.notEqual(code, 0);
+  assert.match(text, /không có test nào/);
+});
+
+test("không có file mang tag rabbitmq trả mã khác 0 kèm câu nêu lý do, không gọi go test", async () => {
+  const backend = fixtureBackend({ "pkg/plain/plain.go": ["package plain"] });
+  const { run, calls } = fakeRun({});
+  const { code, text } = await printed(() => rabbitmqTests(backend, { run, env: { ...WITH_ENV } }));
+  assert.notEqual(code, 0);
+  assert.match(text, /không có test nào|không có file mang tag/);
+  assert.ok(!calls.some((c) => c.cmd === "go"));
+});
+
+test("quét đúng //go:build rabbitmq, bỏ qua file không mang tag và tag khác", async () => {
+  const backend = fixtureBackend({
+    "pkg/a/a_test.go": RABBIT,
+    "pkg/b/b.go": ["//go:build linux", "package b"],
+    "pkg/c/c_test.go": ["package c"],
+    "pkg/d/d_test.go": ["//go:build rabbitmq && linux", "package d"],
+  });
+  const { run, calls } = fakeRun({});
+  const code = await rabbitmqTests(backend, { run, env: { ...WITH_ENV } });
+  assert.equal(code, 0);
+  const go = calls.find((c) => c.cmd === "go");
+  assert.ok(go.args.includes("./pkg/a"), go.args.join(" "));
+  assert.ok(!go.args.some((a) => a.includes("/pkg/b")), go.args.join(" "));
+  assert.ok(!go.args.some((a) => a.includes("/pkg/c")), go.args.join(" "));
+  assert.ok(!go.args.some((a) => a.includes("/pkg/d")), go.args.join(" "));
+});

@@ -21,6 +21,13 @@ trong `deploy/dev/secrets/`, không commit, và gắn vào container bằng Dock
 sau 3 phút thì lệnh in log của stack và thoát 1. Đổi tag image hay issuer: chép `deploy/dev/.env.example`
 thành `deploy/dev/.env`.
 
+## Nhóm test `rabbitmq`
+
+Chạy các test Go mang build tag `rabbitmq` (nối RabbitMQ thật) bằng `node scripts/test.mjs rabbitmq`.
+Chưa có `TEST_RABBITMQ_URL` hoặc `TEST_DATABASE_URL` thì lệnh tự dựng container tạm trên
+`127.0.0.1` ở cổng ngẫu nhiên và luôn xóa container đã dựng khi xong. Không có Docker,
+container không sẵn sàng sau 60 giây, hoặc không có test nào đều làm lệnh thoát khác 0 kèm câu nêu lý do.
+
 ## Nhánh
 
 - `develop`: nhánh phát triển.

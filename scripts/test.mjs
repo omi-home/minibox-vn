@@ -5,6 +5,7 @@ import { GROUPS } from "./lib/groups.mjs";
 import { goLint } from "./lib/goLint.mjs";
 import { prepareGoCoverage } from "./lib/goCoverage.mjs";
 import { createGoTestReader } from "./lib/goTestOutput.mjs";
+import { rabbitmqTests } from "./lib/rabbitmqTests.mjs";
 import { run, assertRan } from "./lib/run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,6 +58,7 @@ const runners = {
       ? run(process.execPath, ["scripts/contracts.mjs"], { cwd: root })
       : null,
   go: goTests,
+  rabbitmq: () => rabbitmqTests(at("src", "backend")),
   frontend: async () => {
     const cwd = at("src", "frontend");
     if (!existsSync(at("src", "frontend", "package.json"))) return null;
