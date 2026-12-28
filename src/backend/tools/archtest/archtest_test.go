@@ -15,6 +15,9 @@ const (
 	ruleEntry     = "api và consumer không dùng store, integrations, pgx"
 	ruleAdapter   = "store và integrations không dùng api, consumer"
 	ruleCross     = "service khác chỉ được dùng qua contracts"
+	ruleBFF       = "bff chỉ dùng contracts của service và không dùng pgx"
+	rulePure      = "pkg thuần chỉ dùng stdlib và pkg thuần"
+	rulePkg       = "pkg không phụ thuộc services, bff, templates"
 )
 
 // violation dựng dòng vi phạm mong đợi của gói from khi import to.
@@ -157,8 +160,51 @@ func TestCheck(t *testing.T) {
 			pkg:  Package{ImportPath: demo + "/internal/app", Imports: []string{"example.com/templates/service/internal/x"}},
 		},
 		{
-			name: "gói ngoài service không thuộc luật này",
-			pkg:  Package{ImportPath: "minibox/pkg/audit", Imports: []string{"minibox/services/identity/internal/app"}},
+			name: "bff import ruột và database của service",
+			pkg:  Package{ImportPath: "minibox/bff/admin/internal/api", Imports: []string{"minibox/services/identity/internal/app", "minibox/services/identity/database"}},
+			want: each("minibox/bff/admin/internal/api", ruleBFF, "minibox/services/identity/internal/app", "minibox/services/identity/database"),
+		},
+		{
+			name: "bff import pgx",
+			pkg:  Package{ImportPath: "minibox/bff/admin/internal/session", Imports: []string{"github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool"}},
+			want: each("minibox/bff/admin/internal/session", ruleBFF, "github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgxpool"),
+		},
+		{
+			name: "bff import contracts, pkg và gói của mình",
+			pkg: Package{
+				ImportPath: "minibox/bff/admin/internal/api",
+				Imports:    []string{"minibox/services/identity/contracts", "minibox/pkg/apperr", "minibox/bff/admin/internal/session"},
+			},
+		},
+		{
+			name: "pkg thuần import gói ngoài",
+			pkg:  Package{ImportPath: "minibox/pkg/apperr", Imports: []string{"errors", "github.com/jackc/pgx/v5", "minibox/pkg/audit"}},
+			want: each("minibox/pkg/apperr", rulePure, "github.com/jackc/pgx/v5", "minibox/pkg/audit"),
+		},
+		{
+			name: "pkg thuần xét phụ thuộc bắc cầu",
+			pkg:  Package{ImportPath: "minibox/pkg/currentuser", Deps: []string{"context", "uuid", "github.com/google/uuid"}},
+			want: each("minibox/pkg/currentuser", rulePure, "github.com/google/uuid"),
+		},
+		{
+			name: "pkg thuần dùng stdlib và ba gói thuần",
+			pkg: Package{
+				ImportPath: "minibox/pkg/authz",
+				Imports:    []string{"context", "minibox/pkg/apperr", "minibox/pkg/currentuser"},
+				Deps:       []string{"context", "time", "minibox/pkg/apperr", "minibox/pkg/currentuser"},
+			},
+		},
+		{
+			name: "pkg import services, bff và templates",
+			pkg: Package{
+				ImportPath: "minibox/pkg/audit",
+				Imports:    []string{"minibox/services/identity/internal/app", "minibox/bff/admin/internal/api", "minibox/templates/service/internal/domain"},
+			},
+			want: each("minibox/pkg/audit", rulePkg, "minibox/services/identity/internal/app", "minibox/bff/admin/internal/api", "minibox/templates/service/internal/domain"),
+		},
+		{
+			name: "pkg dùng pkg khác và stdlib",
+			pkg:  Package{ImportPath: "minibox/pkg/httpx", Imports: []string{"context", "minibox/pkg/apperr"}},
 		},
 	}
 	for _, tt := range tests {
@@ -190,6 +236,57 @@ func TestCheckLayout(t *testing.T) {
 				t.Errorf("Check(%s) = %q, muốn %q", root+rel, got, want)
 			}
 		}
+	}
+}
+
+func TestCheckLayoutRepository(t *testing.T) {
+	tests := []struct {
+		name string
+		pkg  string
+		want []string
+	}{
+		{name: "gói services hợp lệ", pkg: demo + "/internal/domain"},
+		{name: "gói templates hợp lệ", pkg: "minibox/templates/service/internal/domain"},
+		{name: "gói bff hợp lệ", pkg: "minibox/bff/admin/internal/api"},
+		{name: "gói pkg hợp lệ", pkg: "minibox/pkg/apperr"},
+		{name: "gói internal hợp lệ", pkg: "minibox/internal/pgtest"},
+		{name: "gói tools hợp lệ", pkg: "minibox/tools/archtest"},
+		{
+			name: "thư mục cấp một lạ",
+			pkg:  "minibox/other/foo",
+			want: []string{"minibox/other/foo: ngoài bố cục"},
+		},
+		{
+			name: "gói gốc module",
+			pkg:  "minibox",
+			want: []string{"minibox: ngoài bố cục"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Check([]Package{{ImportPath: tt.pkg}}); !slices.Equal(got, tt.want) {
+				t.Errorf("Check() = %q, muốn %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRepository(t *testing.T) {
+	pkgs, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) < 10 {
+		t.Fatalf("Load trả %d gói, muốn ít nhất 10", len(pkgs))
+	}
+	if got := Check(pkgs); len(got) != 0 {
+		t.Errorf("Check(repo) = %q, muốn rỗng", got)
+	}
+}
+
+func TestLoadFails(t *testing.T) {
+	if _, err := Load(t.TempDir()); err == nil {
+		t.Error("Load(TempDir không có go.mod) = nil lỗi, muốn lỗi")
 	}
 }
 

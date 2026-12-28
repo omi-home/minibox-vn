@@ -2,6 +2,10 @@
 package archtest
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 )
@@ -20,6 +24,12 @@ const (
 
 // pureDomain là các gói ngoài stdlib mà domain được phụ thuộc.
 var pureDomain = []string{"minibox/pkg/apperr", "minibox/pkg/money", "minibox/pkg/quantity"}
+
+// purePkg là các gói pkg thuần chỉ được dùng stdlib và lẫn nhau.
+var purePkg = []string{"minibox/pkg/apperr", "minibox/pkg/currentuser", "minibox/pkg/authz"}
+
+// topLevel là các thư mục cấp một hợp lệ của module.
+var topLevel = []string{"services", "bff", "pkg", "internal", "tools", "templates"}
 
 // importRule cấm một tầng import trực tiếp: own tính từ gốc service, shared là
 // đường dẫn đầy đủ. Cả hai tính luôn các gói con.
@@ -62,17 +72,123 @@ var (
 	}
 )
 
-// Check trả các vi phạm luật phụ thuộc của pkgs, đã sắp xếp. Gói không thuộc
-// service nào (kể cả service mẫu) được bỏ qua.
+// Load chạy go list tại dir và trả mọi gói của module minibox.
+func Load(dir string) ([]Package, error) {
+	cmd := exec.Command("go", "list", "-deps", "-json", "./...")
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("go list tại %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
+	}
+	var pkgs []Package
+	dec := json.NewDecoder(&stdout)
+	for dec.More() {
+		var raw struct {
+			ImportPath string
+			Imports    []string
+			Deps       []string
+		}
+		if err := dec.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("đọc go list tại %s: %w", dir, err)
+		}
+		if !isModule(raw.ImportPath) {
+			continue
+		}
+		pkgs = append(pkgs, Package{ImportPath: raw.ImportPath, Imports: raw.Imports, Deps: raw.Deps})
+	}
+	return pkgs, nil
+}
+
+// Check trả các vi phạm luật phụ thuộc của pkgs, đã sắp xếp. Gói ngoài
+// module minibox được bỏ qua.
 func Check(pkgs []Package) []string {
 	var violations []string
 	for _, p := range pkgs {
+		if !isModule(p.ImportPath) {
+			continue
+		}
+		if topOf(p.ImportPath) == "" {
+			violations = append(violations, p.ImportPath+": ngoài bố cục")
+			continue
+		}
 		if root, rel, ok := splitService(p.ImportPath); ok {
 			violations = append(violations, checkService(p, root, rel)...)
+			continue
 		}
+		violations = append(violations, checkOther(p)...)
 	}
 	slices.Sort(violations)
 	return violations
+}
+
+// isModule báo cáo path thuộc module minibox.
+func isModule(path string) bool {
+	return path == "minibox" || strings.HasPrefix(path, modulePrefix)
+}
+
+// topOf trả thư mục cấp một của path trong module, hoặc rỗng khi lạ.
+func topOf(path string) string {
+	if path == "minibox" {
+		return ""
+	}
+	top, _, _ := strings.Cut(strings.TrimPrefix(path, modulePrefix), "/")
+	if slices.Contains(topLevel, top) {
+		return top
+	}
+	return ""
+}
+
+// checkOther áp luật BFF và pkg cho gói ngoài service.
+func checkOther(p Package) []string {
+	var violations []string
+	forbid := func(imported, rule string) {
+		violations = append(violations, p.ImportPath+": không được import "+imported+" ("+rule+")")
+	}
+	switch topOf(p.ImportPath) {
+	case "bff":
+		for _, imported := range p.Imports {
+			if isBFFBanned(imported) {
+				forbid(imported, "bff chỉ dùng contracts của service và không dùng pgx")
+			}
+		}
+	case "pkg":
+		if slices.Contains(purePkg, p.ImportPath) {
+			for _, dep := range append(slices.Clone(p.Imports), p.Deps...) {
+				if !isStdlib(dep) && !slices.Contains(purePkg, dep) {
+					forbid(dep, "pkg thuần chỉ dùng stdlib và pkg thuần")
+				}
+			}
+		}
+		for _, imported := range p.Imports {
+			if isPkgBanned(imported) {
+				forbid(imported, "pkg không phụ thuộc services, bff, templates")
+			}
+		}
+	}
+	return violations
+}
+
+// isBFFBanned báo cáo gói bị cấm với BFF: ruột và database của service, pgx.
+func isBFFBanned(imported string) bool {
+	if within(imported, pgx) {
+		return true
+	}
+	if _, rel, ok := splitService(imported); ok && rel != "contracts" {
+		return true
+	}
+	return false
+}
+
+// isPkgBanned báo cáo gói bị cấm với pkg: services, bff, templates.
+func isPkgBanned(imported string) bool {
+	for _, prefix := range []string{"minibox/services/", "minibox/bff/", "minibox/templates/"} {
+		if strings.HasPrefix(imported, prefix) || imported == strings.TrimSuffix(prefix, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkService áp luật bố cục, luật của tầng và luật import chéo cho một gói
