@@ -222,6 +222,15 @@ func wantEventFields(t *testing.T, buf *bytes.Buffer, line map[string]any, id uu
 	}
 }
 
+// wantOnlySentLog kiểm log chỉ có một dòng: INFO của sự kiện id đã gửi.
+func wantOnlySentLog(t *testing.T, buf *bytes.Buffer, id uuid.UUID) {
+	t.Helper()
+	wantEventFields(t, buf, wantLog(t, buf, "INFO"), id)
+	if n := strings.Count(buf.String(), "\n"); n != 1 {
+		t.Errorf("có %d dòng log, muốn chỉ dòng của sự kiện đã gửi: %s", n, buf)
+	}
+}
+
 func TestSendBatchSendsInIDOrderOnce(t *testing.T) {
 	e := newRelayEnv(t)
 	// Dòng id lớn hơn được chèn trước và đến hạn sớm hơn: chỉ id quyết định thứ tự.
@@ -339,6 +348,7 @@ func TestSendBatchStopsWhenBrokerUnavailable(t *testing.T) {
 	e.insert(t, secondID, "Đức", 2, -time.Second)
 	e.insert(t, thirdID, "Bình", 0, -time.Second)
 	second, third := e.state(t, secondID), e.state(t, thirdID)
+	logs := captureLogs(t)
 	pub := &fakePublisher{reply: failFor(secondID, fmt.Errorf("nối broker: %w", ErrUnavailable))}
 
 	sent, err := e.relay(pub).SendBatch(testContext(t))
@@ -349,6 +359,7 @@ func TestSendBatchStopsWhenBrokerUnavailable(t *testing.T) {
 	e.wantSent(t, firstID)
 	e.wantUnchanged(t, secondID, second)
 	e.wantUnchanged(t, thirdID, third)
+	wantOnlySentLog(t, logs, firstID)
 }
 
 func TestSendBatchCancelledKeepsEventUntouched(t *testing.T) {
@@ -358,6 +369,7 @@ func TestSendBatchCancelledKeepsEventUntouched(t *testing.T) {
 	second := e.state(t, secondID)
 	ctx, cancel := context.WithCancel(testContext(t))
 	defer cancel()
+	logs := captureLogs(t)
 	pub := &fakePublisher{reply: func(ctx context.Context, m Message) error {
 		if m.ID == firstID {
 			return nil
@@ -377,6 +389,7 @@ func TestSendBatchCancelledKeepsEventUntouched(t *testing.T) {
 	}
 	e.wantSent(t, firstID)
 	e.wantUnchanged(t, secondID, second)
+	wantOnlySentLog(t, logs, firstID)
 }
 
 func TestSendBatchLimitsEachPublish(t *testing.T) {
