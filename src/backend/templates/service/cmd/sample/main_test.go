@@ -175,7 +175,7 @@ func TestMigrateDoesNotNeedServerConfig(t *testing.T) {
 			}
 			defer pool.Close()
 			var n int
-			if err := pool.QueryRow(context.Background(), "select count(*) from sample.sample_item").Scan(&n); err != nil {
+			if err := pool.QueryRow(context.Background(), "select count(*) from sample_item").Scan(&n); err != nil {
 				t.Errorf("migration chưa chạy: %v", err)
 			}
 			if n != 0 {

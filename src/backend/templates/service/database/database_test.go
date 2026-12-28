@@ -96,7 +96,7 @@ func rowCount(t *testing.T, conn *pgx.Conn, table string) int64 {
 	t.Helper()
 	var n int64
 	if err := conn.QueryRow(context.Background(),
-		`SELECT count(*) FROM sample.`+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
+		`SELECT count(*) FROM `+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -107,7 +107,7 @@ func TestAuditLogAppendOnly(t *testing.T) {
 	_, conn := migratedDB(t)
 
 	var auditID string
-	err := conn.QueryRow(ctx, `INSERT INTO sample.audit_log
+	err := conn.QueryRow(ctx, `INSERT INTO audit_log
 		(id, actor_account_id, actor_name, action, target_kind, target_id, target_name,
 		 trace_id, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 'Ánh', 'sample_item_created', 'sample_item', $2, 'Đức', 'trace-sample-1', now(), now())
@@ -119,7 +119,7 @@ func TestAuditLogAppendOnly(t *testing.T) {
 
 	var actorName, action, targetName, traceID string
 	err = conn.QueryRow(ctx, `SELECT actor_name, action, target_name, trace_id
-		FROM sample.audit_log WHERE id = $1`, auditID).
+		FROM audit_log WHERE id = $1`, auditID).
 		Scan(&actorName, &action, &targetName, &traceID)
 	if err != nil {
 		t.Fatalf("đọc nhật ký: %v", err)
@@ -129,14 +129,14 @@ func TestAuditLogAppendOnly(t *testing.T) {
 			actorName, action, targetName, traceID)
 	}
 
-	_, err = conn.Exec(ctx, `UPDATE sample.audit_log SET action = 'forged' WHERE id = $1`, auditID)
+	_, err = conn.Exec(ctx, `UPDATE audit_log SET action = 'forged' WHERE id = $1`, auditID)
 	requireSQLState(t, err, "42501")
 
-	_, err = conn.Exec(ctx, `DELETE FROM sample.audit_log WHERE id = $1`, auditID)
+	_, err = conn.Exec(ctx, `DELETE FROM audit_log WHERE id = $1`, auditID)
 	requireSQLState(t, err, "42501")
 
 	var still string
-	err = conn.QueryRow(ctx, `SELECT action FROM sample.audit_log WHERE id = $1`, auditID).Scan(&still)
+	err = conn.QueryRow(ctx, `SELECT action FROM audit_log WHERE id = $1`, auditID).Scan(&still)
 	if err != nil {
 		t.Fatalf("dòng nhật ký biến mất sau UPDATE/DELETE bị chặn: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestSampleItemNameCheck(t *testing.T) {
 	ctx := context.Background()
 	_, conn := migratedDB(t)
 
-	const insert = `INSERT INTO sample.sample_item
+	const insert = `INSERT INTO sample_item
 		(id, name, version, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 1, now(), now())`
 	repeat := func(n int) string { return strings.Repeat("Á", n) }
@@ -184,13 +184,13 @@ func TestKnownAccountKindCheck(t *testing.T) {
 	_, conn := migratedDB(t)
 	now := time.Now()
 
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.known_account
+	if _, err := conn.Exec(ctx, `INSERT INTO known_account
 		(id, kind, registered_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), 'staff', $1, $1, $1)`, now); err != nil {
 		t.Fatalf("ghi known_account hợp lệ: %v", err)
 	}
 
-	_, err := conn.Exec(ctx, `INSERT INTO sample.known_account
+	_, err := conn.Exec(ctx, `INSERT INTO known_account
 		(id, kind, registered_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), 'admin', $1, $1, $1)`, now)
 	requireSQLState(t, err, "23514")
@@ -206,7 +206,7 @@ func TestOutboxAttemptCountCheck(t *testing.T) {
 	now := time.Now()
 	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
-	const insert = `INSERT INTO sample.outbox
+	const insert = `INSERT INTO outbox
 		(id, event_name, body, traceparent, attempt_count, next_attempt_at, sent_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), 'sample.SampleItemCreated.v1', '{}'::jsonb, $1, $2, $3, NULL, $3, $3)`
 	if _, err := conn.Exec(ctx, insert, traceparent, 0, now); err != nil {
@@ -226,7 +226,7 @@ func TestIdempotencyKeyUniqueAccountRequest(t *testing.T) {
 	_, conn := migratedDB(t)
 	now := time.Now()
 
-	const insert = `INSERT INTO sample.idempotency_key
+	const insert = `INSERT INTO idempotency_key
 		(id, account_id, request_key, request_hash, response_body, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, $2, $3, NULL, $4, $4)`
 	const (
@@ -256,7 +256,7 @@ func TestInboxRejectsDuplicateID(t *testing.T) {
 	now := time.Now()
 	messageID := "00000000-0000-0000-0000-0000000000cc"
 
-	const insert = `INSERT INTO sample.inbox
+	const insert = `INSERT INTO inbox
 		(id, event_name, created_at, updated_at) VALUES ($1, 'identity.AccountRegistered.v1', $2, $2)`
 	if _, err := conn.Exec(ctx, insert, messageID, now); err != nil {
 		t.Fatalf("ghi inbox đầu tiên: %v", err)
@@ -338,65 +338,66 @@ func TestSampleItemAndKnownAccountColumns(t *testing.T) {
 		t.Errorf("cột known_account = %v, muốn %v", got, wantKnown)
 	}
 
-	// Index trên created_at của inbox dùng để dọn dòng quá hạn.
+	// Index trên created_at của inbox dùng để dọn dòng quá hạn. Bỏ tên schema vì
+	// PostgreSQL chỉ bọc ngoặc kép khi tên là từ khóa SQL.
 	var def string
-	err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes
+	err := conn.QueryRow(ctx, `SELECT replace(indexdef, quote_ident(schemaname) || '.', '') FROM pg_indexes
 		WHERE schemaname = 'sample' AND indexname = 'ix_inbox_created_at'`).Scan(&def)
 	if err != nil {
 		t.Fatalf("index ix_inbox_created_at: %v", err)
 	}
-	if want := "CREATE INDEX ix_inbox_created_at ON sample.inbox USING btree (created_at)"; def != want {
+	if want := "CREATE INDEX ix_inbox_created_at ON inbox USING btree (created_at)"; def != want {
 		t.Errorf("ix_inbox_created_at = %q, muốn %q", def, want)
 	}
 
 	// sample_app ghi, sửa, xóa được sample_item, inbox, known_account, outbox,
 	// idempotency_key; idempotency_key không có khóa ngoại tới account lạ.
 	var itemID string
-	err = conn.QueryRow(ctx, `INSERT INTO sample.sample_item
+	err = conn.QueryRow(ctx, `INSERT INTO sample_item
 		(id, name, version, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 1, now(), now()) RETURNING id::text`, "Đức").Scan(&itemID)
 	if err != nil {
 		t.Fatalf("ghi sample_item: %v", err)
 	}
-	tag, err := conn.Exec(ctx, `UPDATE sample.sample_item SET version = 2, updated_at = now() WHERE id = $1`, itemID)
+	tag, err := conn.Exec(ctx, `UPDATE sample_item SET version = 2, updated_at = now() WHERE id = $1`, itemID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Errorf("sửa sample_item: %v (rows=%d)", err, tag.RowsAffected())
 	}
-	tag, err = conn.Exec(ctx, `DELETE FROM sample.sample_item WHERE id = $1`, itemID)
+	tag, err = conn.Exec(ctx, `DELETE FROM sample_item WHERE id = $1`, itemID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Errorf("xóa sample_item: %v (rows=%d)", err, tag.RowsAffected())
 	}
 
 	now := time.Now()
 	messageID := "00000000-0000-0000-0000-0000000000cc"
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.inbox
+	if _, err := conn.Exec(ctx, `INSERT INTO inbox
 		(id, event_name, created_at, updated_at) VALUES ($1, 'identity.AccountRegistered.v1', $2, $2)`,
 		messageID, now); err != nil {
 		t.Fatalf("ghi inbox: %v", err)
 	}
-	tag, err = conn.Exec(ctx, `DELETE FROM sample.inbox WHERE id = $1`, messageID)
+	tag, err = conn.Exec(ctx, `DELETE FROM inbox WHERE id = $1`, messageID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Errorf("xóa inbox: %v (rows=%d)", err, tag.RowsAffected())
 	}
 
 	accountID := "00000000-0000-0000-0000-0000000000dd"
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.known_account
+	if _, err := conn.Exec(ctx, `INSERT INTO known_account
 		(id, kind, registered_at, created_at, updated_at)
 		VALUES ($1, 'staff', $2, $2, $2)`, accountID, now); err != nil {
 		t.Fatalf("ghi known_account: %v", err)
 	}
-	tag, err = conn.Exec(ctx, `DELETE FROM sample.known_account WHERE id = $1`, accountID)
+	tag, err = conn.Exec(ctx, `DELETE FROM known_account WHERE id = $1`, accountID)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Errorf("xóa known_account: %v (rows=%d)", err, tag.RowsAffected())
 	}
 
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.outbox
+	if _, err := conn.Exec(ctx, `INSERT INTO outbox
 		(id, event_name, body, traceparent, attempt_count, next_attempt_at, sent_at, created_at, updated_at)
 		VALUES (gen_random_uuid(), 'sample.SampleItemCreated.v1', '{}'::jsonb, $1, 0, now(), NULL, now(), now())`,
 		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"); err != nil {
 		t.Fatalf("ghi outbox: %v", err)
 	}
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.idempotency_key
+	if _, err := conn.Exec(ctx, `INSERT INTO idempotency_key
 		(id, account_id, request_key, request_hash, response_body, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, NULL, now(), now())`,
 		accountID, []byte{1}); err != nil {
