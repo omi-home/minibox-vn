@@ -69,8 +69,11 @@ func TestEventPublisherGhiDungMotDongOutbox(t *testing.T) {
 		t.Fatalf("outbox có %d dòng, muốn đúng 1: %+v", len(rows), rows)
 	}
 	r := rows[0]
-	if r.event != contracts.SampleItemCreatedV1 {
-		t.Errorf("event_name = %q, muốn %q", r.event, contracts.SampleItemCreatedV1)
+	if contracts.SampleItemCreatedV1 != "sample.SampleItemCreated.v1" {
+		t.Errorf("SampleItemCreatedV1 = %q, muốn đúng chuỗi hợp đồng", contracts.SampleItemCreatedV1)
+	}
+	if r.event != "sample.SampleItemCreated.v1" {
+		t.Errorf("event_name = %q, muốn %q", r.event, "sample.SampleItemCreated.v1")
 	}
 	if !r.sentNull {
 		t.Errorf("sent_at phải null khi chưa gửi")
