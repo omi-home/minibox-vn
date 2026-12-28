@@ -93,8 +93,8 @@ async function waitReady(deps, name, readyArgs, timeoutMs) {
  * @returns {Promise<void>}
  */
 async function removeContainers(runner, names) {
-  for (const name of names) await runner("docker", ["rm", "-f", name], {});
-  names.length = 0;
+  const todo = names.splice(0, names.length);
+  for (const name of todo) await runner("docker", ["rm", "-f", name], {});
 }
 
 /**
@@ -105,7 +105,7 @@ async function removeContainers(runner, names) {
  * Docker không chạy, `docker run` hỏng, hoặc container quá hạn không sẵn sàng
  * đều ném lỗi nêu rõ container/bước.
  * @param {NodeJS.ProcessEnv} env biến môi trường hiện tại (không bị sửa)
- * @param {{run?: typeof run, freePort?: () => Promise<number>, readyTimeoutMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, containers?: string[]}} [deps]
+ * @param {{run?: typeof run, freePort?: () => Promise<number>, readyTimeoutMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, containers?: string[], inflight?: {promise: Promise<unknown> | null}, isStopped?: () => boolean}} [deps]
  * @returns {Promise<{env: NodeJS.ProcessEnv, containers: string[], cleanup: () => Promise<void>}>}
  */
 export async function ensureTestContainers(env, deps = {}) {
@@ -123,13 +123,30 @@ export async function ensureTestContainers(env, deps = {}) {
     throw new Error("Docker không chạy nên không dựng được container tạm");
   }
   for (const spec of needed) {
+    if (deps.isStopped?.()) throw new Error("đã dừng theo tín hiệu");
     const port = await portOf();
     const name = `${spec.namePrefix}${port}`;
     containers.push(name);
     outEnv[spec.envKey] = spec.url(port);
-    const runCode = await runner("docker", ["run", "-d", "--rm", "--name", name, "-p", `127.0.0.1:${port}:${spec.containerPort}`, ...spec.runArgs, spec.image], {});
+    const runPromise = runner("docker", ["run", "-d", "--rm", "--name", name, "-p", `127.0.0.1:${port}:${spec.containerPort}`, ...spec.runArgs, spec.image], {});
+    if (deps.inflight) deps.inflight.promise = runPromise;
+    let runCode;
+    try {
+      runCode = await runPromise;
+    } finally {
+      if (deps.inflight) deps.inflight.promise = null;
+    }
     if (runCode !== 0) throw new Error(`không dựng được container ${spec.label} tạm ${name} (mã ${runCode})`);
-    const ready = await waitReady({ run: runner, sleep, now }, name, spec.readyArgs, timeoutMs);
+    if (deps.isStopped?.()) throw new Error("đã dừng theo tín hiệu");
+    // Tín hiệu tới trong lúc chờ sẵn sàng: onSignal cũng chờ exec đang chạy qua inflight.
+    const readyPromise = waitReady({ run: runner, sleep, now }, name, spec.readyArgs, timeoutMs);
+    if (deps.inflight) deps.inflight.promise = readyPromise;
+    let ready;
+    try {
+      ready = await readyPromise;
+    } finally {
+      if (deps.inflight) deps.inflight.promise = null;
+    }
     if (!ready) throw new Error(`container ${spec.label} tạm ${name} không sẵn sàng sau ${timeoutMs} ms`);
   }
   return { env: outEnv, containers, cleanup };
@@ -153,10 +170,18 @@ export async function withTestContainers(env, deps = {}, fn) {
   const signals = deps.signals ?? process;
   const exit = deps.exit ?? ((code) => process.exit(code));
   const containers = [];
+  const inflight = { promise: null };
   let stopping = false;
   const onSignal = async () => {
     if (stopping) return;
     stopping = true;
+    if (inflight.promise) {
+      try {
+        await inflight.promise;
+      } catch {
+        // docker run/exec lỗi vẫn phải rm đúng tên đã ghi trước khi gọi run.
+      }
+    }
     await removeContainers(runner, containers);
     exit(1);
   };
@@ -165,7 +190,7 @@ export async function withTestContainers(env, deps = {}, fn) {
   try {
     let handle;
     try {
-      handle = await ensureTestContainers(env, { ...deps, containers });
+      handle = await ensureTestContainers(env, { ...deps, containers, inflight, isStopped: () => stopping });
     } catch (e) {
       console.error(e.message);
       await removeContainers(runner, containers);
