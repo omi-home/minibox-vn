@@ -30,22 +30,16 @@ DECLARE
   migrator text;
   app text;
   services text[];
-  extra_name text;
 BEGIN
   services := ARRAY[
     'identity', 'catalog', 'content', 'order', 'payment', 'minixu',
     'inventory', 'farm', 'purchasing', 'finance', 'support', 'localization'
   ];
-  -- Service ngoài danh sách (service mẫu, service mới) được xin qua tham số
-  -- phiên minibox.extra_services; trống thì không thêm. Lệnh bootstrap thật
-  -- không đặt tham số này nên cụm thật vẫn chỉ có 12 service.
-  FOREACH extra_name IN ARRAY string_to_array(
-    COALESCE(current_setting('minibox.extra_services', true), ''), ',') LOOP
-    extra_name := btrim(extra_name);
-    IF extra_name <> '' AND NOT (extra_name = ANY (services)) THEN
-      services := services || extra_name;
-    END IF;
-  END LOOP;
+  -- Chỉ pgtest đặt tham số minibox.extra_services để dựng thêm schema cho
+  -- service ngoài danh sách (service mẫu, service mới); không đặt thì
+  -- current_setting trả NULL, text[] || NULL giữ nguyên mảng nên không thêm
+  -- gì. Lệnh bootstrap thật không đặt tham số này.
+  services := services || string_to_array(current_setting('minibox.extra_services', true), ',');
 
   FOREACH svc IN ARRAY services LOOP
     migrator := svc || '_migrator';
