@@ -132,8 +132,8 @@ test("lưu: gửi version và toàn bộ quyền; đòi step-up thì xác thực
   expect(checked()).toEqual([true, false, false, true, false, false]);
 });
 
-test("mất mạng rồi lưu lại không đổi gì thì cùng khóa; đổi tập quyền thì khóa khác", async () => {
-  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+test("mất mạng rồi lưu lại không đổi gì thì cùng khóa", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok());
   mount();
   toggle("Xem vai trò");
   save();
@@ -142,11 +142,20 @@ test("mất mạng rồi lưu lại không đổi gì thì cùng khóa; đổi t
   save();
   expect(keyOf(1)).toBe(keyOf(0));
   await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
-  // Đã lưu xong: sửa tập quyền khác version (props chưa tải lại) vẫn gửi khóa mới.
+});
+
+test("mất mạng rồi đổi thêm một quyền rồi lưu lại thì khóa khác", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok());
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
   toggle("Xem nhân viên");
   save();
-  expect(keyOf(2)).toMatch(UUID);
-  expect(keyOf(2)).not.toBe(keyOf(0));
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
 });
 
 test("401 step_up_required xác thực xong thì lần gửi thứ hai cùng khóa", async () => {
@@ -175,15 +184,15 @@ test("lưu thành công rồi đổi tập quyền lưu tiếp thì khóa khác"
   expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
-test("409 idempotency_result_withheld: toast câu ở Task 6, gửi lại dùng khóa mới", async () => {
-  fetchMock.mockResolvedValueOnce(problem(409, "idempotency_result_withheld")).mockResolvedValueOnce(ok());
+test("409 idempotency_key_reused: toast câu ở Task 6, gửi lại dùng khóa mới", async () => {
+  fetchMock.mockResolvedValueOnce(problem(409, "idempotency_key_reused")).mockResolvedValueOnce(ok());
   mount();
   toggle("Xem vai trò");
   save();
   await waitFor(() =>
     expect(toast).toHaveBeenCalledWith({
       tone: "danger",
-      title: "Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.",
+      title: "Yêu cầu không khớp với lần gửi trước. Hãy thử lại.",
     }),
   );
   expect(router.refresh).not.toHaveBeenCalled();
