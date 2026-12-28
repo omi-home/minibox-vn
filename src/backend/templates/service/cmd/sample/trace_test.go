@@ -8,36 +8,35 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"io/fs"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"uuid"
 
-	"crypto/ecdsa"
-	"crypto/elliptic"
-
-	"minibox/internal/pgtest"
 	"minibox/internal/testwait"
 	"minibox/pkg/audit"
-	"minibox/pkg/authn"
 	"minibox/pkg/httpx"
 	"minibox/pkg/inbox"
-	"minibox/pkg/migrate"
 	"minibox/pkg/outbox"
 	"minibox/pkg/rabbitmq"
 	"minibox/pkg/uow"
 	identcontracts "minibox/services/identity/contracts"
 	"minibox/templates/service/contracts"
-	"minibox/templates/service/database"
 	"minibox/templates/service/internal/app"
+)
 
-	"uuid"
+const (
+	testTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
+	testTraceparent = "00-" + testTraceID + "-00f067aa0ba902b7-01"
 )
 
 // traceTestContext trả ctx có hạn chờ testWait; hủy khi test xong.
@@ -46,93 +45,6 @@ func traceTestContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), testWait)
 	t.Cleanup(cancel)
 	return ctx
-}
-
-// startJWKS chạy máy chủ JWKS giả trên cổng ngẫu nhiên và trả URL của nó.
-func startJWKS(t *testing.T, key *ecdsa.PrivateKey) string {
-	t.Helper()
-	jwks, err := authn.MarshalJWKS(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/.well-known/jwks.json" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(jwks)
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-// newTracePool dựng schema sample đã migrate qua pgtest và trả pool.
-func newTracePool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	db := pgtest.New(t, "sample")
-	scripts, err := fs.Sub(database.Scripts, "scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrate.Run(traceTestContext(t), db.MigratorURL("sample"), "sample", scripts); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := pgxpool.New(traceTestContext(t), db.AppURL("sample"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-// cleanupQueue xóa queue và queue dead-letter trong t.Cleanup.
-func cleanupQueue(t *testing.T, url, queue string) {
-	t.Helper()
-	t.Cleanup(func() {
-		conn, err := amqp.Dial(url)
-		if err != nil {
-			t.Errorf("xóa queue %s: %v", queue, err)
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		ch, err := conn.Channel()
-		if err != nil {
-			t.Errorf("xóa queue %s: %v", queue, err)
-			return
-		}
-		defer func() { _ = ch.Close() }()
-		if _, err := ch.QueueDelete(queue, false, false, false); err != nil {
-			t.Errorf("xóa queue %s: %v", queue, err)
-		}
-		if _, err := ch.QueueDelete(queue+".dead-letter", false, false, false); err != nil {
-			t.Errorf("xóa queue dead-letter %s: %v", queue, err)
-		}
-		if err := ch.ExchangeDelete(queue+".dead-letter", false, false); err != nil {
-			t.Errorf("xóa exchange dead-letter %s: %v", queue, err)
-		}
-	})
-}
-
-// startConsume chạy rabbitmq.Consume với process cho trước; hủy ctx khi test xong.
-func startConsume(t *testing.T, url string, q rabbitmq.Queue, process func(context.Context, inbox.Message) *inbox.Processor) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		rabbitmq.Consume(ctx, url, q, func(ctx context.Context, m inbox.Message) error {
-			return process(ctx, m).Process(ctx, m)
-		})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Errorf("Consume không dừng khi ctx hủy")
-		}
-	})
 }
 
 // brokerURL trả địa chỉ RabbitMQ của test; thiếu thì báo lỗi ngay.
@@ -145,36 +57,115 @@ func brokerURL(t *testing.T) string {
 	return url
 }
 
+// declareEvent khai exchange của event bằng Publisher thật rồi gắn vào đó một
+// queue mới, để message gửi trước khi consumer chạy vẫn nằm chờ. Exchange, queue
+// và dead-letter của queue bị xóa khi test xong.
+func declareEvent(t *testing.T, url, event string) (*rabbitmq.Publisher, rabbitmq.Queue) {
+	t.Helper()
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		t.Fatalf("nối RabbitMQ của test: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ch, err := conn.Channel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := rabbitmq.Queue{Name: "trace-test." + rand.Text(), Events: []string{event}}
+	t.Cleanup(func() {
+		_, queueErr := ch.QueueDelete(q.Name, false, false, false)
+		_, deadErr := ch.QueueDelete(q.Name+".dead-letter", false, false, false)
+		if err := errors.Join(queueErr, deadErr,
+			ch.ExchangeDelete(q.Name+".dead-letter", false, false),
+			ch.ExchangeDelete(event, false, false)); err != nil {
+			t.Errorf("xóa queue %s và exchange %s: %v", q.Name, event, err)
+		}
+	})
+
+	pub := rabbitmq.NewPublisher(url, event)
+	t.Cleanup(func() { _ = pub.Close() })
+	if err := pub.Declare(traceTestContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	// Cùng thuộc tính với rabbitmq.Consume, nếu khác thì broker từ chối khai lại.
+	if _, err := ch.QueueDeclare(q.Name, true, false, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.QueueBind(q.Name, "", event, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	return pub, q
+}
+
+// startConsume chạy rabbitmq.Consume với p; dừng khi test xong.
+func startConsume(t *testing.T, url string, q rabbitmq.Queue, p *inbox.Processor) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rabbitmq.Consume(ctx, url, q, p.Process)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		receive(t, done, "Consume dừng khi ctx hủy")
+	})
+}
+
+// auditTraces đọc trace_id của mọi dòng nhật ký có action trên target, theo thứ tự ghi.
+func auditTraces(t *testing.T, pool *pgxpool.Pool, action string, target uuid.UUID) []string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`SELECT coalesce(trace_id, '') FROM audit_log WHERE action = $1 AND target_id = $2 ORDER BY created_at`, action, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	traces, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return traces
+}
+
+// requestLogTraces đọc trace_id của mọi dòng log "request".
+func requestLogTraces(t *testing.T, logs string) []string {
+	t.Helper()
+	var traces []string
+	for line := range strings.Lines(logs) {
+		var entry struct {
+			Msg     string `json:"msg"`
+			TraceID string `json:"trace_id"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("dòng log không phải JSON: %q: %v", line, err)
+		}
+		if entry.Msg == "request" {
+			traces = append(traces, entry.TraceID)
+		}
+	}
+	return traces
+}
+
 // TestTraceReachesConsumer kiểm trace_id đi từ request tới consumer qua broker
 // thật: POST /sample-items mang traceparent cho trước vào handler thật, relay
 // và Publisher thật gửi sample.SampleItemCreated.v1, consumer thử nhận bằng
 // rabbitmq.Consume và inbox.Processor thì httpx.TraceID trong handler,
 // trace_id trong nhật ký và trong log của request đều bằng trace đã gửi.
 func TestTraceReachesConsumer(t *testing.T) {
-	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
-	const traceparent = "00-" + traceID + "-00f067aa0ba902b7-01"
-
+	const consumedAction = "sample_item_consumed"
 	broker := brokerURL(t)
-	pool := newTracePool(t)
+	newDB(t)
+	pool := openPool(t)
 	logs := captureLogs(t)
+	key, issuerURL := startJWKS(t)
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuerURL := startJWKS(t, key)
-	handler := newHandler(pool, issuerURL)
-
-	req, err := http.NewRequest(http.MethodPost, "/sample-items", strings.NewReader(`{"name":"Hộp Ánh"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	req := httptest.NewRequest(http.MethodPost, "/sample-items", strings.NewReader(`{"name":"Hộp Ánh"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+signedToken(t, key, issuerURL))
 	req.Header.Set("Idempotency-Key", uuid.New().String())
-	req.Header.Set("traceparent", traceparent)
+	req.Header.Set("traceparent", testTraceparent)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	newHandler(pool, issuerURL).ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST /sample-items = %d %s, muốn 201", rec.Code, rec.Body)
 	}
@@ -184,126 +175,85 @@ func TestTraceReachesConsumer(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatalf("đọc phản hồi tạo: %v", err)
 	}
-
-	// Nhật ký của request đã ghi cùng trace_id.
-	var auditTrace string
-	if err := pool.QueryRow(context.Background(),
-		`SELECT coalesce(trace_id, '') FROM audit_log WHERE action = $1 AND target_id = $2`,
-		app.ActionSampleItemCreated, created.ID).Scan(&auditTrace); err != nil {
-		t.Fatal(err)
+	want := []string{testTraceID}
+	if got := auditTraces(t, pool, app.ActionSampleItemCreated, created.ID); !slices.Equal(got, want) {
+		t.Errorf("trace_id trong nhật ký của request = %q, muốn %q", got, want)
 	}
-	if auditTrace != traceID {
-		t.Errorf("trace_id nhật ký tạo = %q, muốn %q", auditTrace, traceID)
+	if got := requestLogTraces(t, logs.String()); !slices.Equal(got, want) {
+		t.Errorf("trace_id trong log của request = %q, muốn %q", got, want)
 	}
 
-	// Log của request mang cùng trace_id.
-	if logs := logs.String(); !strings.Contains(logs, `"trace_id":"`+traceID+`"`) || !strings.Contains(logs, `"msg":"request"`) {
-		t.Errorf("log request thiếu trace_id %s: %s", traceID, logs)
-	}
-
-	// Relay và Publisher thật gửi sự kiện từ outbox.
-	pub := rabbitmq.NewPublisher(broker, contracts.SampleItemCreatedV1)
-	t.Cleanup(func() { _ = pub.Close() })
-	if err := pub.Declare(traceTestContext(t)); err != nil {
-		t.Fatal(err)
-	}
+	pub, q := declareEvent(t, broker, contracts.SampleItemCreatedV1)
 	tx := uow.New(pool)
 	if sent, err := outbox.NewRelay(tx, pub).SendBatch(traceTestContext(t)); err != nil || sent != 1 {
 		t.Fatalf("SendBatch = %d, %v, muốn 1, nil", sent, err)
 	}
 
-	// Consumer thử nhận sự kiện bằng rabbitmq.Consume và inbox.Processor.
-	queueName := "trace-test." + rand.Text()
-	cleanupQueue(t, broker, queueName)
-	traceCh := make(chan string, 8)
-	processor := inbox.NewProcessor(tx, pool.Ping, map[string]inbox.Handler{
-		contracts.SampleItemCreatedV1: func(ctx context.Context, m inbox.Message) error {
-			traceCh <- httpx.TraceID(ctx)
+	handled := make(chan string, 1)
+	startConsume(t, broker, q, inbox.NewProcessor(tx, pool.Ping, map[string]inbox.Handler{
+		contracts.SampleItemCreatedV1: func(ctx context.Context, _ inbox.Message) error {
+			select {
+			case handled <- httpx.TraceID(ctx):
+			default: // lần giao lại; test chỉ đọc lần đầu
+			}
 			return audit.Writer{}.Write(ctx, audit.Entry{
-				Action: app.ActionSampleItemCreated,
+				Action: consumedAction,
 				Target: audit.Party{Kind: "sample_item", ID: created.ID, Name: "Hộp Ánh"},
 			})
 		},
-	})
-	startConsume(t, broker, rabbitmq.Queue{Name: queueName, Events: []string{contracts.SampleItemCreatedV1}},
-		func(context.Context, inbox.Message) *inbox.Processor { return processor })
-
-	select {
-	case got := <-traceCh:
-		if got != traceID {
-			t.Errorf("httpx.TraceID trong handler = %q, muốn %q", got, traceID)
-		}
-	case <-time.After(testWait):
-		t.Fatal("consumer không nhận được sự kiện sample.SampleItemCreated.v1")
+	}))
+	if got := receive(t, handled, "consumer nhận sample.SampleItemCreated.v1"); got != testTraceID {
+		t.Errorf("httpx.TraceID trong handler = %q, muốn %q", got, testTraceID)
 	}
-
-	// Nhật ký từ phía nhận mang cùng trace_id của message.
-	testwait.Until(t, testWait, "nhật ký phía nhận mang trace của message", func() bool {
-		var n int
-		if err := pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM audit_log WHERE action = $1 AND target_id = $2 AND coalesce(trace_id, '') = $3`,
-			app.ActionSampleItemCreated, created.ID, traceID).Scan(&n); err != nil {
-			return false
-		}
-		return n >= 2
+	var consumed []string
+	testwait.Until(t, testWait, "nhật ký của consumer", func() bool {
+		consumed = auditTraces(t, pool, consumedAction, created.ID)
+		return len(consumed) > 0
 	})
+	if !slices.Equal(consumed, want) {
+		t.Errorf("trace_id trong nhật ký của consumer = %q, muốn %q", consumed, want)
+	}
 }
 
 // TestTraceAccountRegisteredDeliveredTwice kiểm message
-// identity.AccountRegistered.v1 gửi hai lần cùng message id tới queue của mẫu
-// qua rabbitmq.Consume và inbox.Processor thật chỉ ghi một dòng known_account.
+// identity.AccountRegistered.v1 gửi hai lần cùng message id, qua
+// rabbitmq.Consume và processor của binary, chỉ được xử lý một lần.
 func TestTraceAccountRegisteredDeliveredTwice(t *testing.T) {
 	broker := brokerURL(t)
-	pool := newTracePool(t)
-	tx := uow.New(pool)
+	newDB(t)
+	pool := openPool(t)
+	pub, q := declareEvent(t, broker, identcontracts.AccountRegisteredV1)
+	startConsume(t, broker, q, newProcessor(uow.New(pool), pool))
 
-	// Exchange cần có trước khi consumer gắn queue, như phía gửi của identity.
-	idPub := rabbitmq.NewPublisher(broker, identcontracts.AccountRegisteredV1)
-	t.Cleanup(func() { _ = idPub.Close() })
-	if err := idPub.Declare(traceTestContext(t)); err != nil {
-		t.Fatal(err)
+	message := func(account uuid.UUID) outbox.Message {
+		body, err := json.Marshal(identcontracts.AccountRegistered{
+			AccountID: account, Kind: "staff", RegisteredAt: time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outbox.Message{ID: uuid.NewV7(), Event: identcontracts.AccountRegisteredV1, Body: body, Traceparent: testTraceparent}
 	}
-
-	queueName := "trace-test." + rand.Text()
-	cleanupQueue(t, broker, queueName)
-	startConsume(t, broker, rabbitmq.Queue{Name: queueName, Events: []string{identcontracts.AccountRegisteredV1}},
-		func(context.Context, inbox.Message) *inbox.Processor { return newProcessor(tx, pool) })
-
-	accountID := uuid.NewV7()
-	messageID := uuid.NewV7()
-	registeredAt := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
-	body, err := json.Marshal(identcontracts.AccountRegistered{
-		AccountID: accountID, Kind: "staff", RegisteredAt: registeredAt,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := idPub.Publish(traceTestContext(t), outbox.Message{
-			ID: messageID, Event: identcontracts.AccountRegisteredV1, Body: body,
-			Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-		}); err != nil {
+	account, markerAccount := uuid.NewV7(), uuid.NewV7()
+	twice, marker := message(account), message(markerAccount)
+	for _, m := range []outbox.Message{twice, twice, marker} {
+		if err := pub.Publish(traceTestContext(t), m); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	testwait.Until(t, testWait, "known_account được ghi một lần từ message gửi hai lần", func() bool {
-		var n int
-		err := pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM known_account WHERE id = $1`, accountID).Scan(&n)
-		return err == nil && n == 1
+	// Consume xử lý lần lượt, nên có dòng của marker thì cả hai lần giao trước đã xong.
+	const allAccounts = `SELECT id FROM known_account ORDER BY id`
+	testwait.Until(t, testWait, "known_account của message mốc", func() bool {
+		return slices.Contains(queryIDs(t, pool, allAccounts), markerAccount)
 	})
-	var knownCount, auditCount int
-	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM known_account WHERE id = $1`, accountID).Scan(&knownCount); err != nil {
-		t.Fatal(err)
+	if got, want := queryIDs(t, pool, allAccounts), []uuid.UUID{account, markerAccount}; !slices.Equal(got, want) {
+		t.Errorf("known_account = %v, muốn %v", got, want)
 	}
-	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_log WHERE action = $1 AND target_id = $2`,
-		app.ActionKnownAccountRemembered, accountID).Scan(&auditCount); err != nil {
-		t.Fatal(err)
+	if got, want := auditTraces(t, pool, app.ActionKnownAccountRemembered, account), []string{testTraceID}; !slices.Equal(got, want) {
+		t.Errorf("trace_id trong nhật ký của tài khoản gửi hai lần = %q, muốn đúng một dòng %q", got, want)
 	}
-	if knownCount != 1 || auditCount != 1 {
-		t.Errorf("known_account = %d dòng, audit_log = %d dòng, muốn 1/1 sau hai lần gửi cùng message id", knownCount, auditCount)
+	if got, want := queryIDs(t, pool, allInbox), []uuid.UUID{twice.ID, marker.ID}; !slices.Equal(got, want) {
+		t.Errorf("inbox = %v, muốn %v", got, want)
 	}
 }

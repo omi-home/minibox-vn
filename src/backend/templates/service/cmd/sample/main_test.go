@@ -349,6 +349,28 @@ func signedToken(t *testing.T, key *ecdsa.PrivateKey, issuer string) string {
 	return s
 }
 
+// startJWKS tạo khóa ký và chạy máy chủ JWKS giả công bố khóa đó; trả khóa và URL của máy chủ.
+func startJWKS(t *testing.T) (key *ecdsa.PrivateKey, issuerURL string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks, err := authn.MarshalJWKS(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/jwks.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(jwks)
+	}))
+	t.Cleanup(srv.Close)
+	return key, srv.URL
+}
+
 // TestServerWorksWithoutBroker chạy server thật khi RabbitMQ ngừng: vẫn sẵn sàng,
 // tạo mặt hàng vẫn thành công, sự kiện nằm chờ, việc dọn vẫn chạy, và log không
 // lộ mật khẩu broker.
@@ -361,24 +383,8 @@ func TestServerWorksWithoutBroker(t *testing.T) {
 	brokerAddr := useFreePort(t) // không ai lắng nghe ở đây
 	addr := useFreePort(t)
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks, err := authn.MarshalJWKS(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/.well-known/jwks.json" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write(jwks)
-	}))
-	t.Cleanup(issuerSrv.Close)
-
-	t.Setenv("JWT_ISSUER", issuerSrv.URL)
+	key, issuerURL := startJWKS(t)
+	t.Setenv("JWT_ISSUER", issuerURL)
 	t.Setenv("RABBITMQ_URL", fmt.Sprintf("amqp://sample:mat-khau-broker@%s/", brokerAddr))
 
 	logs := captureLogs(t)
@@ -394,7 +400,7 @@ func TestServerWorksWithoutBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+signedToken(t, key, issuerSrv.URL))
+	req.Header.Set("Authorization", "Bearer "+signedToken(t, key, issuerURL))
 	req.Header.Set("Idempotency-Key", uuid.New().String())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
