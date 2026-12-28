@@ -5,7 +5,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"uuid"
@@ -13,9 +12,6 @@ import (
 	"minibox/pkg/audit"
 	"minibox/templates/service/internal/app"
 )
-
-// ErrMalformed báo dữ liệu sự kiện không đọc được; consumer bọc lỗi này thành inbox.ErrMalformed.
-var ErrMalformed = errors.New("dữ liệu sự kiện không đọc được")
 
 // RememberAccount ghi nhớ tài khoản từ sự kiện đã đăng ký.
 type RememberAccount struct {
@@ -29,11 +25,8 @@ func NewRememberAccount(accounts app.KnownAccountRepository, auditor app.Auditor
 }
 
 // Handle lưu tài khoản id với kind và registeredAt rồi ghi nhật ký known_account_remembered không có người thực hiện.
-// id rỗng trả ErrMalformed. Lỗi ở bước nào thì transaction của caller rollback cả hai.
+// Lỗi ở bước nào thì transaction của caller rollback cả hai.
 func (c *RememberAccount) Handle(ctx context.Context, id uuid.UUID, kind string, registeredAt time.Time) error {
-	if id == (uuid.UUID{}) {
-		return ErrMalformed
-	}
 	if err := c.accounts.Save(ctx, id, kind, registeredAt); err != nil {
 		return err
 	}

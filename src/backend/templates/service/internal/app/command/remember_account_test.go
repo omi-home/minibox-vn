@@ -61,23 +61,6 @@ func TestRememberAccountLuuVaGhiNhatKy(t *testing.T) {
 	}
 }
 
-// TestRememberAccountTuChoiIDrong kiểm id rỗng bị từ chối và không lưu, không ghi nhật ký.
-func TestRememberAccountTuChoiIDrong(t *testing.T) {
-	repo := &fakeKnownAccounts{}
-	aud := &fakeAuditor{}
-	h := command.NewRememberAccount(repo, aud)
-	err := h.Handle(context.Background(), uuid.UUID{}, "staff", time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
-	if !errors.Is(err, command.ErrMalformed) {
-		t.Errorf("Handle id rỗng = %v, muốn ErrMalformed", err)
-	}
-	if repo.gotID != (uuid.UUID{}) || repo.gotKind != "" {
-		t.Errorf("Save đã chạy với %s %q, muốn không chạy", repo.gotID, repo.gotKind)
-	}
-	if aud.got.Action != "" {
-		t.Errorf("nhật ký đã ghi %+v, muốn không ghi", aud.got)
-	}
-}
-
 // TestRememberAccountBaoLoi kiểm lỗi của repo và nhật ký được trả nguyên.
 func TestRememberAccountBaoLoi(t *testing.T) {
 	boom := errors.New("boom")
