@@ -144,26 +144,27 @@ func generate(repo, name string) (created []string, err error) {
 	}
 	contractTmp, err := os.CreateTemp(servicesDir, ".newservice-contract-*")
 	if err != nil {
-		_ = os.RemoveAll(staging)
 		return nil, fmt.Errorf("tạo hợp đồng tạm: %w", err)
 	}
 	contractStaging := contractTmp.Name()
-
+	// Đóng ngay sau khi tạo: trên Windows file đang mở không xoá được, nên
+	// đường lỗi phải không giữ handle nào trong lúc dọn file tạm.
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(staging)
 			_ = os.Remove(contractStaging)
 		}
 	}()
-
+	if cerr := contractTmp.Close(); cerr != nil {
+		return nil, fmt.Errorf("đóng hợp đồng tạm: %w", cerr)
+	}
 	created, err = buildStaging(tmpl, staging, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := writeContractStaging(tmpl, contractTmp, name); err != nil {
+	if err := writeContractStaging(tmpl, contractStaging, name); err != nil {
 		return nil, err
 	}
-
 	// Cả hai đã sẵn sàng trong thư mục tạm; giờ mới đổi tên vào chỗ thật.
 	// Bước thứ hai lỗi thì gỡ bước thứ nhất.
 	if err := renameFile(staging, svcDir); err != nil {
@@ -179,17 +180,14 @@ func generate(repo, name string) (created []string, err error) {
 }
 
 // writeContractStaging đọc openapi.yaml của mẫu, đổi tên thành hợp đồng
-// của service mới và ghi vào file tạm đã tạo.
-func writeContractStaging(tmpl string, tmp *os.File, name string) error {
+// của service mới và ghi vào file tạm theo đường dẫn.
+func writeContractStaging(tmpl, contractStaging, name string) error {
 	data, err := os.ReadFile(filepath.Join(tmpl, "openapi.yaml"))
 	if err != nil {
 		return fmt.Errorf("đọc hợp đồng mẫu: %w", err)
 	}
-	if _, err := tmp.WriteString(rename(string(data), name)); err != nil {
+	if err := os.WriteFile(contractStaging, []byte(rename(string(data), name)), 0o644); err != nil {
 		return fmt.Errorf("ghi hợp đồng tạm: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("đóng hợp đồng tạm: %w", err)
 	}
 	return nil
 }

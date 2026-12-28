@@ -99,6 +99,28 @@ func snapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
+// openFDs đếm các fd trong /proc/self/fd đang mở vào một file trong repo;
+// không có /proc (không phải Linux) thì trả -1 để bỏ qua phép kiểm.
+func openFDs(t *testing.T, repo string) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return -1
+	}
+	prefix := repo + string(os.PathSeparator)
+	count := 0
+	for _, e := range entries {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(target, prefix) {
+			count++
+		}
+	}
+	return count
+}
+
 // assertUnchanged kiểm cây thư mục dưới root không đổi so với before.
 func assertUnchanged(t *testing.T, root string, before map[string]string) {
 	t.Helper()
@@ -377,13 +399,22 @@ func TestGenerateMidWriteFailureLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot(t, repo)
+	fdsBefore := openFDs(t, repo)
 
 	created, err := generate(repo, "demo")
+	// Đếm fd ngay khi generate vừa trả, trước mọi phép kiểm khác: khi
+	// buildStaging lỗi trên Windows, file tạm của hợp đồng vẫn đang mở nên
+	// không xoá được và nằm lại trong services/. Trên Linux file đang mở
+	// vẫn xoá được, nên đếm fd còn mở vào repo để bắt đúng lỗi đó.
+	fdsAfter := openFDs(t, repo)
 	assertErrContains(t, err, "chép mẫu")
 	if len(created) != 0 {
 		t.Errorf("created = %v, muốn rỗng", created)
 	}
 	assertUnchanged(t, repo, before)
+	if fdsBefore >= 0 && fdsAfter != fdsBefore {
+		t.Errorf("generate lỗi để lại fd đang mở vào repo: trước %d, sau %d", fdsBefore, fdsAfter)
+	}
 }
 
 // TestGenerateContractRenameFailure kiểm đổi tên lần thứ hai (file hợp
