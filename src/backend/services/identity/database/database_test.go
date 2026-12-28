@@ -615,3 +615,106 @@ func TestIdempotencyKeyConstraints(t *testing.T) {
 		t.Errorf("xóa %d dòng, muốn 1", tag.RowsAffected())
 	}
 }
+
+func TestOutboxConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	const insert = `INSERT INTO identity.outbox
+		(id, event_name, body, traceparent, attempt_count, next_attempt_at, sent_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+	const (
+		firstID    = "00000000-0000-0000-0000-000000000011"
+		secondID   = "00000000-0000-0000-0000-000000000012"
+		rejectedID = "00000000-0000-0000-0000-000000000013"
+	)
+	now := time.Now()
+	body := []byte(`{"accountId":"00000000-0000-0000-0000-0000000000aa","kind":"staff"}`)
+	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	if _, err := conn.Exec(ctx, insert, firstID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, now); err != nil {
+		t.Fatalf("dòng outbox đầu tiên: %v", err)
+	}
+	// attempt_count để mặc định 0 khi không ghi cột này.
+	var defaultAttempt int32
+	if err := conn.QueryRow(ctx, `INSERT INTO identity.outbox
+		(id, event_name, body, traceparent, next_attempt_at, sent_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING attempt_count`, secondID, "identity.AccountRegistered.v1", body, traceparent, now, nil, now, now).
+		Scan(&defaultAttempt); err != nil {
+		t.Fatalf("dòng outbox không ghi attempt_count: %v", err)
+	}
+	if defaultAttempt != 0 {
+		t.Errorf("attempt_count mặc định = %d, muốn 0", defaultAttempt)
+	}
+
+	rejected := []struct {
+		name, code, detail string
+		args               []any
+	}{
+		{"attempt_count âm", "23514", "ck_outbox_attempt_count",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, -1, now, nil, now, now}},
+		{"thiếu event_name", "23502", "event_name",
+			[]any{rejectedID, nil, body, traceparent, 0, now, nil, now, now}},
+		{"thiếu body", "23502", "body",
+			[]any{rejectedID, "identity.AccountRegistered.v1", nil, traceparent, 0, now, nil, now, now}},
+		{"thiếu traceparent", "23502", "traceparent",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, nil, 0, now, nil, now, now}},
+		{"thiếu next_attempt_at", "23502", "next_attempt_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, nil, nil, now, now}},
+		{"thiếu created_at", "23502", "created_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, nil, now}},
+		{"thiếu updated_at", "23502", "updated_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, nil}},
+		{"trùng id", "23505", "pk_outbox",
+			[]any{firstID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, now}},
+	}
+	for _, c := range rejected {
+		_, err := conn.Exec(ctx, insert, c.args...)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) {
+			t.Errorf("%s: cần SQLSTATE %s, nhận %v", c.name, c.code, err)
+		} else if got := cmp.Or(pgErr.ConstraintName, pgErr.ColumnName); pgErr.Code != c.code || got != c.detail {
+			t.Errorf("%s: nhận %s %s, muốn %s %s", c.name, pgErr.Code, got, c.code, c.detail)
+		}
+	}
+
+	var hasNext, hasSent bool
+	if err := conn.QueryRow(ctx,
+		`SELECT to_regclass('identity.ix_outbox_next_attempt_at_id') IS NOT NULL,
+		        to_regclass('identity.ix_outbox_sent_at') IS NOT NULL`).Scan(&hasNext, &hasSent); err != nil {
+		t.Fatal(err)
+	}
+	if !hasNext {
+		t.Error("thiếu index ix_outbox_next_attempt_at_id")
+	}
+	if !hasSent {
+		t.Error("thiếu index ix_outbox_sent_at")
+	}
+
+	rows, err := conn.Query(ctx, `SELECT id::text FROM identity.outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, []string{firstID, secondID}) {
+		t.Errorf("sau các lần bị từ chối còn %v, muốn hai dòng đầu", ids)
+	}
+
+	tag, err := conn.Exec(ctx, `UPDATE identity.outbox SET attempt_count = 1, updated_at = $2 WHERE id = $1`, firstID, now)
+	if err != nil {
+		t.Fatalf("role app sửa outbox: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("sửa %d dòng, muốn 1", tag.RowsAffected())
+	}
+	tag, err = conn.Exec(ctx, `DELETE FROM identity.outbox WHERE id = $1`, firstID)
+	if err != nil {
+		t.Fatalf("role app xóa outbox: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("xóa %d dòng, muốn 1", tag.RowsAffected())
+	}
+}

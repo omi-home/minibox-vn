@@ -205,3 +205,18 @@ Khóa chống trùng của các thao tác ghi, riêng theo từng tài khoản. 
 | `request_hash` | bytea | băm của nội dung gửi lên |
 | `response_body` | jsonb null | nội dung trả về của lần đầu; null khi không lưu |
 | `created_at`, `updated_at` | timestamptz | `created_at` có index để dọn khóa quá hạn |
+
+## `outbox`
+
+Sự kiện chờ phát, ghi trong cùng transaction với dữ liệu tạo ra nó. `id` cũng là message id gửi sang broker. Role app được sửa và xóa dòng để đánh dấu đã gửi và dọn dòng quá hạn.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính, cũng là message id |
+| `event_name` | text | tên sự kiện, ví dụ `identity.AccountRegistered.v1` |
+| `body` | jsonb | nội dung sự kiện |
+| `traceparent` | text | trace của request tạo ra sự kiện |
+| `attempt_count` | integer | số lần gửi thất bại, mặc định 0, không âm (CHECK) |
+| `next_attempt_at` | timestamptz | thời điểm đến hạn thử gửi; cùng `id` có index trên các dòng chưa gửi (`sent_at IS NULL`) |
+| `sent_at` | timestamptz null | lúc broker xác nhận; null khi chưa gửi; có index trên các dòng đã gửi để dọn quá hạn |
+| `created_at`, `updated_at` | timestamptz | |

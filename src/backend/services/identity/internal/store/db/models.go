@@ -117,6 +117,28 @@ type IdempotencyKey struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+// Sự kiện chờ phát, ghi trong cùng transaction với dữ liệu tạo ra nó.
+type Outbox struct {
+	// Khóa chính UUIDv7 do Go sinh, cũng là message id gửi sang broker.
+	ID uuid.UUID
+	// Tên sự kiện, ví dụ identity.AccountRegistered.v1.
+	EventName string
+	// Nội dung sự kiện dạng JSON.
+	Body []byte
+	// Trace của request tạo ra sự kiện, để log của broker và phía nhận nối lại được.
+	Traceparent string
+	// Số lần gửi thất bại, không âm.
+	AttemptCount int32
+	// Thời điểm đến hạn thử gửi.
+	NextAttemptAt pgtype.Timestamptz
+	// Thời điểm broker xác nhận đã nhận; null khi chưa gửi.
+	SentAt pgtype.Timestamptz
+	// Thời điểm tạo.
+	CreatedAt pgtype.Timestamptz
+	// Thời điểm sửa gần nhất.
+	UpdatedAt pgtype.Timestamptz
+}
+
 // Mã khôi phục MFA dùng một lần; chỉ lưu băm của mã.
 type RecoveryCode struct {
 	// Khóa chính UUIDv7 do Go sinh.
