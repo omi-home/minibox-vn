@@ -7,7 +7,6 @@ import (
 
 	"github.com/oapi-codegen/runtime/types"
 
-	"minibox/pkg/authz"
 	"minibox/services/identity/internal/api/gen"
 	"minibox/services/identity/internal/app/command"
 	"minibox/services/identity/internal/app/query"
@@ -77,19 +76,24 @@ func assignments(inputs []gen.AssignmentInput) []domain.Assignment {
 	return out
 }
 
+// createStaffExtraPermission đòi thêm quyền identity.assignment.manage khi yêu
+// cầu tạo nhân viên có phân công khác rỗng.
+func createStaffExtraPermission(request any) string {
+	body := request.(gen.CreateStaffRequestObject).Body
+	if body.Assignments == nil || len(*body.Assignments) == 0 {
+		return ""
+	}
+	return domain.PermAssignmentManage
+}
+
 // CreateStaff tạo nhân viên mới ở trạng thái pending và trả token kích hoạt
-// dạng gốc một lần, không log. Route khai quyền identity.staff.manage và
-// step-up trong routes; gửi phân công khác rỗng thì hàm này còn đòi thêm
-// quyền identity.assignment.manage ở phạm vi toàn hệ thống.
+// dạng gốc một lần, không log. Route khai trong routes quyền
+// identity.staff.manage, quyền identity.assignment.manage khi có phân công
+// (createStaffExtraPermission) và step-up.
 func (s *server) CreateStaff(ctx context.Context, req gen.CreateStaffRequestObject) (gen.CreateStaffResponseObject, error) {
 	var inputs []gen.AssignmentInput
 	if req.Body.Assignments != nil {
 		inputs = *req.Body.Assignments
-	}
-	if len(inputs) > 0 {
-		if err := authz.Ensure(ctx, domain.PermAssignmentManage, authz.Global); err != nil {
-			return nil, err
-		}
 	}
 	out, err := s.deps.CreateStaff.Handle(ctx, command.CreateStaffInput{
 		DisplayName: req.Body.DisplayName,

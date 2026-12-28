@@ -20,6 +20,9 @@ type access struct {
 	preMFA bool
 	// permission là mã quyền phải có ở phạm vi toàn hệ thống; rỗng là không đòi quyền.
 	permission string
+	// extraPermission trả mã quyền đòi thêm theo nội dung request, cũng ở phạm vi
+	// toàn hệ thống; rỗng là không đòi thêm. nil là route không có quyền theo nội dung.
+	extraPermission func(request any) string
 	// stepUp là route đòi lần xác thực MFA gần nhất còn mới.
 	stepUp bool
 	// once là route chỉ chạy một lần cho mỗi Idempotency-Key; nil là không chống trùng.
@@ -40,7 +43,7 @@ var routes = map[string]access{
 	"ChangePassword":    {},
 	"ListStaff":         {permission: domain.PermStaffRead},
 	"GetStaff":          {permission: domain.PermStaffRead},
-	"CreateStaff":       {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusCreated, withhold: true}},
+	"CreateStaff":       {permission: domain.PermStaffManage, extraPermission: createStaffExtraPermission, stepUp: true, once: &once{status: http.StatusCreated, withhold: true}},
 	"ChangeAssignments": {permission: domain.PermAssignmentManage, stepUp: true, once: &once{status: http.StatusNoContent}},
 	"LockStaff":         {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusNoContent}},
 	"UnlockStaff":       {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusNoContent}},
@@ -54,7 +57,7 @@ var routes = map[string]access{
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")
 
 // guard chặn request không đạt điều kiện khai trong routes, theo thứ tự
-// token, MFA, quyền, step-up.
+// token, MFA, quyền (kể cả quyền theo nội dung request), step-up.
 func guard(verifier *authn.Verifier, now func() time.Time) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (resp any, err error) {
@@ -67,7 +70,7 @@ func guard(verifier *authn.Verifier, now func() time.Time) gen.StrictMiddlewareF
 			}
 			// Token sai thì Middleware tự ghi problem; resp và err đều nil nên strict server không ghi thêm.
 			verifier.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err = a.check(r.Context(), now()); err == nil {
+				if err = a.check(r.Context(), now(), request); err == nil {
 					resp, err = next(r.Context(), w, r, request)
 				}
 			})).ServeHTTP(w, r.WithContext(ctx))
@@ -76,8 +79,8 @@ func guard(verifier *authn.Verifier, now func() time.Time) gen.StrictMiddlewareF
 	}
 }
 
-// check kiểm người dùng trong ctx đạt MFA, quyền rồi step-up.
-func (a access) check(ctx context.Context, now time.Time) error {
+// check kiểm người dùng trong ctx đạt MFA, quyền, quyền theo nội dung request rồi step-up.
+func (a access) check(ctx context.Context, now time.Time, request any) error {
 	if !a.preMFA {
 		if err := authz.MFA(ctx); err != nil {
 			return err
@@ -86,6 +89,13 @@ func (a access) check(ctx context.Context, now time.Time) error {
 	if a.permission != "" {
 		if err := authz.Ensure(ctx, a.permission, authz.Global); err != nil {
 			return err
+		}
+	}
+	if a.extraPermission != nil {
+		if p := a.extraPermission(request); p != "" {
+			if err := authz.Ensure(ctx, p, authz.Global); err != nil {
+				return err
+			}
 		}
 	}
 	if a.stepUp {

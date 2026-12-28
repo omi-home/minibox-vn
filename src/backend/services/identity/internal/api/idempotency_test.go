@@ -291,3 +291,34 @@ func TestIdempotencyChecksAccessBeforeReplay(t *testing.T) {
 		})
 	}
 }
+
+// TestIdempotencyCreateStaffNeedsAssignmentManageOnReplay kiểm người đã tạo
+// nhân viên có phân công rồi mất identity.assignment.manage (còn
+// identity.staff.manage) gửi lại cùng khóa thì bị 403, không ghi gì thêm.
+func TestIdempotencyCreateStaffNeedsAssignmentManageOnReplay(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	access, refresh := e.loginMFA(t)
+	key := uuid.New()
+	wantCreatedStaff(t, e.keyed(t, key, http.MethodPost, "/staff", access, newStaff("duc@minibox.vn")))
+	count := func() (n [3]int) {
+		t.Helper()
+		if err := e.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM account),
+			(SELECT count(*) FROM audit_log), (SELECT count(*) FROM idempotency_key)`).Scan(&n[0], &n[1], &n[2]); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+
+	e.grantCustomRole(t, "staff-manager", "Quản lý nhân viên", 10, []string{domain.PermStaffManage})
+	r := e.post(t, "/auth/refresh", map[string]string{"refreshToken": refresh})
+	if r.status != http.StatusOK {
+		t.Fatalf("refresh: %d %s", r.status, r.body)
+	}
+	access = r.json(t)["accessToken"].(string)
+	wantProblem(t, e.keyed(t, key, http.MethodPost, "/staff", access, newStaff("duc@minibox.vn")), http.StatusForbidden, "forbidden")
+	if after := count(); after != before {
+		t.Errorf("số tài khoản, nhật ký, khóa = %v, muốn %v", after, before)
+	}
+}
