@@ -62,6 +62,8 @@ const sent = async (call = 0) => {
   const req = fetchMock.mock.calls[call]![0] as Request;
   return { method: req.method, path: new URL(req.url).pathname, body: await req.clone().json() };
 };
+const keyOf = (call: number) => (fetchMock.mock.calls[call]![0] as Request).headers.get("Idempotency-Key");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 test("hiện tên, mô tả, quyền đang có và người đang giữ kèm phạm vi", () => {
   mount();
@@ -128,6 +130,67 @@ test("lưu: gửi version và toàn bộ quyền; đòi step-up thì xác thực
   // Dữ liệu mới chưa về: thanh lưu đã ẩn và ô giữ đúng tập vừa lưu, không gửi trùng version cũ.
   expect(bar()).toBeNull();
   expect(checked()).toEqual([true, false, false, true, false, false]);
+});
+
+test("mất mạng rồi lưu lại không đổi gì thì cùng khóa; đổi tập quyền thì khóa khác", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  save();
+  expect(keyOf(1)).toBe(keyOf(0));
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  // Đã lưu xong: sửa tập quyền khác version (props chưa tải lại) vẫn gửi khóa mới.
+  toggle("Xem nhân viên");
+  save();
+  expect(keyOf(2)).toMatch(UUID);
+  expect(keyOf(2)).not.toBe(keyOf(0));
+});
+
+test("401 step_up_required xác thực xong thì lần gửi thứ hai cùng khóa", async () => {
+  fetchMock.mockResolvedValueOnce(problem(401, "step_up_required")).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(ok());
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  fireEvent.change(screen.getByLabelText(/^Mã xác thực/), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Xác thực và tiếp tục" }));
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  expect(keyOf(2)).toBe(keyOf(0));
+});
+
+test("lưu thành công rồi đổi tập quyền lưu tiếp thì khóa khác", async () => {
+  fetchMock.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  toggle("Xem nhân viên");
+  save();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+});
+
+test("409 idempotency_result_withheld: toast câu ở Task 6, gửi lại dùng khóa mới", async () => {
+  fetchMock.mockResolvedValueOnce(problem(409, "idempotency_result_withheld")).mockResolvedValueOnce(ok());
+  mount();
+  toggle("Xem vai trò");
+  save();
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith({
+      tone: "danger",
+      title: "Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.",
+    }),
+  );
+  expect(router.refresh).not.toHaveBeenCalled();
+  expect(bar()).toBe("Chưa lưu: thêm 1 quyền. Ảnh hưởng 2 người.");
+  save();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
 test("đóng hộp thoại xác thực lại: không gửi lại, không toast, giữ thay đổi", async () => {
