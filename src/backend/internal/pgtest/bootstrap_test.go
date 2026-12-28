@@ -169,3 +169,81 @@ func TestBootstrapTwiceKeepsRoleSettings(t *testing.T) {
 		t.Errorf("chạy bootstrap lần hai làm đổi cài đặt role\n%v\n%v", before, after)
 	}
 }
+
+func TestExtraServicesSchemaRolesPermissions(t *testing.T) {
+	ctx := context.Background()
+	db := New(t, "sample", "stock_item")
+	admin := connect(t, db.AdminURL())
+
+	for _, svc := range []string{"sample", "stock_item"} {
+		owner := queryStrings(t, admin,
+			`SELECT pg_get_userbyid(nspowner)::text FROM pg_namespace WHERE nspname = $1`, svc)
+		if len(owner) != 1 || owner[0] != svc+"_migrator" {
+			t.Errorf("schema %s: chủ %v, muốn %s_migrator", svc, owner, svc)
+		}
+		sp := queryStrings(t, connect(t, db.AppURL(svc)), `SELECT current_setting('search_path')`)
+		wantPath := pgx.Identifier{svc}.Sanitize()
+		if len(sp) != 1 || (sp[0] != svc && sp[0] != wantPath) {
+			t.Errorf("%s_app: search_path = %v, muốn %s", svc, sp, svc)
+		}
+	}
+
+	roles := queryStrings(t, admin,
+		`SELECT rolname::text FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname`, wantRoles())
+	if !slices.Equal(roles, wantRoles()) {
+		t.Errorf("24 role của Services đổi khi có extra: %v, muốn %v", roles, wantRoles())
+	}
+
+	sampleMig := connect(t, db.MigratorURL("sample"))
+	if _, err := sampleMig.Exec(ctx, `CREATE TABLE sample.probe (id int)`); err != nil {
+		t.Fatalf("sample_migrator tạo bảng: %v", err)
+	}
+	identityMig := connect(t, db.MigratorURL("identity"))
+	if _, err := identityMig.Exec(ctx, `CREATE TABLE identity.probe (id int)`); err != nil {
+		t.Fatalf("identity_migrator tạo bảng: %v", err)
+	}
+
+	sampleApp := connect(t, db.AppURL("sample"))
+	_, err := sampleApp.Exec(ctx, `CREATE TABLE sample.probe2 (id int)`)
+	requireSQLState(t, err, "42501")
+	_, err = sampleApp.Exec(ctx, `SELECT * FROM identity.probe`)
+	requireSQLState(t, err, "42501")
+	if _, err := sampleApp.Exec(ctx, `INSERT INTO sample.probe VALUES (1)`); err != nil {
+		t.Errorf("sample_app ghi bảng của mình: %v", err)
+	}
+
+	for _, priv := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+		got := queryStrings(t, admin,
+			`SELECT has_table_privilege('sample_app', 'sample.probe', $1)::text`, priv)
+		want := queryStrings(t, admin,
+			`SELECT has_table_privilege('identity_app', 'identity.probe', $1)::text`, priv)
+		if len(got) != 1 || got[0] != "true" || !slices.Equal(got, want) {
+			t.Errorf("quyền %s: sample_app %v, identity_app %v", priv, got, want)
+		}
+	}
+}
+
+func TestNewWithoutExtraHasNoSampleSchema(t *testing.T) {
+	db := New(t)
+	admin := connect(t, db.AdminURL())
+	got := queryStrings(t, admin,
+		`SELECT nspname::text FROM pg_namespace WHERE nspname = 'sample'`)
+	if len(got) != 0 {
+		t.Errorf("schema sample tồn tại khi không xin extra: %v", got)
+	}
+	// Role thuộc cả cụm nên có thể còn từ test khác đã chạy trước; chỉ schema
+	// của database mới này phải vắng.
+}
+
+func TestCheckServiceNames(t *testing.T) {
+	for _, bad := range []string{"", "Sample", "1sample", "sam-ple", "sam ple", "sample!", "sämple"} {
+		if err := checkServiceNames(bad); err == nil {
+			t.Errorf("tên %q phải bị từ chối", bad)
+		}
+	}
+	for _, good := range []string{"sample", "stock_item", "order", "a", "a1"} {
+		if err := checkServiceNames(good); err != nil {
+			t.Errorf("tên %q phải được chấp nhận: %v", good, err)
+		}
+	}
+}

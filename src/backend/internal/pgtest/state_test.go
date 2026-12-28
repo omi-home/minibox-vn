@@ -44,6 +44,10 @@ func TestStateDiffReportsColumnOrder(t *testing.T) {
 	}
 }
 
+func TestAssertStateSampleService(t *testing.T) {
+	AssertState(t, "sample", mapFS(accountSQL, accountSQL))
+}
+
 func TestStateDiffRequiresMigrationsAndTables(t *testing.T) {
 	cases := map[string]fstest.MapFS{
 		"thiếu migrations":     {"tables/account.sql": {Data: []byte(accountSQL)}},

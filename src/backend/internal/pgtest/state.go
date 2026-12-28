@@ -67,7 +67,8 @@ func stateDiff(t *testing.T, svc string, databaseDir fs.FS) (string, error) {
 // buildSchema áp file .sql trong dirs (theo thứ tự tên) bằng role migrator vào
 // một database mới rồi trả bản dump của database. Thư mục không optional mà
 // vắng hoặc không có file .sql thì trả lỗi. Không dùng migrate.Run vì gói
-// migrate import pgtest trong test của nó.
+// migrate import pgtest trong test của nó. svc ngoài Services tự xin thêm
+// schema qua New(t, svc), nên AssertState(t, "sample", ...) vẫn chạy.
 func buildSchema(t *testing.T, svc string, databaseDir fs.FS, dirs []sqlDir) (string, error) {
 	t.Helper()
 	ctx := context.Background()
@@ -99,7 +100,7 @@ func buildSchema(t *testing.T, svc string, databaseDir fs.FS, dirs []sqlDir) (st
 		}
 	}
 
-	db := New(t)
+	db := New(t, extraFor(svc)...)
 	cfg, err := pgx.ParseConfig(db.MigratorURL(svc))
 	if err != nil {
 		t.Fatalf("pgtest: chuỗi kết nối: %v", err)
@@ -116,6 +117,17 @@ func buildSchema(t *testing.T, svc string, databaseDir fs.FS, dirs []sqlDir) (st
 		}
 	}
 	return db.dumpSchema(t), nil
+}
+
+// extraFor trả [svc] khi svc ngoài Services, rỗng khi svc đã có trong
+// Services; AssertState tự xin thêm schema cho service lạ.
+func extraFor(svc string) []string {
+	for _, known := range Services {
+		if known == svc {
+			return nil
+		}
+	}
+	return []string{svc}
 }
 
 // lineDiff trả các dòng chỉ có ở một bên: "- " cho a, "+ " cho b.
