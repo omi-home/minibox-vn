@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "identity.AccountRegistered.v1",
+  "title": "identity.AccountRegistered.v1",
+  "description": "Sự kiện phát khi một tài khoản mới được đăng ký tại identity, ví dụ khi tạo nhân viên hoặc tạo chủ shop. Nội dung chỉ gồm id tài khoản, loại tài khoản và thời điểm đăng ký; không chứa email, tên hay link kích hoạt.",
+  "type": "object",
+  "required": ["accountId", "kind", "registeredAt"],
+  "properties": {
+    "accountId": {
+      "description": "Id của tài khoản vừa được tạo.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "description": "Loại tài khoản: customer là khách hàng, staff là nhân viên hoặc chủ shop.",
+      "type": "string",
+      "enum": ["customer", "staff"]
+    },
+    "registeredAt": {
+      "description": "Thời điểm tài khoản được tạo, theo chuẩn RFC 3339.",
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false
+}
