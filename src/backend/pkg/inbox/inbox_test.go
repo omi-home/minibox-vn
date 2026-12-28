@@ -157,7 +157,7 @@ func TestHandleOnceRunsEachMessage(t *testing.T) {
 	e := setup(t)
 	ctx := testContext(t)
 	var rec recorder
-	p := NewProcessor(e.tx, map[string]Handler{testEvent: rec.wrap(saveItem)})
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: rec.wrap(saveItem)})
 	first, second := message(firstID, "Ánh"), message(secondID, "Đức")
 
 	for _, m := range []Message{first, second} {
@@ -175,7 +175,7 @@ func TestHandleOnceSkipsRepeatedID(t *testing.T) {
 	e := setup(t)
 	ctx := testContext(t)
 	var rec recorder
-	p := NewProcessor(e.tx, map[string]Handler{testEvent: rec.wrap(saveItem)})
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: rec.wrap(saveItem)})
 	first := message(firstID, "Ánh")
 
 	if err := p.handleOnce(ctx, first); err != nil {
@@ -196,7 +196,7 @@ func TestHandleOnceHandlerErrorRollsBack(t *testing.T) {
 	e := setup(t)
 	ctx := testContext(t)
 	boom := errors.New("boom")
-	failing := NewProcessor(e.tx, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
+	failing := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
 		return errors.Join(saveItem(ctx, m), boom)
 	}})
 
@@ -211,7 +211,7 @@ func TestHandleOnceHandlerErrorRollsBack(t *testing.T) {
 	e.wantInbox(t)
 	e.wantItems(t)
 
-	p := NewProcessor(e.tx, map[string]Handler{testEvent: saveItem})
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: saveItem})
 	if err := p.handleOnce(ctx, message(firstID, "Đức")); err != nil {
 		t.Fatalf("gửi lại sau lỗi: %v", err)
 	}
@@ -238,13 +238,13 @@ func TestHandleOnceConcurrentSameID(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(finish)
-			held := NewProcessor(e.tx, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
+			held := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
 				close(entered)
 				<-release
 				return errors.Join(saveItem(ctx, m), c.end)
 			}})
 			var rec recorder
-			other := NewProcessor(e.tx, map[string]Handler{testEvent: rec.wrap(saveItem)})
+			other := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: rec.wrap(saveItem)})
 			second := message(firstID, "Đức")
 
 			firstErr, secondErr := make(chan error, 1), make(chan error, 1)
@@ -282,25 +282,81 @@ func TestHandleOnceConcurrentSameID(t *testing.T) {
 	}
 }
 
-func TestHandleOnceCarriesMessageTrace(t *testing.T) {
+func TestProcessCarriesMessageTrace(t *testing.T) {
 	e := setup(t)
 	var got string
-	p := NewProcessor(e.tx, map[string]Handler{testEvent: func(ctx context.Context, _ Message) error {
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
 		got = httpx.TraceID(ctx)
-		return nil
+		return saveItem(ctx, m)
 	}})
-	if err := p.handleOnce(testContext(t), message(firstID, "Ánh")); err != nil {
+	if err := p.Process(testContext(t), message(firstID, "Ánh")); err != nil {
 		t.Fatal(err)
 	}
 	if got != testTraceID {
 		t.Errorf("trace_id trong handler = %q, muốn %q", got, testTraceID)
 	}
+	e.wantInbox(t, firstID)
+	e.wantItems(t, "Ánh")
+}
+
+// TestProcessInvalidTraceSharesNewTrace kiểm message có trace hỏng: handler và
+// log vẫn mang cùng một trace mới.
+func TestProcessInvalidTraceSharesNewTrace(t *testing.T) {
+	e := setup(t)
+	logs := captureLogs(t)
+	var got string
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: func(ctx context.Context, _ Message) error {
+		got = httpx.TraceID(ctx)
+		return ErrMalformed
+	}})
+	m := message(firstID, "Ánh")
+	m.Traceparent = "hỏng"
+
+	if err := p.Process(testContext(t), m); !errors.Is(err, ErrDeadLetter) {
+		t.Errorf("err = %v, muốn ErrDeadLetter", err)
+	}
+	records := logRecords(t, logs)
+	if len(records) != 1 || got == "" || records[0]["trace_id"] != got {
+		t.Errorf("log = %v, muốn một dòng có trace_id %q của handler", records, got)
+	}
+	e.wantInbox(t)
+}
+
+// TestProcessPanicRollsBack cho ping hủy ctx để Process dừng ngay sau lần lỗi
+// đầu, không phải chờ thử lại.
+func TestProcessPanicRollsBack(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithCancel(testContext(t))
+	defer cancel()
+	pings := 0
+	ping := func(context.Context) error {
+		pings++
+		cancel()
+		return errPing
+	}
+	var saveErr error
+	p := NewProcessor(e.tx, ping, map[string]Handler{testEvent: func(ctx context.Context, m Message) error {
+		saveErr = saveItem(ctx, m)
+		panic("boom")
+	}})
+
+	if err := p.Process(ctx, message(firstID, "Ánh")); err != context.Canceled {
+		t.Errorf("err = %v, muốn context.Canceled", err)
+	}
+	if saveErr != nil {
+		t.Errorf("handler chưa ghi được dữ liệu trước khi panic: %v", saveErr)
+	}
+	if pings != 1 {
+		t.Errorf("ping chạy %d lần, muốn 1", pings)
+	}
+	e.wantInbox(t)
+	e.wantItems(t)
 }
 
 func TestHandleOnceUnknownEvent(t *testing.T) {
 	e := setup(t)
 	var rec recorder
-	p := NewProcessor(e.tx, map[string]Handler{testEvent: rec.wrap(saveItem)})
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{testEvent: rec.wrap(saveItem)})
 	m := message(firstID, "Ánh")
 	m.Event = "identity.AccountRegistered.v2"
 
@@ -318,7 +374,7 @@ func TestHandleOnceInsertError(t *testing.T) {
 	e := setup(t)
 	const badEvent = "identity.\x00"
 	var rec recorder
-	p := NewProcessor(e.tx, map[string]Handler{badEvent: rec.wrap(saveItem)})
+	p := NewProcessor(e.tx, e.pool.Ping, map[string]Handler{badEvent: rec.wrap(saveItem)})
 	m := message(firstID, "Ánh")
 	m.Event = badEvent
 

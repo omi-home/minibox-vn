@@ -43,12 +43,21 @@ type Handler func(ctx context.Context, m Message) error
 // Processor chuyển message tới Handler theo tên sự kiện, mỗi message id một lần.
 type Processor struct {
 	tx       *uow.UnitOfWork
+	ping     func(context.Context) error
 	handlers map[string]Handler
 }
 
 // NewProcessor tạo Processor chạy trên tx; handlers có khóa là tên sự kiện.
-func NewProcessor(tx *uow.UnitOfWork, handlers map[string]Handler) *Processor {
-	return &Processor{tx: tx, handlers: handlers}
+// ping kiểm DB của tx còn trả lời không, để phân biệt mất DB với message lỗi.
+func NewProcessor(tx *uow.UnitOfWork, ping func(context.Context) error, handlers map[string]Handler) *Processor {
+	return &Processor{tx: tx, ping: ping, handlers: handlers}
+}
+
+// Process xử lý m tới khi có kết quả cuối, chặn trong lúc chờ thử lại: nil là
+// xong, lỗi bọc ErrDeadLetter là phải chuyển m sang dead-letter, ctx.Err() là
+// đang dừng và m chưa được xử lý.
+func (p *Processor) Process(ctx context.Context, m Message) error {
+	return retry(httpx.WithTraceparent(ctx, m.Traceparent), m, p.handleOnce, p.ping)
 }
 
 // handleOnce ghi message id vào inbox rồi chạy Handler trong cùng transaction.
@@ -59,7 +68,6 @@ func (p *Processor) handleOnce(ctx context.Context, m Message) error {
 	if !ok {
 		return fmt.Errorf("inbox: sự kiện %q không có handler: %w", m.Event, ErrMalformed)
 	}
-	ctx = httpx.WithTraceparent(ctx, m.Traceparent)
 	return p.tx.Do(ctx, func(ctx context.Context) error {
 		tag, err := uow.Tx(ctx).Exec(ctx, insertMessage, m.ID, m.Event)
 		if err != nil {
