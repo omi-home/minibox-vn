@@ -1,0 +1,45 @@
+// Package archtest kiểm luật phụ thuộc giữa các gói của backend.
+package archtest
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+)
+
+// Load chạy go list tại dir và trả mọi gói của module minibox.
+func Load(dir string) ([]Package, error) {
+	cmd := exec.Command("go", "list", "-deps", "-json", "./...")
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("go list tại %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
+	}
+	return parse(&stdout)
+}
+
+// parse đọc chuỗi JSON của go list từ r và trả các gói của module minibox.
+func parse(r io.Reader) ([]Package, error) {
+	var pkgs []Package
+	dec := json.NewDecoder(r)
+	for dec.More() {
+		var raw struct {
+			ImportPath string
+			Imports    []string
+			Deps       []string
+		}
+		if err := dec.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("đọc go list: %w", err)
+		}
+		if !isModule(raw.ImportPath) {
+			continue
+		}
+		pkgs = append(pkgs, Package{ImportPath: raw.ImportPath, Imports: raw.Imports, Deps: raw.Deps})
+	}
+	return pkgs, nil
+}

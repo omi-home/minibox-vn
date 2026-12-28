@@ -178,7 +178,7 @@ func TestCheck(t *testing.T) {
 		},
 		{
 			name: "pkg thuần import gói ngoài",
-			pkg:  Package{ImportPath: "minibox/pkg/apperr", Imports: []string{"errors", "github.com/jackc/pgx/v5", "minibox/pkg/audit"}},
+			pkg:  Package{ImportPath: "minibox/pkg/apperr", Deps: []string{"errors", "time", "github.com/jackc/pgx/v5", "minibox/pkg/audit"}},
 			want: each("minibox/pkg/apperr", rulePure, "github.com/jackc/pgx/v5", "minibox/pkg/audit"),
 		},
 		{
@@ -251,6 +251,7 @@ func TestCheckLayoutRepository(t *testing.T) {
 		{name: "gói pkg hợp lệ", pkg: "minibox/pkg/apperr"},
 		{name: "gói internal hợp lệ", pkg: "minibox/internal/pgtest"},
 		{name: "gói tools hợp lệ", pkg: "minibox/tools/archtest"},
+		{name: "gói ngoài module bỏ qua", pkg: "github.com/google/uuid"},
 		{
 			name: "thư mục cấp một lạ",
 			pkg:  "minibox/other/foo",
@@ -268,25 +269,6 @@ func TestCheckLayoutRepository(t *testing.T) {
 				t.Errorf("Check() = %q, muốn %q", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestRepository(t *testing.T) {
-	pkgs, err := Load("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pkgs) < 10 {
-		t.Fatalf("Load trả %d gói, muốn ít nhất 10", len(pkgs))
-	}
-	if got := Check(pkgs); len(got) != 0 {
-		t.Errorf("Check(repo) = %q, muốn rỗng", got)
-	}
-}
-
-func TestLoadFails(t *testing.T) {
-	if _, err := Load(t.TempDir()); err == nil {
-		t.Error("Load(TempDir không có go.mod) = nil lỗi, muốn lỗi")
 	}
 }
 

@@ -2,10 +2,6 @@
 package archtest
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 )
@@ -72,35 +68,6 @@ var (
 	}
 )
 
-// Load chạy go list tại dir và trả mọi gói của module minibox.
-func Load(dir string) ([]Package, error) {
-	cmd := exec.Command("go", "list", "-deps", "-json", "./...")
-	cmd.Dir = dir
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("go list tại %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
-	}
-	var pkgs []Package
-	dec := json.NewDecoder(&stdout)
-	for dec.More() {
-		var raw struct {
-			ImportPath string
-			Imports    []string
-			Deps       []string
-		}
-		if err := dec.Decode(&raw); err != nil {
-			return nil, fmt.Errorf("đọc go list tại %s: %w", dir, err)
-		}
-		if !isModule(raw.ImportPath) {
-			continue
-		}
-		pkgs = append(pkgs, Package{ImportPath: raw.ImportPath, Imports: raw.Imports, Deps: raw.Deps})
-	}
-	return pkgs, nil
-}
-
 // Check trả các vi phạm luật phụ thuộc của pkgs, đã sắp xếp. Gói ngoài
 // module minibox được bỏ qua.
 func Check(pkgs []Package) []string {
@@ -155,7 +122,7 @@ func checkOther(p Package) []string {
 		}
 	case "pkg":
 		if slices.Contains(purePkg, p.ImportPath) {
-			for _, dep := range append(slices.Clone(p.Imports), p.Deps...) {
+			for _, dep := range p.Deps {
 				if !isStdlib(dep) && !slices.Contains(purePkg, dep) {
 					forbid(dep, "pkg thuần chỉ dùng stdlib và pkg thuần")
 				}
