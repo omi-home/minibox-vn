@@ -218,6 +218,6 @@ Sự kiện chờ phát, ghi trong cùng transaction với dữ liệu tạo ra 
 | `body` | jsonb | nội dung sự kiện |
 | `traceparent` | text | trace của request tạo ra sự kiện |
 | `attempt_count` | integer | số lần gửi thất bại, mặc định 0, không âm (CHECK) |
-| `next_attempt_at` | timestamptz | thời điểm đến hạn thử gửi; cùng `id` có index trên các dòng chưa gửi (`sent_at IS NULL`) |
+| `next_attempt_at` | timestamptz | thời điểm đến hạn thử gửi; relay đọc dòng chưa gửi theo `id`, có index `ix_outbox_id_unsent` trên các dòng chưa gửi (`sent_at IS NULL`) |
 | `sent_at` | timestamptz null | lúc broker xác nhận; null khi chưa gửi; có index trên các dòng đã gửi để dọn quá hạn |
 | `created_at`, `updated_at` | timestamptz | |

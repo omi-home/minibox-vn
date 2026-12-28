@@ -12,7 +12,7 @@ CREATE TABLE outbox (
     CONSTRAINT ck_outbox_attempt_count CHECK (attempt_count >= 0)
 );
 
-CREATE INDEX ix_outbox_next_attempt_at_id ON outbox (next_attempt_at, id) WHERE sent_at IS NULL;
+CREATE INDEX ix_outbox_id_unsent ON outbox (id) WHERE sent_at IS NULL;
 CREATE INDEX ix_outbox_sent_at ON outbox (sent_at) WHERE sent_at IS NOT NULL;
 
 COMMENT ON TABLE outbox IS 'Sự kiện chờ phát, ghi trong cùng transaction với dữ liệu tạo ra nó.';

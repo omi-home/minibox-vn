@@ -678,13 +678,18 @@ func TestOutboxConstraints(t *testing.T) {
 		}
 	}
 
-	var nextDef, sentDef string
-	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_next_attempt_at_id'`).
-		Scan(&nextDef); err != nil {
+	var unsentDef, sentDef string
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_id_unsent'`).
+		Scan(&unsentDef); err != nil {
 		t.Fatal(err)
 	}
-	if want := "CREATE INDEX ix_outbox_next_attempt_at_id ON identity.outbox USING btree (next_attempt_at, id) WHERE (sent_at IS NULL)"; nextDef != want {
-		t.Errorf("ix_outbox_next_attempt_at_id = %q, muốn %q", nextDef, want)
+	if want := "CREATE INDEX ix_outbox_id_unsent ON identity.outbox USING btree (id) WHERE (sent_at IS NULL)"; unsentDef != want {
+		t.Errorf("ix_outbox_id_unsent = %q, muốn %q", unsentDef, want)
+	}
+	var oldDef string
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_next_attempt_at_id'`).
+		Scan(&oldDef); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("ix_outbox_next_attempt_at_id vẫn còn (%q), muốn đã bỏ; err=%v", oldDef, err)
 	}
 	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_sent_at'`).
 		Scan(&sentDef); err != nil {
