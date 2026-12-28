@@ -19,7 +19,7 @@ type collector struct {
 
 func (c *collector) job(name string, err error) Job {
 	return Job{Name: name, Run: func(context.Context) error {
-		c.events = append(c.events, name+"@"+time.Now().Format(time.RFC3339))
+		c.events = append(c.events, name+"@"+time.Now().UTC().Format(time.RFC3339))
 		return err
 	}}
 }
@@ -39,7 +39,7 @@ func TestRunRunsImmediatelyAndEveryInterval(t *testing.T) {
 		var done bool
 		startRun(&done, ctx, time.Hour, c.job("một", nil), c.job("hai", nil))
 		synctest.Wait()
-		if want := []string{"một@" + time.Now().Format(time.RFC3339), "hai@" + time.Now().Format(time.RFC3339)}; !reflect.DeepEqual(c.events, want) {
+		if want := []string{"một@" + time.Now().UTC().Format(time.RFC3339), "hai@" + time.Now().UTC().Format(time.RFC3339)}; !reflect.DeepEqual(c.events, want) {
 			t.Fatalf("chạy ngay lúc đầu: %v, muốn %v", c.events, want)
 		}
 		if done {
@@ -87,7 +87,7 @@ func TestRunLogsErrorAndPanics(t *testing.T) {
 				var done bool
 				startRun(&done, ctx, time.Hour, c.faulty, second)
 				synctest.Wait()
-				if want := []string{"hai@" + time.Now().Format(time.RFC3339)}; !reflect.DeepEqual(run.events, want) {
+				if want := []string{"hai@" + time.Now().UTC().Format(time.RFC3339)}; !reflect.DeepEqual(run.events, want) {
 					t.Fatalf("job hai = %v, muốn vẫn chạy sau job một lỗi", run.events)
 				}
 				var m map[string]any

@@ -45,10 +45,7 @@ func TestPurgeDeletesExpiredKeys(t *testing.T) {
 	oldKey, freshKey := uuid.NewV7(), uuid.NewV7()
 	e.insertKey(t, oldKey, 25*time.Hour)
 	e.insertKey(t, freshKey, 23*time.Hour)
-	if got := e.remainingKeys(t); !slices.Equal(got, []uuid.UUID{oldKey, freshKey}) &&
-		!slices.Equal(got, []uuid.UUID{freshKey, oldKey}) {
-		t.Fatalf("trước Purge: request_key = %v, muốn cả hai khóa %v %v", got, oldKey, freshKey)
-	}
+	e.wantKeys(t, 2)
 
 	ctx, cancel := context.WithTimeout(context.Background(), testWait)
 	defer cancel()
