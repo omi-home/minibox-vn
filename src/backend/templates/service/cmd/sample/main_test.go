@@ -38,6 +38,7 @@ import (
 	"minibox/pkg/uow"
 	identcontracts "minibox/services/identity/contracts"
 	"minibox/templates/service/database"
+	"minibox/templates/service/internal/consumer"
 )
 
 const (
@@ -403,9 +404,10 @@ func TestServerWorksWithoutBroker(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Errorf("tạo mặt hàng khi broker ngừng: %s, muốn 201", resp.Status)
 	}
-	testwait.Until(t, testWait, "relay và Declare báo lỗi broker", func() bool {
+	testwait.Until(t, testWait, "relay, Declare và consumer báo lỗi broker", func() bool {
 		s := logs.String()
-		return strings.Contains(s, "outbox: gửi lô sự kiện lỗi") && strings.Contains(s, "khai exchange lỗi")
+		return strings.Contains(s, "outbox: gửi lô sự kiện lỗi") && strings.Contains(s, "khai exchange lỗi") &&
+			strings.Contains(s, "rabbitmq: consumer dừng") && strings.Contains(s, `"queue":"`+consumer.QueueName+`"`)
 	})
 	ready, err := http.Get("http://" + addr + "/health/ready")
 	if err != nil {
