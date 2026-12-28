@@ -1,0 +1,260 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { ensureTestContainers, withTestContainers } from "../lib/testContainers.mjs";
+
+/**
+ * fakeRun ghi mọi lần gọi docker; execFails đếm số lần exec trả lỗi trước khi đạt.
+ * runFailFor chứa tên container mà `docker run` phải hỏng (mã khác 0).
+ * @param {{execFailuresBeforeReady?: number, runFailFor?: string, infoFails?: boolean}} opts
+ */
+function fakeRun({ execFailuresBeforeReady = 0, runFailFor = "", infoFails = false } = {}) {
+  const calls = [];
+  let execCount = 0;
+  const run = async (cmd, args = [], opts = {}) => {
+    calls.push({ cmd, args: [...args], env: opts.env });
+    if (cmd !== "docker") return 0;
+    if (args[0] === "info") return infoFails ? 1 : 0;
+    if (args[0] === "run") {
+      const name = args[args.indexOf("--name") + 1] ?? "";
+      return name === runFailFor ? 1 : 0;
+    }
+    if (args[0] === "exec") {
+      execCount++;
+      return execCount <= execFailuresBeforeReady ? 1 : 0;
+    }
+    if (args[0] === "rm") return 0;
+    return 0;
+  };
+  return { run, calls, execCount: () => execCount };
+}
+
+/** fakeClock cho đồng hồ tiêm vào: mỗi lần gọi now tăng stepMs, sleep không chờ thật. */
+function fakeClock(stepMs = 1000) {
+  let now = 0;
+  const sleeps = [];
+  return {
+    now: () => (now += stepMs),
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+    sleeps,
+    elapsed: () => now,
+  };
+}
+
+const ENV_EMPTY = {};
+const PORTS = [55101, 55102];
+
+/** portsOf trả cổng theo thứ tự gọi, lần cuối lặp lại. */
+function portsOf(list = PORTS) {
+  let i = 0;
+  return async () => list[Math.min(i++, list.length - 1)];
+}
+
+async function printed(fn) {
+  const saved = { error: console.error, log: console.log };
+  let text = "";
+  console.error = (...a) => (text += a.join(" ") + "\n");
+  console.log = (...a) => (text += a.join(" ") + "\n");
+  try {
+    return { value: await fn(), text };
+  } finally {
+    console.error = saved.error;
+    console.log = saved.log;
+  }
+}
+
+test("đủ hai URL thì không gọi Docker và trả URL nguyên vẹn", async () => {
+  const { run, calls } = fakeRun({});
+  const env = {
+    TEST_RABBITMQ_URL: "amqp://guest:guest@localhost:5672/",
+    TEST_DATABASE_URL: "postgres://postgres:pw@localhost:5432/postgres?sslmode=disable",
+  };
+  const { value } = await printed(() => ensureTestContainers(env, { run, freePort: portsOf(), ...fakeClock() }));
+  assert.deepEqual(value.env, env);
+  assert.equal(value.containers.length, 0);
+  assert.ok(!calls.some((c) => c.cmd === "docker"), JSON.stringify(calls));
+});
+
+test("thiếu cả hai biến thì dựng đúng hai container trên 127.0.0.1 cổng khác nhau, mỗi URL đúng cổng của nó", async () => {
+  const { run, calls } = fakeRun({});
+  const { value } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf([55101, 55102]), ...fakeClock() }),
+  );
+  const dockerRuns = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run");
+  assert.equal(dockerRuns.length, 2, JSON.stringify(calls));
+  const names = dockerRuns.map((c) => c.args[c.args.indexOf("--name") + 1]);
+  for (const name of names) assert.ok(name.startsWith("minibox-test-"), name);
+  const rabbitRun = dockerRuns.find((c) => c.args.join(" ").includes("rabbitmq") || c.args.join(" ").includes(":5672"));
+  const pgRun = dockerRuns.find((c) => c.args.join(" ").includes(":5432"));
+  assert.ok(rabbitRun && pgRun, JSON.stringify(dockerRuns));
+  assert.match(rabbitRun.args.join(" "), /127\.0\.0\.1:55101:5672/);
+  assert.match(pgRun.args.join(" "), /127\.0\.0\.1:55102:5432/);
+  assert.match(value.env.TEST_RABBITMQ_URL, /^amqp:\/\/[^@]+@127\.0\.0\.1:55101\/$/);
+  assert.match(value.env.TEST_DATABASE_URL, /^postgres:\/\/[^@]+@127\.0\.0\.1:55102\//);
+  assert.deepEqual([...value.containers].sort(), [...names].sort());
+  await value.cleanup();
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm").map((c) => c.args.at(-1));
+  assert.deepEqual([...removals].sort(), [...names].sort());
+});
+
+test("RabbitMQ chạy với --user rabbitmq để rabbitmq-diagnostics không tạo .erlang.cookie sai chủ", async () => {
+  const { run, calls } = fakeRun({});
+  await printed(() => ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf(), ...fakeClock() }));
+  const joined = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run").map((c) => c.args.join(" "));
+  assert.ok(joined.some((s) => s.includes("--user") && s.includes("rabbitmq")), joined.join(" | "));
+});
+
+test("sẵn sàng hỏi chính dịch vụ bằng exec, lặp tới khi đạt, không thử cổng TCP", async () => {
+  const { run, calls, execCount } = fakeRun({ execFailuresBeforeReady: 3 });
+  const clock = fakeClock(1000);
+  const { value } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf(), readyTimeoutMs: 60_000, ...clock }),
+  );
+  assert.ok(value.containers.length === 2);
+  const execs = calls.filter((c) => c.cmd === "docker" && c.args[0] === "exec");
+  assert.ok(execs.length >= 4, JSON.stringify(execs));
+  const joined = execs.map((c) => c.args.join(" "));
+  assert.ok(joined.some((s) => s.includes("rabbitmq-diagnostics") && s.includes("check_port_connectivity")), joined.join(" | "));
+  assert.ok(joined.some((s) => s.includes("pg_isready") && s.includes("-h") && s.includes("127.0.0.1")), joined.join(" | "));
+  assert.equal(execCount(), execs.length);
+  await value.cleanup();
+});
+
+test("quá hạn chờ thì lỗi nêu thời hạn theo timeoutMs, xóa container đã dựng, không trả URL dùng được", async () => {
+  const { run, calls } = fakeRun({ execFailuresBeforeReady: 1_000_000 });
+  const clock = fakeClock(1000);
+  const { value, text } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf(), readyTimeoutMs: 3000, ...clock }),
+  ).catch((e) => ({ value: null, text: String(e && e.message), caught: e }));
+  // ensureTestContainers ném lỗi khi quá hạn (hoặc trả thông báo lỗi): kiểm cả hai cách đều khác 0 có lý do.
+  const message = text + (value ? "" : "");
+  assert.match(message + (value?.error ?? ""), /3000|3 giây|không sẵn sàng/);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm");
+  assert.ok(removals.length >= 1 && removals.some((c) => c.args.at(-1) === "minibox-test-rabbitmq-55101"), JSON.stringify(removals));
+});
+
+test("docker run hỏng cho RabbitMQ: mã khác 0 nêu container, không chạy tiếp, container đã dựng vẫn bị xóa", async () => {
+  // Tên chứa cổng 55101 cho RabbitMQ trong fakeRun qua runFailFor theo tên.
+  const { run, calls } = fakeRun({ runFailFor: "minibox-test-rabbitmq-55101" });
+  const { value, text } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf([55101, 55102]), ...fakeClock() }).then(
+      (v) => `không-lỗi ${JSON.stringify(v.env)}`,
+      (e) => `lỗi: ${e.message}`,
+    ),
+  );
+  assert.match(value + text, /minibox-test-rabbitmq-55101/);
+  assert.ok(!calls.some((c) => c.cmd === "docker" && c.args[0] === "exec"), JSON.stringify(calls));
+});
+
+test("docker run hỏng cho PostgreSQL: container RabbitMQ dựng trước vẫn bị xóa", async () => {
+  const { run, calls } = fakeRun({ runFailFor: "minibox-test-postgres-55102" });
+  const { value, text } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf([55101, 55102]), ...fakeClock() }).then(
+      (v) => `không-lỗi ${JSON.stringify(v.env)}`,
+      (e) => `lỗi: ${e.message}`,
+    ),
+  );
+  assert.match(value + text, /minibox-test-postgres-55102/);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm").map((c) => c.args.at(-1));
+  assert.ok(removals.includes("minibox-test-rabbitmq-55101"), JSON.stringify(removals));
+});
+
+test("Docker không chạy thì lỗi nêu Docker, không dựng container nào", async () => {
+  const { run, calls } = fakeRun({ infoFails: true });
+  const { value, text } = await printed(() =>
+    ensureTestContainers(ENV_EMPTY, { run, freePort: portsOf(), ...fakeClock() }).then(
+      () => "không-lỗi",
+      (e) => `lỗi: ${e.message}`,
+    ),
+  );
+  assert.match(value + text, /Docker/);
+  assert.ok(!calls.some((c) => c.cmd === "docker" && c.args[0] === "run"));
+});
+
+test("chỉ thiếu một biến thì chỉ dựng container cho biến đó, URL kia giữ nguyên", async () => {
+  const { run, calls } = fakeRun({});
+  const env = { TEST_RABBITMQ_URL: "amqp://guest:guest@localhost:5672/" };
+  const { value } = await printed(() =>
+    ensureTestContainers(env, { run, freePort: portsOf([55103]), ...fakeClock() }),
+  );
+  const dockerRuns = calls.filter((c) => c.cmd === "docker" && c.args[0] === "run");
+  assert.equal(dockerRuns.length, 1, JSON.stringify(dockerRuns));
+  assert.ok(dockerRuns[0].args.join(" ").includes(":5432"));
+  assert.equal(value.env.TEST_RABBITMQ_URL, env.TEST_RABBITMQ_URL);
+  assert.match(value.env.TEST_DATABASE_URL, /^postgres:\/\/[^@]+@127\.0\.0\.1:55103\//);
+  await value.cleanup();
+});
+
+test("SIGINT trong lúc chờ sẵn sàng: xóa container đã dựng, thoát khác 0, gỡ handler", async () => {
+  const signals = new EventEmitter();
+  const fake = fakeRun({ execFailuresBeforeReady: 1_000_000 });
+  const { calls } = fake;
+  let releaseExec;
+  const execGate = new Promise((resolve) => (releaseExec = resolve));
+  const run = async (cmd, args = [], opts = {}) => {
+    if (cmd === "docker" && args[0] === "exec") { calls.push({ cmd, args: [...args] }); await execGate; return 1; }
+    return fake.run(cmd, args, opts);
+  };
+  let exited = null;
+  const clock = fakeClock(1000);
+  const promise = withTestContainers(
+    ENV_EMPTY,
+    { run, freePort: portsOf(), readyTimeoutMs: 60_000, signals, exit: (code) => (exited = code), ...clock },
+    async () => 0,
+  );
+  // Chờ tới khi có ít nhất một exec rồi phát SIGINT (không gửi tín hiệu thật).
+  for (let i = 0; i < 50 && !calls.some((c) => c.args[0] === "exec"); i++) await new Promise((r) => setImmediate(r));
+  assert.ok(calls.some((c) => c.args[0] === "exec"), "phải đang chờ sẵn sàng");
+  signals.emit("SIGINT");
+  releaseExec();
+  const code = await promise;
+  assert.notEqual(code, 0);
+  assert.equal(exited, code);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm");
+  assert.ok(removals.length >= 1, JSON.stringify(calls));
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+test("SIGTERM trong lúc chạy test: xóa container, thoát khác 0, gỡ handler khi xong bình thường", async () => {
+  const signals = new EventEmitter();
+  const { run, calls } = fakeRun({});
+  let exited = null;
+  let releaseGo;
+  const gate = new Promise((resolve) => (releaseGo = resolve));
+  const promise = withTestContainers(
+    ENV_EMPTY,
+    { run, freePort: portsOf(), signals, exit: (code) => (exited = code), ...fakeClock() },
+    async () => {
+      await gate;
+      return 0;
+    },
+  );
+  for (let i = 0; i < 50 && !calls.some((c) => c.args[0] === "exec"); i++) await new Promise((r) => setImmediate(r));
+  signals.emit("SIGTERM");
+  releaseGo();
+  const code = await promise;
+  assert.notEqual(code, 0);
+  assert.equal(exited, code);
+  const removals = calls.filter((c) => c.cmd === "docker" && c.args[0] === "rm");
+  assert.ok(removals.length >= 1, JSON.stringify(calls));
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+test("chạy xong bình thường thì gỡ handler tín hiệu", async () => {
+  const signals = new EventEmitter();
+  const { run } = fakeRun({});
+  let exited = null;
+  const code = await withTestContainers(
+    { TEST_RABBITMQ_URL: "amqp://x/", TEST_DATABASE_URL: "postgres://x/" },
+    { run, signals, exit: (c) => (exited = c), freePort: portsOf(), ...fakeClock() },
+    async () => 0,
+  );
+  assert.equal(code, 0);
+  assert.equal(exited, null);
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});

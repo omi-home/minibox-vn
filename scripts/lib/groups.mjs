@@ -10,7 +10,7 @@ const rules = [
   [/^scripts\/dev\.mjs$/, ["scripts", "e2e"]],
   [/^scripts\/images\.mjs$/, ["scripts", "e2e"]],
   [/^scripts\/(?:test\.mjs|lib\/goLint\.mjs|lib\/goTestOutput\.mjs|lib\/goCoverage\.mjs)$/, ["scripts", "go", "rabbitmq", "e2e"]],
-  [/^scripts\/lib\/rabbitmqTests\.mjs$/, ["scripts", "rabbitmq", "e2e"]],
+  [/^scripts\/lib\/(?:rabbitmqTests|testContainers)\.mjs$/, ["scripts", "rabbitmq", "e2e"]],
   [/^scripts\/lib\//, ["scripts", "e2e"]],
   [/^scripts\//, ["scripts"]],
   [/^deploy\//, ["e2e"]],

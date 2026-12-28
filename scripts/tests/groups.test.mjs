@@ -36,4 +36,5 @@ test("scripts chạy lint/test Go chọn thêm go và rabbitmq", () => {
   assert.deepEqual(groupsFor(["scripts/lib/goCoverage.mjs"]), ["scripts", "go", "rabbitmq", "e2e"]);
   assert.deepEqual(groupsFor(["scripts/test.mjs"]), ["scripts", "go", "rabbitmq", "e2e"]);
   assert.deepEqual(groupsFor(["scripts/lib/rabbitmqTests.mjs"]), ["scripts", "rabbitmq", "e2e"]);
+  assert.deepEqual(groupsFor(["scripts/lib/testContainers.mjs"]), ["scripts", "rabbitmq", "e2e"]);
 });
