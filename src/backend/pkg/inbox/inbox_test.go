@@ -340,8 +340,8 @@ func TestProcessPanicRollsBack(t *testing.T) {
 		panic("boom")
 	}})
 
-	if err := p.Process(ctx, message(firstID, "Ánh")); err != context.Canceled {
-		t.Errorf("err = %v, muốn context.Canceled", err)
+	if err := p.Process(ctx, message(firstID, "Ánh")); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDeadLetter) {
+		t.Errorf("err = %v, muốn context.Canceled, không phải ErrDeadLetter", err)
 	}
 	if saveErr != nil {
 		t.Errorf("handler chưa ghi được dữ liệu trước khi panic: %v", saveErr)

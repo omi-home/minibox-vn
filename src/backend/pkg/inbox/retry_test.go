@@ -194,8 +194,8 @@ func TestRetryReturnsContextErrorWhenCancelled(t *testing.T) {
 				go func() { done <- retry(ctx, message(firstID, "Ánh"), s.handle, s.ping) }()
 				synctest.Wait() // retry đang nằm trong lần chờ đầu
 				cancel()
-				if err := <-done; err != context.Canceled {
-					t.Errorf("err = %v, muốn context.Canceled", err)
+				if err := <-done; !errors.Is(err, context.Canceled) || errors.Is(err, ErrDeadLetter) {
+					t.Errorf("err = %v, muốn context.Canceled, không phải ErrDeadLetter", err)
 				}
 				if took := time.Since(s.start); took != 0 {
 					t.Errorf("trả về sau %v, muốn ngay khi hủy", took)
@@ -217,8 +217,8 @@ func TestRetryCancelledInHandler(t *testing.T) {
 			cancel()
 			return errors.Join(ErrMalformed, ctx.Err())
 		}, s.ping)
-		if err != context.Canceled {
-			t.Errorf("err = %v, muốn context.Canceled", err)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrDeadLetter) {
+			t.Errorf("err = %v, muốn context.Canceled, không phải ErrDeadLetter", err)
 		}
 		wantTimes(t, "ping", s.pings)
 		if got := logRecords(t, logs); len(got) != 0 {
