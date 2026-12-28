@@ -50,7 +50,7 @@ type DB struct {
 // serviceNamePattern là mẫu tên service hợp lệ: chữ thường, số, gạch dưới.
 var serviceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// checkServiceNames kiểm tra một tên service khớp serviceNamePattern.
+// checkServiceNames kiểm tra mọi tên service khớp serviceNamePattern.
 func checkServiceNames(names ...string) error {
 	for _, name := range names {
 		if !serviceNamePattern.MatchString(name) {
@@ -65,10 +65,8 @@ func checkServiceNames(names ...string) error {
 // được dựng thêm với quyền như một service thật. Tên sai mẫu thì test hỏng.
 func New(t *testing.T, extra ...string) *DB {
 	t.Helper()
-	for _, name := range extra {
-		if err := checkServiceNames(name); err != nil {
-			t.Fatalf("%v", err)
-		}
+	if err := checkServiceNames(extra...); err != nil {
+		t.Fatalf("%v", err)
 	}
 	ctx := context.Background()
 	c := getCluster(t)

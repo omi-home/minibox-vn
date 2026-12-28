@@ -1,9 +1,13 @@
 package pgtest
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -241,6 +245,34 @@ func TestNewWithoutExtraHasNoSampleSchema(t *testing.T) {
 	}
 	// Role thuộc cả cụm nên có thể còn từ test khác đã chạy trước; chỉ schema
 	// của database mới này phải vắng.
+}
+
+// const pgtestChildEnv canh tiến trình con trong TestNewRejectsBadServiceName.
+const pgtestChildEnv = "PGTEST_CHILD_BAD_NAME"
+
+func TestNewRejectsBadServiceName(t *testing.T) {
+	if os.Getenv(pgtestChildEnv) == "1" {
+		db := New(t, "Sample")
+		t.Fatalf("New chấp nhận tên sai mẫu, đã tạo database %s", db.name)
+	}
+	var out bytes.Buffer
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNewRejectsBadServiceName$", "-test.v", "-test.count=1")
+	cmd.Env = append(os.Environ(), pgtestChildEnv+"=1")
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err == nil {
+		t.Fatalf("tiến trình con phải thoát khác 0 khi gọi New với tên sai:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "không khớp") {
+		t.Fatalf("tiến trình con phải in lỗi không khớp:\n%s", out.String())
+	}
+	db := New(t)
+	admin := connect(t, db.AdminURL())
+	got := queryStrings(t, admin,
+		`SELECT nspname::text FROM pg_namespace WHERE nspname = 'Sample'`)
+	if len(got) != 0 {
+		t.Errorf("schema Sample tồn tại sau khi New bị từ chối: %v", got)
+	}
 }
 
 func TestCheckServiceNames(t *testing.T) {
