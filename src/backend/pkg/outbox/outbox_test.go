@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/internal/pgtest"
@@ -36,8 +38,9 @@ const createOutbox = `CREATE TABLE identity.outbox (
 )`
 
 // setup dựng database, tự tạo bảng outbox trong schema identity bằng role
-// migrator và trả pool dùng role identity_app cùng UnitOfWork trên pool đó.
-func setup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
+// migrator và trả pool dùng role identity_app, pool migrator (chủ bảng) cùng
+// UnitOfWork trên pool app.
+func setup(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool, *uow.UnitOfWork) {
 	t.Helper()
 	ctx := context.Background()
 	db := pgtest.New(t)
@@ -46,7 +49,7 @@ func setup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mig.Close()
+	t.Cleanup(mig.Close)
 	if _, err := mig.Exec(ctx, createOutbox); err != nil {
 		t.Fatalf("tạo bảng outbox: %v", err)
 	}
@@ -56,7 +59,7 @@ func setup(t *testing.T) (*pgxpool.Pool, *uow.UnitOfWork) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return pool, uow.New(pool)
+	return pool, mig, uow.New(pool)
 }
 
 type row struct {
@@ -104,7 +107,7 @@ func outboxIDs(t *testing.T, pool *pgxpool.Pool) []uuid.UUID {
 }
 
 func TestAddInCommittedTransaction(t *testing.T) {
-	pool, u := setup(t)
+	pool, _, u := setup(t)
 	accountID := uuid.NewV7()
 	body := map[string]any{
 		"accountId": accountID.String(),
@@ -163,10 +166,10 @@ func TestAddInCommittedTransaction(t *testing.T) {
 }
 
 func TestAddRollbackLeavesNoRow(t *testing.T) {
-	pool, u := setup(t)
+	pool, _, u := setup(t)
 	boom := errors.New("boom")
-	// fn ghi một dòng khác (audit_log không tồn tại ở đây) rồi trả boom; dùng
-	// chính uow.Do: Add ghi trong transaction rồi rollback cùng transaction.
+	// fn ghi sự kiện trong transaction rồi trả boom; uow.Do rollback cùng
+	// transaction nên sự kiện không tồn tại.
 	err := u.Do(context.Background(), func(ctx context.Context) error {
 		if err := outbox.Add(ctx, "identity.AccountRegistered.v1",
 			map[string]any{"kind": "staff"}); err != nil {
@@ -183,7 +186,7 @@ func TestAddRollbackLeavesNoRow(t *testing.T) {
 }
 
 func TestAddWithoutTraceMakesValidTraceparent(t *testing.T) {
-	pool, u := setup(t)
+	pool, _, u := setup(t)
 	if err := u.Do(context.Background(), func(ctx context.Context) error {
 		return outbox.Add(ctx, "identity.AccountRegistered.v1",
 			map[string]any{"kind": "staff", "name": "Đức"})
@@ -224,7 +227,7 @@ func TestAddWithoutTraceMakesValidTraceparent(t *testing.T) {
 }
 
 func TestAddRejectsUnmarshalableBody(t *testing.T) {
-	pool, u := setup(t)
+	pool, _, u := setup(t)
 	err := u.Do(context.Background(), func(ctx context.Context) error {
 		return outbox.Add(ctx, "identity.AccountRegistered.v1",
 			map[string]any{"ch": make(chan int)})
@@ -240,6 +243,29 @@ func TestAddRejectsUnmarshalableBody(t *testing.T) {
 	}
 	if ids := outboxIDs(t, pool); len(ids) != 0 {
 		t.Fatalf("sau lỗi marshal còn %d dòng, muốn 0", len(ids))
+	}
+}
+
+func TestAddInsertErrorWrapsPgError(t *testing.T) {
+	pool, _, u := setup(t)
+	// "Ánh\x00" marshal thành \u0000 trong JSON; jsonb từ chối với 22P05 nên
+	// lỗi INSERT phải được bọc outbox: ghi sự kiện và không ghi dòng nào.
+	err := u.Do(context.Background(), func(ctx context.Context) error {
+		return outbox.Add(ctx, "identity.AccountRegistered.v1",
+			map[string]any{"name": "Ánh\x00"})
+	})
+	if err == nil {
+		t.Fatal("body chứa \\u0000 phải lỗi khi ghi jsonb")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "22P05" {
+		t.Fatalf("err = %v, muốn *pgconn.PgError 22P05", err)
+	}
+	if !strings.Contains(err.Error(), "outbox: ghi sự kiện") {
+		t.Errorf("err = %v, muốn phần bọc 'outbox: ghi sự kiện'", err)
+	}
+	if ids := outboxIDs(t, pool); len(ids) != 0 {
+		t.Fatalf("sau lỗi INSERT còn %d dòng, muốn 0", len(ids))
 	}
 }
 
@@ -259,7 +285,7 @@ func insertOutbox(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, sentAge, creat
 }
 
 func TestPurgeDeletesSentOlderThan7Days(t *testing.T) {
-	pool, u := setup(t)
+	pool, _, u := setup(t)
 	oldSent := uuid.NewV7()
 	freshSent := uuid.NewV7()
 	neverSent := uuid.NewV7()
@@ -278,20 +304,36 @@ func TestPurgeDeletesSentOlderThan7Days(t *testing.T) {
 	if len(got) != len(want) {
 		t.Fatalf("còn %v, muốn %v", got, want)
 	}
-	for _, id := range want {
-		found := false
-		for _, g := range got {
-			if g == id {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("còn %v, thiếu %v (gửi 6 ngày / chưa gửi 30 ngày phải giữ)", got, id)
-		}
+	if !slices.Contains(got, freshSent) || !slices.Contains(got, neverSent) {
+		t.Fatalf("còn %v, muốn giữ dòng gửi 6 ngày %v và dòng chưa gửi 30 ngày %v", got, freshSent, neverSent)
 	}
-	for _, g := range got {
-		if g == oldSent {
-			t.Errorf("dòng gửi 8 ngày trước %v vẫn còn, muốn đã xóa", oldSent)
-		}
+}
+
+func TestPurgeDeleteErrorKeepsRows(t *testing.T) {
+	pool, mig, u := setup(t)
+	oldSent := uuid.NewV7()
+	insertOutbox(t, pool, oldSent, 8*24*time.Hour, 8*24*time.Hour, true)
+
+	// Thu quyền DELETE của role app qua migrator (chủ bảng): DELETE trong
+	// Purge phải lỗi 42501, được bọc, và dòng gửi 8 ngày còn nguyên.
+	if _, err := mig.Exec(context.Background(),
+		`REVOKE DELETE ON identity.outbox FROM identity_app`); err != nil {
+		t.Fatalf("thu quyền DELETE: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := outbox.Purge(ctx, u)
+	if err == nil {
+		t.Fatal("Purge thiếu quyền DELETE phải lỗi")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("err = %v, muốn *pgconn.PgError 42501", err)
+	}
+	if !strings.Contains(err.Error(), "outbox: dọn sự kiện đã gửi") {
+		t.Errorf("err = %v, muốn phần bọc 'outbox: dọn sự kiện đã gửi'", err)
+	}
+	if got := outboxIDs(t, pool); !slices.Contains(got, oldSent) {
+		t.Fatalf("sau Purge lỗi còn %v, muốn giữ dòng gửi 8 ngày %v", got, oldSent)
 	}
 }
