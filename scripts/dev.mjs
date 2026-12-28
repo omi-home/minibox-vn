@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { bootstrap } from "../database/bootstrap/run.mjs";
 import { databaseUrl, ensureDevSecrets, readPassword } from "./lib/devSecrets.mjs";
+import { provisionRabbitmq } from "./lib/rabbitmq.mjs";
 import { run } from "./lib/run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -11,10 +12,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** DEV_PROJECT là project compose của môi trường dev; `reset` chỉ nhắm project này. */
 export const DEV_PROJECT = "minibox-vn-dev";
 
-/** DEV là cấu hình stack dev: admin ở http://localhost:3101, PostgreSQL ở 127.0.0.1:5433. */
+/** DEV là cấu hình stack dev: admin ở http://localhost:3101, PostgreSQL ở 127.0.0.1:5433, RabbitMQ ở 127.0.0.1:5673 (quản trị 15673). */
 export const DEV = {
   project: DEV_PROJECT,
-  ports: { admin: 3101, postgres: 5433 },
+  ports: { admin: 3101, postgres: 5433, rabbitmq: 5673, rabbitmqManagement: 15673 },
   secretsDir: path.join(root, "deploy", "dev", "secrets"),
 };
 
@@ -72,7 +73,7 @@ export function composeFiles() {
 /**
  * stackEnv là biến môi trường compose dùng để nội suy file.
  * Export để runner khác dựng cùng một bộ biến (project, cổng, thư mục secret, tag) với `stackUp`/`stackDown`.
- * @param {{project: string, ports: {admin: number, postgres: number}, secretsDir: string}} options
+ * @param {{project: string, ports: {admin: number, postgres: number, rabbitmq: number, rabbitmqManagement: number}, secretsDir: string}} options
  * @param {NodeJS.ProcessEnv} [extra]
  * @returns {NodeJS.ProcessEnv}
  */
@@ -83,6 +84,8 @@ export function stackEnv({ project, ports, secretsDir }, extra = {}) {
     SECRETS_DIR: secretsDir,
     ADMIN_PORT: String(ports.admin),
     POSTGRES_PORT: String(ports.postgres),
+    RABBITMQ_PORT: String(ports.rabbitmq),
+    RABBITMQ_MANAGEMENT_PORT: String(ports.rabbitmqManagement),
     ADMIN_ORIGIN: `http://localhost:${ports.admin}`,
     // Đặt rõ để compose và `scripts/images.mjs --tag` luôn dùng cùng một tag.
     MINIBOX_TAG: currentTag(),
@@ -103,6 +106,7 @@ async function askLine(question) {
 const defaultDeps = {
   run,
   ensureSecrets: ensureDevSecrets,
+  provisionRabbitmq,
   // bootstrapExec undefined: bootstrap tự chạy `docker exec` vào container được chỉ.
   bootstrapExec: undefined,
   ask: askLine,
@@ -111,9 +115,11 @@ const defaultDeps = {
 };
 
 /**
- * stackUp dựng stack theo thứ tự: secret → PostgreSQL → bootstrap → migrate → phần còn lại.
- * Mỗi bước `up` chờ healthcheck tối đa 3 phút; bước lỗi thì in log của stack và báo lỗi.
- * @param {{project: string, ports: {admin: number, postgres: number}, secretsDir: string}} options
+ * stackUp dựng stack theo thứ tự: secret → PostgreSQL → bootstrap → migrate →
+ * RabbitMQ → provision → phần còn lại. Mỗi bước `up` chờ healthcheck tối đa 3
+ * phút; bước lỗi (kể cả provision) thì in log của stack và báo lỗi, dừng trước
+ * `rest`.
+ * @param {{project: string, ports: {admin: number, postgres: number, rabbitmq: number, rabbitmqManagement: number}, secretsDir: string}} options
  * @param {Partial<typeof defaultDeps>} [deps]
  * @returns {Promise<void>}
  */
@@ -134,6 +140,12 @@ export async function stackUp(options, deps = {}) {
   const migrator = databaseUrl("identity_migrator", await readPassword(options.secretsDir, "identity_migrator"));
   const migrate = ["run", "--rm", "--no-deps", "-e", "MINIBOX_MIGRATOR_CONNECTION", "identity", "--migrate"];
   if ((await compose(migrate, { MINIBOX_MIGRATOR_CONNECTION: migrator })) !== 0) await fail("migrate identity thất bại");
+  if ((await compose([...up, "infra-rabbitmq"])) !== 0) await fail("RabbitMQ chưa khỏe sau 3 phút");
+  try {
+    await d.provisionRabbitmq(`${options.project}-infra-rabbitmq`, options.secretsDir);
+  } catch (e) {
+    await fail(e.message);
+  }
   if ((await compose(up)) !== 0) await fail("stack chưa khỏe sau 3 phút");
 }
 
@@ -188,7 +200,7 @@ export async function main(argv, deps = {}) {
         const built = await d.run(process.execPath, images, { cwd: root });
         if (built !== 0) return built;
         await stackUp(d.stack, d);
-        d.log(`Admin: http://localhost:${d.stack.ports.admin}\nPostgreSQL: 127.0.0.1:${d.stack.ports.postgres}`);
+        d.log(`Admin: http://localhost:${d.stack.ports.admin}\nPostgreSQL: 127.0.0.1:${d.stack.ports.postgres}\nRabbitMQ: 127.0.0.1:${d.stack.ports.rabbitmq} (quản trị http://127.0.0.1:${d.stack.ports.rabbitmqManagement})`);
         return 0;
       }
       case "down":

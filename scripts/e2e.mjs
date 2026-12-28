@@ -11,10 +11,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** E2E_PROJECT là project compose riêng của E2E (không đụng stack dev). */
 export const E2E_PROJECT = "minibox-e2e";
 
-/** E2E là cấu hình stack E2E: cổng khác stack dev (admin 3101, PostgreSQL 5433). */
+/** E2E là cấu hình stack E2E: cổng khác stack dev (admin 3111, PostgreSQL 5443, RabbitMQ 5683 và quản trị 15683). */
 export const E2E = {
   project: E2E_PROJECT,
-  ports: { admin: 3111, postgres: 5443 },
+  ports: { admin: 3111, postgres: 5443, rabbitmq: 5683, rabbitmqManagement: 15683 },
 };
 
 /** EMAIL là tài khoản chủ shop mà E2E tự tạo bằng lệnh create-owner trước mỗi lần chạy. */

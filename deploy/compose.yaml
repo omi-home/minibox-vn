@@ -24,6 +24,23 @@ services:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "minibox"]
     restart: unless-stopped
 
+  # `user: rabbitmq` bắt buộc: healthcheck/`rabbitmqctl` chạy bằng root lúc
+  # container mới khởi động sẽ tạo `.erlang.cookie` sai chủ sở hữu và
+  # RabbitMQ thoát với lỗi `eacces` (đã tái hiện thật trên máy host).
+  # `docker exec` sau đó cũng chạy bằng user này.
+  infra-rabbitmq:
+    image: rabbitmq:4-management-alpine@sha256:6d46b6db6905068152b2930d3301ec7a8ab5ed4b287e2c8f57f23c86a338cd5a
+    container_name: ${COMPOSE_PROJECT_NAME:?}-infra-rabbitmq
+    # hostname cố định để volume dùng lại được sau khi tạo lại container.
+    hostname: infra-rabbitmq
+    user: rabbitmq
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+    restart: unless-stopped
+
   identity:
     image: minibox/identity:${MINIBOX_TAG:-latest}
     pull_policy: never
@@ -36,6 +53,8 @@ services:
     secrets:
       - source: identity_database_url
         target: DATABASE_URL
+      - source: identity_rabbitmq_url
+        target: RABBITMQ_URL
       - JWT_SIGNING_KEY
       - MFA_ENCRYPTION_KEY
     healthcheck:
@@ -77,6 +96,7 @@ services:
 
 volumes:
   postgres-data:
+  rabbitmq-data:
 
 # Docker secret: service đọc /run/secrets/<TÊN> (pkg/config). File do scripts/lib/devSecrets.mjs tạo.
 secrets:
@@ -90,3 +110,5 @@ secrets:
     file: ${SECRETS_DIR:?}/ADMIN_SESSION_KEY
   MFA_ENCRYPTION_KEY:
     file: ${SECRETS_DIR:?}/MFA_ENCRYPTION_KEY
+  identity_rabbitmq_url:
+    file: ${SECRETS_DIR:?}/identity.RABBITMQ_URL
