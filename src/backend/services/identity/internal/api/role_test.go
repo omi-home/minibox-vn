@@ -552,3 +552,24 @@ func TestRoleWithoutMFAIs403(t *testing.T) {
 	}
 	e.wantWarehouseUnchanged(t)
 }
+
+// TestRoleChangeIdempotencyKeyRequired kiểm changeRole thiếu hoặc sai
+// Idempotency-Key bị 400 invalid_request, không đổi tập quyền, không nhật ký.
+func TestRoleChangeIdempotencyKeyRequired(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+	audits := e.auditTotal(t)
+
+	for name, edit := range badIdempotencyKeys {
+		t.Run(name, func(t *testing.T) {
+			r := e.do(t, http.MethodPut, "/roles/warehouse/permissions", "application/json", mfaAccess,
+				strings.NewReader(`{"version":1,"permissions":["identity.staff.read"]}`), edit)
+			wantProblem(t, r, http.StatusBadRequest, "invalid_request")
+			if got := e.auditTotal(t); got != audits {
+				t.Errorf("audit_log = %d dòng, muốn %d", got, audits)
+			}
+			e.wantWarehouseUnchanged(t)
+		})
+	}
+}

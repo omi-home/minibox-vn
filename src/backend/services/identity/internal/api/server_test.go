@@ -14,10 +14,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -176,7 +178,12 @@ func (r result) json(t *testing.T) map[string]any {
 	return m
 }
 
-func (e *env) do(t *testing.T, method, path, contentType, token string, body io.Reader) result {
+// keyedWrite khớp "METHOD đường dẫn" của sáu operation bắt buộc Idempotency-Key.
+var keyedWrite = regexp.MustCompile(`^(POST /staff(/[^/]+/(lock|unlock|activation-link))?|PUT /staff/[^/]+/assignments|PUT /roles/[^/]+/permissions)$`)
+
+// do gửi một request; sáu operation ghi được tự gắn một Idempotency-Key mới,
+// edits chạy sau cùng nên test đổi hay bỏ được header.
+func (e *env) do(t *testing.T, method, path, contentType, token string, body io.Reader, edits ...func(*http.Request)) result {
 	t.Helper()
 	req, err := http.NewRequest(method, e.srv.URL+path, body)
 	if err != nil {
@@ -187,6 +194,12 @@ func (e *env) do(t *testing.T, method, path, contentType, token string, body io.
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if keyedWrite.MatchString(method + " " + path) {
+		req.Header.Set("Idempotency-Key", uuid.New().String())
+	}
+	for _, edit := range edits {
+		edit(req)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

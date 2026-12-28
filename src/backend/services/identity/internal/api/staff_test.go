@@ -1056,3 +1056,63 @@ func TestStaffWriteCreateNeedsStaffManage(t *testing.T) {
 		t.Errorf("staff_created = %d, muốn 0 khi thiếu staff.manage", got)
 	}
 }
+
+// badIdempotencyKeys là hai cách gửi sai Idempotency-Key: thiếu và không phải UUID.
+var badIdempotencyKeys = map[string]func(*http.Request){
+	"thiếu khóa": func(r *http.Request) { r.Header.Del("Idempotency-Key") },
+	"khóa abc":   func(r *http.Request) { r.Header.Set("Idempotency-Key", "abc") },
+}
+
+// auditTotal đếm mọi dòng audit_log.
+func (e *env) auditTotal(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log`).Scan(&n); err != nil {
+		t.Fatalf("đếm audit: %v", err)
+	}
+	return n
+}
+
+// TestStaffWriteIdempotencyKeyRequired kiểm năm thao tác ghi nhân viên thiếu
+// hoặc sai Idempotency-Key đều bị 400 invalid_request, không đổi dữ liệu,
+// không ghi nhật ký. Mỗi request đều hợp lệ nếu có khóa.
+func TestStaffWriteIdempotencyKeyRequired(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	anh := e.seedScopedStaff(t)
+	duc, _ := e.seedActiveStaffWithSession(t)
+	if _, err := e.pool.Exec(context.Background(), `UPDATE account SET status = 'locked' WHERE id = $1`, duc); err != nil {
+		t.Fatalf("khóa Đức: %v", err)
+	}
+	mfaAccess, _ := e.loginMFA(t)
+
+	for _, op := range []struct{ name, method, path, body string }{
+		{"createStaff", http.MethodPost, "/staff", `{"displayName":"Đức Anh","email":"moi@minibox.vn","assignments":[]}`},
+		{"changeAssignments", http.MethodPut, "/staff/" + anh.String() + "/assignments", `{"version":7,"assignments":[]}`},
+		{"lockStaff", http.MethodPost, "/staff/" + anh.String() + "/lock", ""},
+		{"unlockStaff", http.MethodPost, "/staff/" + duc.String() + "/unlock", ""},
+		{"resetStaff", http.MethodPost, "/staff/" + anh.String() + "/activation-link", ""},
+	} {
+		for name, edit := range badIdempotencyKeys {
+			t.Run(op.name+"/"+name, func(t *testing.T) {
+				contentType := ""
+				if op.body != "" {
+					contentType = "application/json"
+				}
+				audits := e.auditTotal(t)
+				r := e.do(t, op.method, op.path, contentType, mfaAccess, strings.NewReader(op.body), edit)
+				wantProblem(t, r, http.StatusBadRequest, "invalid_request")
+				if got := e.auditTotal(t); got != audits {
+					t.Errorf("audit_log = %d dòng, muốn %d", got, audits)
+				}
+				e.wantScopedUnchanged(t, anh)
+				if status, version := e.accountState(t, duc); status != "locked" || version != 3 {
+					t.Errorf("Đức = %s/version %d, muốn locked/3", status, version)
+				}
+				if _, _, n := e.accountByEmailNorm(t, "moi@minibox.vn"); n != 0 {
+					t.Errorf("tài khoản bị tạo dù khóa sai: %d", n)
+				}
+			})
+		}
+	}
+}

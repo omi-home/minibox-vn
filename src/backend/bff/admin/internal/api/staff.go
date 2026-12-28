@@ -115,8 +115,9 @@ func (s *server) CreateStaff(w http.ResponseWriter, r *http.Request) {
 		inputs := assignmentInputs(*body.Assignments)
 		req.Assignments = &inputs
 	}
+	params := &identity.CreateStaffParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.CreateStaff(ctx, req, bearer)
+		return s.deps.Identity.CreateStaff(ctx, params, req, bearer)
 	}, func(resp *http.Response) error {
 		var out identity.CreatedStaff
 		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -144,8 +145,9 @@ func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id ty
 		Version:     body.Version,
 		Assignments: assignmentInputs(body.Assignments),
 	}
+	params := &identity.ChangeAssignmentsParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ChangeAssignments(ctx, id, req, bearer)
+		return s.deps.Identity.ChangeAssignments(ctx, id, params, req, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -157,8 +159,9 @@ func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id ty
 // (step_up_required, khóa chủ shop cuối cùng) được giữ nguyên mã bởi
 // forward, step_up_required giữ cookie.
 func (s *server) LockStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
+	params := &identity.LockStaffParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.LockStaff(ctx, id, bearer)
+		return s.deps.Identity.LockStaff(ctx, id, params, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -170,8 +173,9 @@ func (s *server) LockStaff(w http.ResponseWriter, r *http.Request, id types.UUID
 // (step_up_required, tài khoản không ở trạng thái đã khóa) được giữ nguyên
 // mã bởi forward, step_up_required giữ cookie.
 func (s *server) UnlockStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
+	params := &identity.UnlockStaffParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.UnlockStaff(ctx, id, bearer)
+		return s.deps.Identity.UnlockStaff(ctx, id, params, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -185,8 +189,9 @@ func (s *server) UnlockStaff(w http.ResponseWriter, r *http.Request, id types.UU
 // giữ nguyên mã bởi forward, step_up_required giữ cookie; link không được
 // ghi nhật ký.
 func (s *server) ResetStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
+	params := &identity.ResetStaffParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ResetStaff(ctx, id, bearer)
+		return s.deps.Identity.ResetStaff(ctx, id, params, bearer)
 	}, func(resp *http.Response) error {
 		var out identity.StaffActivationLink
 		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

@@ -86,8 +86,9 @@ func (s *server) ChangeRole(w http.ResponseWriter, r *http.Request, code string)
 		Version:     body.Version,
 		Permissions: body.Permissions,
 	}
+	params := &identity.ChangeRoleParams{IdempotencyKey: idempotencyKey(nil)}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ChangeRole(ctx, code, req, bearer)
+		return s.deps.Identity.ChangeRole(ctx, code, params, req, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
