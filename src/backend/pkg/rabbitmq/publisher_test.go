@@ -518,6 +518,14 @@ func TestIsRejection(t *testing.T) {
 	}
 }
 
+func TestCauseKeepsErrorWhenClosedWithoutReason(t *testing.T) {
+	s := &session{closed: make(chan *amqp.Error)}
+	close(s.closed)
+	if err := s.cause(errNacked); err != errNacked { //nolint:errorlint // so đúng giá trị, không chấp nhận lỗi bọc
+		t.Errorf("cause = %#v, muốn đúng errNacked", err)
+	}
+}
+
 func TestPublishRejectedByMismatchedExchange(t *testing.T) {
 	b := newBroker(t)
 	bad, good := b.exchange(t), b.exchange(t)
