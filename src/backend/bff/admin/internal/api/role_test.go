@@ -612,52 +612,53 @@ func TestRoleLogsNoTokens(t *testing.T) {
 const roleBrowserKey = "0193e5a0-0000-7000-8000-0000000000b2"
 
 // TestRoleChangeForwardsBrowserKey kiểm sửa tập quyền: trình duyệt gửi khóa
-// cho trước thì identity nhận đúng khóa đó; không gửi thì nhận một UUID.
+// cho trước thì identity nhận đúng khóa đó. Ca không gửi khóa đã có
+// TestIdempotencyKeySentToIdentity kiểm đủ sáu route.
 func TestRoleChangeForwardsBrowserKey(t *testing.T) {
-	t.Run("khóa của trình duyệt", func(t *testing.T) {
-		e := newEnv(t)
-		c := &roleCapture{}
-		setRoleHandlers(e, c)
-		res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, withIdempotencyKey(roleBrowserKey, e.cookie(t, freshData())))
-		body := readBody(t, res)
-		if res.StatusCode != http.StatusNoContent {
-			t.Fatalf("status = %d; body %s", res.StatusCode, body)
-		}
-		if c.changeKey != roleBrowserKey {
-			t.Errorf("identity nhận Idempotency-Key = %q, muốn khóa của trình duyệt %q", c.changeKey, roleBrowserKey)
-		}
-		if n := e.f.count("PUT /roles/warehouse/permissions"); n != 1 {
-			t.Errorf("gọi identity %d lần, muốn 1", n)
-		}
-	})
-	t.Run("không gửi khóa", func(t *testing.T) {
-		e := newEnv(t)
-		c := &roleCapture{}
-		setRoleHandlers(e, c)
-		res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, withCookie(e.cookie(t, freshData())))
-		body := readBody(t, res)
-		if res.StatusCode != http.StatusNoContent {
-			t.Fatalf("status = %d; body %s", res.StatusCode, body)
-		}
-		if c.changeKey == "" {
-			t.Errorf("identity không nhận Idempotency-Key khi trình duyệt không gửi")
-		}
-		if n := e.f.count("PUT /roles/warehouse/permissions"); n != 1 {
-			t.Errorf("gọi identity %d lần, muốn 1", n)
-		}
-	})
+	e := newEnv(t)
+	c := &roleCapture{}
+	setRoleHandlers(e, c)
+	res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, withIdempotencyKey(roleBrowserKey, e.cookie(t, freshData())))
+	body := readBody(t, res)
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d; body %s", res.StatusCode, body)
+	}
+	if c.changeKey != roleBrowserKey {
+		t.Errorf("identity nhận Idempotency-Key = %q, muốn khóa của trình duyệt %q", c.changeKey, roleBrowserKey)
+	}
+	if n := e.f.count("PUT /roles/warehouse/permissions"); n != 1 {
+		t.Errorf("gọi identity %d lần, muốn 1", n)
+	}
 }
 
 // TestRoleChangeInvalidBrowserKeyIs400 kiểm sửa tập quyền: khóa `abc` bị bộ
 // kiểm hợp đồng chặn 400 invalid_request trước handler, identity không bị
 // gọi và cookie không bị đụng.
 func TestRoleChangeInvalidBrowserKeyIs400(t *testing.T) {
-	e := newEnv(t)
-	setRoleHandlers(e, &roleCapture{})
-	res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, withIdempotencyKey("abc", e.cookie(t, freshData())))
-	wantProblem(t, res, http.StatusBadRequest, "invalid_request")
-	wantNoSetCookie(t, res)
-	if n := e.f.count("PUT /roles/warehouse/permissions"); n != 0 {
-		t.Errorf("gọi identity %d lần khi khóa hỏng", n)
+	cases := []struct {
+		name string
+		edit func(*http.Request)
+	}{
+		{"khóa abc", func(r *http.Request) { r.Header.Set("Idempotency-Key", "abc") }},
+		{"hai dòng header", func(r *http.Request) {
+			r.Header.Add("Idempotency-Key", roleBrowserKey)
+			r.Header.Add("Idempotency-Key", roleBrowserKey)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			setRoleHandlers(e, &roleCapture{})
+			cookie := e.cookie(t, freshData())
+			res := e.do(t, "PUT", "/api/roles/warehouse/permissions", changeRoleJSON, func(r *http.Request) {
+				tc.edit(r)
+				r.AddCookie(cookie)
+			})
+			wantProblem(t, res, http.StatusBadRequest, "invalid_request")
+			wantNoSetCookie(t, res)
+			if n := e.f.count("PUT /roles/warehouse/permissions"); n != 0 {
+				t.Errorf("gọi identity %d lần khi khóa hỏng", n)
+			}
+		})
 	}
 }
