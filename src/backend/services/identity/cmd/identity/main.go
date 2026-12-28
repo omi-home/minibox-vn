@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"minibox/pkg/authn"
 	"minibox/pkg/config"
 	"minibox/pkg/httpx"
+	"minibox/pkg/idempotency"
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
 	"minibox/services/identity/database"
@@ -144,6 +146,15 @@ func runServer(ctx context.Context) error {
 	}
 	defer pool.Close()
 
+	h, err := newHandler(ctx, pool, issuer, signer, cipher)
+	if err != nil {
+		return err
+	}
+	return httpx.Serve(ctx, listenAddr, h)
+}
+
+// newHandler nối các use case với adapter trên pool thành http.Handler của service.
+func newHandler(ctx context.Context, pool *pgxpool.Pool, issuer string, signer *store.Signer, cipher *store.SecretCipher) (http.Handler, error) {
 	tx := uow.New(pool)
 	accounts, sessions, hasher, clock := store.NewAccountRepo(pool), store.NewSessionRepo(pool), store.NewArgon2Hasher(), systemClock{}
 	assignments := store.NewAssignmentRepo()
@@ -151,9 +162,9 @@ func runServer(ctx context.Context) error {
 	mfa := store.NewMFARepo(cipher)
 	login, err := command.NewLogin(ctx, tx, accounts, sessions, hasher, signer, clock, assignments, limiter, audit.Writer{})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	h := api.NewHandler(api.Deps{
+	return api.NewHandler(api.Deps{
 		Verifier:  authn.NewVerifierWithKeys(issuer, store.Audience, signer),
 		Keys:      signer,
 		Activate:  command.NewActivate(tx, accounts, hasher, clock),
@@ -176,9 +187,9 @@ func runServer(ctx context.Context) error {
 		Roles:             query.NewRoles(tx, store.NewRoleReader()),
 		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
 		Audit:             query.NewAudit(tx, store.NewAuditReader()),
+		Idempotency:       idempotency.New(tx),
 		Ping:              pool.Ping,
-	})
-	return httpx.Serve(ctx, listenAddr, h)
+	}), nil
 }
 
 // unescapeNewlines đổi chuỗi `\n` thành xuống dòng để đặt khóa PEM trong biến môi trường một dòng.

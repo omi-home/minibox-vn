@@ -26,6 +26,7 @@ import (
 	"minibox/internal/pgtest"
 	"minibox/pkg/audit"
 	"minibox/pkg/authn"
+	"minibox/pkg/idempotency"
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
 	"minibox/services/identity/database"
@@ -152,6 +153,7 @@ func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 		Roles:             query.NewRoles(tx, store.NewRoleReader()),
 		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
 		Audit:             query.NewAudit(tx, store.NewAuditReader()),
+		Idempotency:       idempotency.New(tx),
 		Ping:              pool.Ping,
 	}
 	for _, override := range overrides {

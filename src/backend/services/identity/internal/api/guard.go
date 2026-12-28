@@ -22,6 +22,8 @@ type access struct {
 	permission string
 	// stepUp là route đòi lần xác thực MFA gần nhất còn mới.
 	stepUp bool
+	// once là route chỉ chạy một lần cho mỗi Idempotency-Key; nil là không chống trùng.
+	once *once
 }
 
 // routes khai điều kiện của từng operation, theo operation id mà mã sinh truyền
@@ -38,14 +40,14 @@ var routes = map[string]access{
 	"ChangePassword":    {},
 	"ListStaff":         {permission: domain.PermStaffRead},
 	"GetStaff":          {permission: domain.PermStaffRead},
-	"CreateStaff":       {permission: domain.PermStaffManage, stepUp: true},
-	"ChangeAssignments": {permission: domain.PermAssignmentManage, stepUp: true},
-	"LockStaff":         {permission: domain.PermStaffManage, stepUp: true},
-	"UnlockStaff":       {permission: domain.PermStaffManage, stepUp: true},
-	"ResetStaff":        {permission: domain.PermStaffManage, stepUp: true},
+	"CreateStaff":       {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusCreated, withhold: true}},
+	"ChangeAssignments": {permission: domain.PermAssignmentManage, stepUp: true, once: &once{status: http.StatusNoContent}},
+	"LockStaff":         {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusNoContent}},
+	"UnlockStaff":       {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusNoContent}},
+	"ResetStaff":        {permission: domain.PermStaffManage, stepUp: true, once: &once{status: http.StatusOK, withhold: true}},
 	"ListRoles":         {permission: domain.PermRoleRead},
 	"GetRole":           {permission: domain.PermRoleRead},
-	"ChangeRole":        {permission: domain.PermRoleManage, stepUp: true},
+	"ChangeRole":        {permission: domain.PermRoleManage, stepUp: true, once: &once{status: http.StatusNoContent}},
 	"ListAudit":         {permission: domain.PermAuditRead},
 }
 

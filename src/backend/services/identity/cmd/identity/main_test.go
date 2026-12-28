@@ -3,22 +3,35 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"uuid"
 
 	"minibox/internal/pgtest"
 	"minibox/pkg/httpx"
 	"minibox/pkg/migrate"
+	"minibox/pkg/uow"
 	"minibox/services/identity/database"
+	"minibox/services/identity/internal/app"
+	"minibox/services/identity/internal/domain"
+	"minibox/services/identity/internal/store"
 )
 
 const adminOrigin = "https://admin.minibox.test"
@@ -149,6 +162,67 @@ func TestServerWithWrongMFAKeyLength(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "MFA_ENCRYPTION_KEY") {
 		t.Errorf("stderr = %q, muốn nhắc MFA_ENCRYPTION_KEY", errOut)
+	}
+}
+
+// TestHandlerRunsWriteOncePerKey kiểm handler mà service thật dùng có nối kho
+// khóa chống trùng: khóa Đức hai lần cùng Idempotency-Key đều 204, một dòng nhật ký.
+func TestHandlerRunsWriteOncePerKey(t *testing.T) {
+	newDB(t)
+	ctx, pool, now := context.Background(), openPool(t), time.Now()
+	chu := domain.NewAccount(uuid.NewV7(), domain.KindStaff, "chu@minibox.vn", "chu@minibox.vn", "Chủ shop", now)
+	duc := domain.NewAccount(uuid.NewV7(), domain.KindStaff, "duc@minibox.vn", "duc@minibox.vn", "Đức", now)
+	if err := uow.New(pool).Do(ctx, func(ctx context.Context) error {
+		accounts := store.NewAccountRepo(pool)
+		return errors.Join(accounts.Add(ctx, chu), accounts.Add(ctx, duc))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const issuer = "https://identity.test"
+	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := store.NewSecretCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(ctx, pool, issuer, signer, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := signer.Issue(app.TokenSubject{Account: *chu, AuthTime: now, Methods: []string{"pwd", "mfa"},
+		Permissions: map[string][]string{"*": {domain.PermStaffManage}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idempotencyKey := uuid.New().String()
+	for i := range 2 {
+		r := httptest.NewRequest(http.MethodPost, "/staff/"+duc.ID().String()+"/lock", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Idempotency-Key", idempotencyKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("lần %d: %d %s", i+1, w.Code, w.Body)
+		}
+	}
+	var names []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(target_name) FROM audit_log WHERE action = 'staff_locked'`).Scan(&names); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, []string{"Đức"}) {
+		t.Errorf("nhật ký khóa = %q, muốn đúng [Đức]", names)
 	}
 }
 
