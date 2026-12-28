@@ -90,34 +90,52 @@ func consume(ctx context.Context, url string, q Queue, process func(context.Cont
 	return true, s.cause(errDeliveryStopped)
 }
 
+// step là một lệnh chuẩn bị gửi tới broker; name nêu lệnh đó trong lỗi.
+type step struct {
+	name string
+	run  func() error
+}
+
+// runSteps chạy lần lượt steps và dừng ở lỗi đầu tiên.
+func (s *session) runSteps(steps ...step) error {
+	for _, step := range steps {
+		if err := step.run(); err != nil {
+			return fmt.Errorf("%s: %w", step.name, s.cause(err))
+		}
+	}
+	return nil
+}
+
 // subscribe khai dead-letter và queue của q, gắn queue vào các sự kiện rồi bắt
 // đầu nhận, mỗi lúc một message.
-func (s *session) subscribe(q Queue) (<-chan amqp.Delivery, error) {
-	if err := s.declareDeadLetter(q); err != nil {
-		return nil, err
-	}
-	if _, err := s.ch.QueueDeclare(q.Name, true, false, false, false, nil); err != nil {
-		return nil, fmt.Errorf("khai queue %s: %w", q.Name, s.cause(err))
-	}
-	// Gắn hết các exchange đã có rồi mới báo lỗi, để sự kiện của chúng nằm chờ
-	// trong queue thay vì mất trong lúc đợi exchange còn thiếu.
+func (s *session) subscribe(q Queue) (deliveries <-chan amqp.Delivery, err error) {
+	err = s.runSteps(append(s.deadLetterSteps(q),
+		step{"khai queue " + q.Name, func() error {
+			_, err := s.ch.QueueDeclare(q.Name, true, false, false, false, nil)
+			return err
+		}},
+		step{"gắn sự kiện", func() error { return s.bindEvents(q) }},
+		step{"đặt prefetch", func() error { return s.ch.Qos(1, 0, false) }},
+		step{"nhận từ queue " + q.Name, func() (err error) {
+			deliveries, err = s.ch.Consume(q.Name, "", false, false, false, false, nil)
+			return err
+		}},
+	)...)
+	return deliveries, err
+}
+
+// bindEvents gắn queue của q vào mọi exchange đã có rồi mới báo các exchange
+// còn thiếu, để sự kiện của exchange đã có nằm chờ trong queue thay vì mất.
+//
+// shortcut: thiếu một exchange thì cả queue chờ; tách phần gắn lại chạy nền khi một service nghe nhiều nguồn
+func (s *session) bindEvents(q Queue) error {
 	var missing []error
 	for _, event := range q.Events {
 		if err := s.bind(q.Name, event); err != nil {
 			missing = append(missing, fmt.Errorf("gắn queue %s vào exchange %s: %w", q.Name, event, err))
 		}
 	}
-	if err := errors.Join(missing...); err != nil {
-		return nil, err
-	}
-	if err := s.ch.Qos(1, 0, false); err != nil {
-		return nil, fmt.Errorf("đặt prefetch: %w", s.cause(err))
-	}
-	deliveries, err := s.ch.Consume(q.Name, "", false, false, false, false, nil)
-	if err != nil {
-		return nil, fmt.Errorf("nhận từ queue %s: %w", q.Name, s.cause(err))
-	}
-	return deliveries, nil
+	return errors.Join(missing...)
 }
 
 // bind gắn queue vào exchange của event trên một channel riêng, vì broker đóng
@@ -134,20 +152,20 @@ func (s *session) bind(queue, event string) error {
 // deadLetterName trả tên chung của exchange và queue dead-letter của q.
 func deadLetterName(q Queue) string { return q.Name + ".dead-letter" }
 
-// declareDeadLetter khai exchange fanout và queue dead-letter của q. Phải qua
+// deadLetterSteps khai exchange fanout và queue dead-letter của q. Phải qua
 // exchange riêng vì user của service không được ghi vào exchange mặc định.
-func (s *session) declareDeadLetter(q Queue) error {
+func (s *session) deadLetterSteps(q Queue) []step {
 	name := deadLetterName(q)
-	if err := s.ch.ExchangeDeclare(name, amqp.ExchangeFanout, true, false, false, false, nil); err != nil {
-		return fmt.Errorf("khai exchange %s: %w", name, s.cause(err))
+	return []step{
+		{"khai exchange " + name, func() error {
+			return s.ch.ExchangeDeclare(name, amqp.ExchangeFanout, true, false, false, false, nil)
+		}},
+		{"khai queue " + name, func() error {
+			_, err := s.ch.QueueDeclare(name, true, false, false, false, nil)
+			return err
+		}},
+		{"gắn queue " + name, func() error { return s.ch.QueueBind(name, "", name, false, nil) }},
 	}
-	if _, err := s.ch.QueueDeclare(name, true, false, false, false, nil); err != nil {
-		return fmt.Errorf("khai queue %s: %w", name, s.cause(err))
-	}
-	if err := s.ch.QueueBind(name, "", name, false, nil); err != nil {
-		return fmt.Errorf("gắn queue %s: %w", name, s.cause(err))
-	}
-	return nil
 }
 
 // handle đưa d qua process rồi xác nhận; trả lỗi khi d chưa được xác nhận.
@@ -180,7 +198,7 @@ func (s *session) handle(ctx context.Context, q Queue, d amqp.Delivery, process 
 // trước khi gửi, vì broker vẫn xác nhận rồi bỏ message khi queue đã bị xóa. Type
 // giữ tên sự kiện, vốn chỉ có ở tên exchange gốc.
 func (s *session) deadLetter(q Queue, d amqp.Delivery) error {
-	if err := s.declareDeadLetter(q); err != nil {
+	if err := s.runSteps(s.deadLetterSteps(q)...); err != nil {
 		return err
 	}
 	confirm, err := s.ch.PublishWithDeferredConfirm(deadLetterName(q), "", false, false, amqp.Publishing{

@@ -419,21 +419,36 @@ func TestConsumeRedeliversAfterOtherError(t *testing.T) {
 	b.wantMessages(t, q.Name+".dead-letter")
 }
 
-// TestConsumeWaitsForMissingExchange cho exchange thiếu đứng trước exchange đã
-// có: sự kiện của exchange đã có không được mất trong lúc chờ.
+// TestConsumeWaitsForMissingExchange cho các exchange thiếu nằm hai bên exchange
+// đã có: sự kiện của exchange đã có không được mất trong lúc chờ, và mỗi lần thử
+// ghi một dòng Warn nêu đúng các exchange còn thiếu.
 func TestConsumeWaitsForMissingExchange(t *testing.T) {
 	b := newBroker(t)
-	missing, existing := b.exchange(t), b.events(t, 1)[0]
-	q := b.queue(t, missing, existing)
+	missing := []string{b.exchange(t), b.exchange(t)}
+	existing := b.events(t, 1)[0]
+	q := b.queue(t, missing[0], existing, missing[1])
 	captured := captureLogs(t)
 	c := startConsumer(t, b.url, q)
-	testwait.Until(t, testWait, "log exchange chưa tồn tại", func() bool {
-		return strings.Contains(captured.String(), "vào exchange "+missing)
-	})
-	early, late := message(existing, "Ánh"), message(missing, "Đức")
-	p := newPublisher(t, b.url, missing)
+	p := newPublisher(t, b.url)
+	for n := 1; n <= 2; n++ {
+		var lines []string
+		testwait.Until(t, testWait, "log của lần thử kế tiếp", func() bool {
+			lines = strings.Split(strings.TrimSpace(captured.String()), "\n")
+			return len(lines) >= n && lines[n-1] != ""
+		})
+		line := lines[n-1]
+		if !strings.Contains(line, "level=WARN") {
+			t.Errorf("log = %q, muốn mức Warn", line)
+		}
+		for _, event := range []string{missing[0], existing, missing[1]} {
+			if got := strings.Contains(line, "vào exchange "+event+":"); got == (event == existing) {
+				t.Errorf("log lần %d = %q, nêu %s: %v, muốn %v", n, line, event, got, !got)
+			}
+		}
+	}
+	early, late := message(existing, "Ánh"), message(missing[0], "Đức")
 	mustPublish(t, p, early)
-	mustDeclare(t, p)
+	mustDeclare(t, newPublisher(t, b.url, missing...))
 	c.next(t, early).reply <- nil // chỉ nhận khi đã gắn đủ exchange
 	mustPublish(t, p, late)
 	c.next(t, late).reply <- nil
