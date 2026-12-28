@@ -304,6 +304,6 @@ test("gửi trùng tạo nhân viên cùng khóa trả 409 giữ kết quả, m�
   expect(audits).toContainEqual({
     action: "staff_created",
     targetName: ANH_TRUNG.name,
-    after: [`Thêm${ROLE}: ${ANH_TRUNG.warehouse}`],
+    after: [`${ROLE}: ${ANH_TRUNG.warehouse}`],
   });
 });
