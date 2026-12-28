@@ -71,7 +71,7 @@ function defaultSleep(ms) {
 
 /**
  * waitReady hỏi chính dịch vụ bằng `docker exec` tới khi đạt hoặc quá hạn.
- * @param {{run: typeof run, sleep: (ms: number) => Promise<void>, now: () => number}} deps
+ * @param {{run: typeof run, sleep: (ms: number) => Promise<void>, now: () => number, isStopped?: () => boolean}} deps
  * @param {string} name tên container
  * @param {string[]} readyArgs lệnh hỏi sẵn sàng chạy trong container
  * @param {number} timeoutMs hạn chờ tối đa
@@ -80,9 +80,11 @@ function defaultSleep(ms) {
 async function waitReady(deps, name, readyArgs, timeoutMs) {
   const deadline = deps.now() + timeoutMs;
   for (;;) {
+    if (deps.isStopped?.()) return false;
     if ((await deps.run("docker", ["exec", name, ...readyArgs], {})) === 0) return true;
     if (deps.now() >= deadline) return false;
     await deps.sleep(POLL_MS);
+    if (deps.isStopped?.()) return false;
   }
 }
 
@@ -138,15 +140,7 @@ export async function ensureTestContainers(env, deps = {}) {
     }
     if (runCode !== 0) throw new Error(`không dựng được container ${spec.label} tạm ${name} (mã ${runCode})`);
     if (deps.isStopped?.()) throw new Error("đã dừng theo tín hiệu");
-    // Tín hiệu tới trong lúc chờ sẵn sàng: onSignal cũng chờ exec đang chạy qua inflight.
-    const readyPromise = waitReady({ run: runner, sleep, now }, name, spec.readyArgs, timeoutMs);
-    if (deps.inflight) deps.inflight.promise = readyPromise;
-    let ready;
-    try {
-      ready = await readyPromise;
-    } finally {
-      if (deps.inflight) deps.inflight.promise = null;
-    }
+    const ready = await waitReady({ run: runner, sleep, now, isStopped: deps.isStopped }, name, spec.readyArgs, timeoutMs);
     if (!ready) throw new Error(`container ${spec.label} tạm ${name} không sẵn sàng sau ${timeoutMs} ms`);
   }
   return { env: outEnv, containers, cleanup };
@@ -179,7 +173,7 @@ export async function withTestContainers(env, deps = {}, fn) {
       try {
         await inflight.promise;
       } catch {
-        // docker run/exec lỗi vẫn phải rm đúng tên đã ghi trước khi gọi run.
+        // docker run lỗi vẫn phải rm đúng tên đã ghi trước khi gọi run.
       }
     }
     await removeContainers(runner, containers);

@@ -318,6 +318,94 @@ test("SIGINT trong lúc docker run còn chạy: chờ run xong rồi rm đúng t
   assert.equal(signals.listenerCount("SIGTERM"), 0);
 });
 
+test("tín hiệu giữa vòng chờ sẵn sàng: rm mọi container rồi exit ngay, exec sau tín hiệu không quá một, đồng hồ chưa tới timeout", async () => {
+  const signals = new EventEmitter();
+  const { run: fakeRunFn, calls } = fakeRun({ execFailuresBeforeReady: 1_000_000 });
+  const order = [];
+  let execAfterSignal = 0;
+  let signaled = false;
+  const run = async (cmd, args = [], opts = {}) => {
+    if (cmd === "docker" && args[0] === "exec" && signaled) execAfterSignal++;
+    const code = await fakeRunFn(cmd, args, opts);
+    if (cmd === "docker" && args[0] === "rm") order.push(`rm:${args.at(-1)}`);
+    return code;
+  };
+  let exited = null;
+  let fnCalls = 0;
+  const clock = fakeClock(100);
+  const promise = withTestContainers(
+    ENV_EMPTY,
+    {
+      run, freePort: portsOf([55101, 55102]), readyTimeoutMs: 60_000, signals,
+      exit: (code) => { exited = code; order.push(`exit:${code}`); },
+      ...clock,
+      // Nhường macrotask để test phát tín hiệu được giữa vòng chờ (sleep giả mặc định chỉ là microtask).
+      sleep: () => new Promise((r) => setImmediate(r)),
+    },
+    async () => { fnCalls++; return 0; },
+  );
+  // Chờ tới khi đang trong vòng exec (ít nhất 2 lần exec hỏng) rồi phát tín hiệu.
+  for (let i = 0; i < 100 && calls.filter((c) => c.args[0] === "exec").length < 2; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(calls.filter((c) => c.args[0] === "exec").length >= 2, "phải đang ở vòng chờ sẵn sàng");
+  signaled = true;
+  signals.emit("SIGINT");
+  for (let i = 0; i < 50 && exited === null; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(exited, 1);
+  const code = await promise;
+  assert.equal(code, 1);
+  assert.equal(fnCalls, 0);
+  // Mọi container đã dựng đều bị rm trước exit, không chờ tới timeoutMs.
+  const exitAt = order.indexOf("exit:1");
+  assert.ok(exitAt >= 1 && order.slice(0, exitAt).every((e) => e.startsWith("rm:")), JSON.stringify(order));
+  assert.ok(order.includes("rm:minibox-test-rabbitmq-55101"), JSON.stringify(order));
+  assert.ok(execAfterSignal <= 1, `exec sau tín hiệu = ${execAfterSignal}`);
+  assert.ok(clock.elapsed() < 60_000, `đồng hồ giả đã tới ${clock.elapsed()} ms`);
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+});
+
+test("tín hiệu lúc một exec dở bị chặn: rm/exit ngay không chờ exec đó (inflight chỉ giữ docker run)", async () => {
+  const signals = new EventEmitter();
+  const fake = fakeRun({});
+  const { calls } = fake;
+  const order = [];
+  let releaseExec;
+  const execGate = new Promise((resolve) => (releaseExec = resolve));
+  let execSeen = 0;
+  const run = async (cmd, args = [], opts = {}) => {
+    if (cmd === "docker" && args[0] === "exec") {
+      calls.push({ cmd, args: [...args] });
+      execSeen++;
+      await execGate;
+      return 1;
+    }
+    const code = await fake.run(cmd, args, opts);
+    if (cmd === "docker" && args[0] === "rm") order.push(`rm:${args.at(-1)}`);
+    return code;
+  };
+  let exited = null;
+  const promise = withTestContainers(
+    { TEST_RABBITMQ_URL: "amqp://guest:guest@localhost:5672/" },
+    {
+      run, freePort: portsOf([55102]), signals,
+      exit: (code) => { exited = code; order.push(`exit:${code}`); },
+      ...fakeClock(),
+    },
+    async () => 0,
+  );
+  for (let i = 0; i < 50 && execSeen < 1; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(execSeen, 1, "phải đang ở exec dở");
+  signals.emit("SIGINT");
+  // Chưa thả execGate: onSignal phải rm/exit ngay, không chờ exec dở.
+  for (let i = 0; i < 50 && exited === null; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(exited, 1, JSON.stringify(order));
+  assert.ok(order.indexOf("rm:minibox-test-postgres-55102") < order.indexOf("exit:1"), JSON.stringify(order));
+  releaseExec();
+  const code = await promise;
+  assert.equal(code, 1);
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+});
+
 test("tín hiệu đến khi exec sẵn sàng cuối đang chạy và thành công: fn không được gọi", async () => {
   const signals = new EventEmitter();
   const fake = fakeRun({});
@@ -357,7 +445,7 @@ test("tín hiệu đến khi exec sẵn sàng cuối đang chạy và thành cô
   assert.equal(code, 1);
   assert.equal(fnCalls, 0);
   assert.equal(exited, 1);
-  assert.ok(order.indexOf("exec-done") < order.indexOf("rm:minibox-test-postgres-55102"), JSON.stringify(order));
+  // onSignal không chờ waitReady: rm/exit ngay cả khi exec giả còn bị chặn; exec dở tự lỗi khi container bị xóa.
   assert.ok(order.indexOf("rm:minibox-test-postgres-55102") < order.indexOf("exit:1"), JSON.stringify(order));
   assert.equal(signals.listenerCount("SIGINT"), 0);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
