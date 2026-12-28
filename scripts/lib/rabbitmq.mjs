@@ -45,16 +45,18 @@ async function readSecretPassword(dir, name) {
 
 /**
  * rabbitmqExec chạy `docker exec -i <container> rabbitmqctl ...`, đưa input
- * qua stdin và trả mã thoát (1 khi không khởi động được).
+ * qua stdin và trả mã thoát (1 khi không khởi động được). `command` cho phép
+ * test thay bằng một lệnh giả ghi lại argv và stdin.
+ * @param {string} command
  * @param {string[]} args
  * @param {string} [input]
  * @returns {Promise<number>}
  */
-function rabbitmqExec(args, input) {
+function rabbitmqExec(command, args, input) {
   return new Promise((resolve) => {
-    const child = spawn("docker", args, { stdio: ["pipe", "inherit", "inherit"], shell: false });
+    const child = spawn(command, args, { stdio: ["pipe", "inherit", "inherit"], shell: false });
     child.on("error", (e) => {
-      console.error(`không chạy được docker: ${e.message}`);
+      console.error(`không chạy được ${command}: ${e.message}`);
       resolve(1);
     });
     child.on("close", (code) => resolve(code ?? 1));
@@ -64,15 +66,15 @@ function rabbitmqExec(args, input) {
 }
 
 /**
- * step chạy một bước rabbitmqctl; bước lỗi thì ném lỗi nêu tên bước và user,
- * không kèm mật khẩu. Bước `add_user` trả 65 hay 67 (user đã có) và bước
- * `delete_user` trả 67 (user không tồn tại) được coi là đạt.
+ * step chạy một bước rabbitmqctl và trả mã thoát; bước lỗi thì ném lỗi nêu
+ * tên bước và user, không kèm mật khẩu. `change_password` trả 67 (user chưa
+ * có) được trả về cho caller xử lý; mọi mã khác 0 còn lại là lỗi.
  * @param {(args: string[], input?: string) => Promise<number>} exec
  * @param {string} container
  * @param {string} user
  * @param {string[]} args
  * @param {string} [input]
- * @returns {Promise<void>}
+ * @returns {Promise<number>}
  */
 async function step(exec, container, user, args, input) {
   const command = args[0];
@@ -82,15 +84,15 @@ async function step(exec, container, user, args, input) {
   } catch {
     throw new Error(`bước ${command} cho user ${user} thất bại`);
   }
-  if (code === 0) return;
-  if (command === "add_user" && (code === 65 || code === 67)) return;
-  if (command === "delete_user" && code === 67) return;
+  if (code === 0) return 0;
+  if (command === "change_password" && code === 67) return 67;
   throw new Error(`bước ${command} cho user ${user} thất bại (mã ${code})`);
 }
 
 /**
- * ensureUser dựng một user: tạo khi chưa có, luôn đặt lại mật khẩu qua stdin,
- * đặt tag và quyền trên vhost `/`. Chạy lại không đổi kết quả.
+ * ensureUser dựng một user: thử `change_password` qua stdin trước; user còn
+ * thiếu (mã 67) thì `add_user` với cùng stdin. Sau đó đặt tag và quyền trên
+ * vhost `/`. Chạy lại không đổi kết quả.
  * @param {(args: string[], input?: string) => Promise<number>} exec
  * @param {string} container
  * @param {string} user
@@ -101,8 +103,9 @@ async function step(exec, container, user, args, input) {
  */
 async function ensureUser(exec, container, user, password, perms, tags) {
   const input = `${password}\n`;
-  await step(exec, container, user, ["add_user", user], input);
-  await step(exec, container, user, ["change_password", user], input);
+  if ((await step(exec, container, user, ["change_password", user], input)) === 67) {
+    await step(exec, container, user, ["add_user", user], input);
+  }
   await step(exec, container, user, ["set_user_tags", user, ...tags]);
   await step(exec, container, user, [
     "set_permissions",
@@ -128,7 +131,7 @@ async function ensureUser(exec, container, user, password, perms, tags) {
  * @param {(args: string[], input?: string) => Promise<number>} [exec]
  * @returns {Promise<void>}
  */
-export async function provisionRabbitmq(container, secretsDir, exec = rabbitmqExec) {
+export async function provisionRabbitmq(container, secretsDir, exec = (args, input) => rabbitmqExec("docker", args, input)) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(container)) throw new Error(`tên container không hợp lệ: "${container}"`);
   const adminPassword = await readSecretPassword(secretsDir, "admin");
   const servicePasswords = [];
@@ -136,7 +139,6 @@ export async function provisionRabbitmq(container, secretsDir, exec = rabbitmqEx
     servicePasswords.push([svc, await readSecretPassword(secretsDir, svc)]);
   }
 
-  await step(exec, container, ADMIN_USER, ["list_users"]);
   await ensureUser(exec, container, ADMIN_USER, adminPassword, { configure: ".*", write: ".*", read: ".*" }, ["administrator"]);
   for (const [svc, password] of servicePasswords) {
     await ensureUser(exec, container, svc, password, rabbitmqPermissions(svc), []);
