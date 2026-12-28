@@ -106,7 +106,6 @@ func (p *Publisher) do(ctx context.Context, op func(*session) error) error {
 	if err == nil {
 		return nil
 	}
-	err = s.cause(err)
 	if errors.Is(err, errNacked) {
 		return err
 	}
@@ -192,7 +191,7 @@ func (s *session) declare(event string) error {
 		return nil
 	}
 	if err := s.ch.ExchangeDeclare(event, amqp.ExchangeFanout, true, false, false, false, nil); err != nil {
-		return err
+		return fmt.Errorf("khai exchange %s: %w", event, s.cause(err))
 	}
 	s.declared[event] = true
 	return nil
@@ -212,13 +211,14 @@ func (s *session) publish(m outbox.Message) error {
 		return err
 	}
 	if !confirm.Wait() {
-		return errNacked
+		return s.cause(errNacked)
 	}
 	return nil
 }
 
-// cause trả lý do channel bị đóng, hoặc err khi channel còn mở. amqp091 báo
-// message đang chờ là nack khi channel đóng, nên phải phân biệt ở đây.
+// cause trả lý do channel bị đóng, hoặc err khi không có lý do; mỗi lý do chỉ
+// đọc được một lần. amqp091 báo message đang chờ là nack khi channel đóng, nên
+// phải phân biệt ở đây.
 func (s *session) cause(err error) error {
 	select {
 	case closed := <-s.closed:

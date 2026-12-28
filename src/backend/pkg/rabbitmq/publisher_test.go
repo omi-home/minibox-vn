@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -495,6 +496,28 @@ func TestPublishKeepsConnectionAfterItsContextEnds(t *testing.T) {
 	}
 }
 
+func TestIsRejection(t *testing.T) {
+	refused := &amqp.Error{Code: amqp.PreconditionFailed, Server: true, Recover: true}
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"broker từ chối một lệnh", refused, true},
+		{"lỗi từ chối được bọc", fmt.Errorf("khai exchange: %w", refused), true},
+		{"broker khởi động lại", &amqp.Error{Code: amqp.ConnectionForced, Server: true}, false},
+		{"lỗi do thư viện tự tạo", &amqp.Error{Code: amqp.PreconditionFailed, Recover: true}, false},
+		{"channel đã đóng", amqp.ErrClosed, false},
+		{"không phải lỗi AMQP", io.EOF, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := isRejection(c.err); got != c.want {
+				t.Errorf("isRejection(%v) = %v, muốn %v", c.err, got, c.want)
+			}
+		})
+	}
+}
+
 func TestPublishRejectedByMismatchedExchange(t *testing.T) {
 	b := newBroker(t)
 	bad, good := b.exchange(t), b.exchange(t)
@@ -504,7 +527,11 @@ func TestPublishRejectedByMismatchedExchange(t *testing.T) {
 	mustDeclare(t, p)
 	goodQueue := b.bind(t, good, nil)
 
-	wantRejected(t, p.Publish(testContext(t), message(bad, "Ánh")), amqp.PreconditionFailed)
+	err := p.Publish(testContext(t), message(bad, "Ánh"))
+	wantRejected(t, err, amqp.PreconditionFailed)
+	if err != nil && !strings.Contains(err.Error(), "khai exchange "+bad) {
+		t.Errorf("err = %v, muốn nêu bước khai exchange", err)
+	}
 	m := message(good, "Đức")
 	mustPublish(t, p, m)
 	b.wantMessages(t, badQueue)
