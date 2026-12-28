@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,6 +16,9 @@ import (
 	"minibox/pkg/idempotency"
 	"minibox/templates/service/internal/api/gen"
 )
+
+// errNoUser báo route chống trùng chạy mà ctx không có người dùng: lỗi lập trình, thành 500.
+var errNoUser = errors.New("idempotent chạy ngoài guard: ctx không có người dùng")
 
 // idempotent chạy các route khai onceStatus đúng một lần cho mỗi khóa của người
 // gọi; lần gửi trùng nhận lại mã và nội dung của lần đầu. Middleware này phải
@@ -63,8 +67,12 @@ func onceRequest(ctx context.Context, r *http.Request, operationID string, reque
 	if err != nil {
 		return idempotency.Request{}, fmt.Errorf("băm yêu cầu %s: %w", operationID, err)
 	}
-	// guard đã đặt người dùng vào ctx.
-	user, _ := currentuser.From(ctx)
+	// idempotency_key của service này không có khóa ngoại tới tài khoản để chặn id
+	// rỗng, nên thiếu người dùng phải dừng ở đây, trước khi chạm tới store.
+	user, ok := currentuser.From(ctx)
+	if !ok {
+		return idempotency.Request{}, errNoUser
+	}
 	return idempotency.Request{
 		AccountID: user.ID,
 		Key:       key,

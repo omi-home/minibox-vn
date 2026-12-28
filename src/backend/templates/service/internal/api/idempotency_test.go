@@ -104,29 +104,35 @@ func TestIdempotentKeysByOperation(t *testing.T) {
 }
 
 // TestIdempotentRejectsBadRequest kiểm yêu cầu không nhận dạng được bị chặn
-// trước khi mở transaction (store nil) và trước handler.
+// trước handler và không để lại dòng khóa nào.
 func TestIdempotentRejectsBadRequest(t *testing.T) {
 	setRoute(t, "TestOnce", access{onceStatus: http.StatusOK})
+	e := setup(t)
+	signedIn := currentuser.With(context.Background(), currentuser.User{ID: uuid.NewV7()})
 	var unsupported *json.UnsupportedTypeError
 	for _, c := range []struct {
-		name, key string
-		request   any
-		match     func(error) bool
+		name    string
+		ctx     context.Context
+		key     string
+		request any
+		match   func(error) bool
 	}{
-		{"khóa hỏng", "abc", "Ánh", func(err error) bool { return errors.Is(err, errInvalidRequest) }},
-		{"nội dung không băm được", uuid.New().String(), make(chan int), func(err error) bool { return errors.As(err, &unsupported) }},
+		{"khóa hỏng", signedIn, "abc", "Ánh", func(err error) bool { return errors.Is(err, errInvalidRequest) }},
+		{"nội dung không băm được", signedIn, uuid.New().String(), make(chan int), func(err error) bool { return errors.As(err, &unsupported) }},
+		{"không có người dùng", context.Background(), uuid.New().String(), "Ánh", func(err error) bool { return errors.Is(err, errNoUser) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			next := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				t.Error("handler vẫn chạy")
-				return nil, nil
+				return "kết quả", nil
 			}
-			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(c.ctx)
 			r.Header.Set("Idempotency-Key", c.key)
-			resp, err := idempotent(nil)(next, "TestOnce")(r.Context(), httptest.NewRecorder(), r, c.request)
+			resp, err := idempotent(idempotency.New(uow.New(e.pool)))(next, "TestOnce")(r.Context(), httptest.NewRecorder(), r, c.request)
 			if resp != nil || !c.match(err) {
 				t.Errorf("resp = %v, err = %v", resp, err)
 			}
+			e.wantCounts(t, counts{})
 		})
 	}
 }
