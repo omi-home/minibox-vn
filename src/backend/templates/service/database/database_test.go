@@ -24,11 +24,9 @@ func TestStateMatchesMigrations(t *testing.T) {
 	pgtest.AssertState(t, "sample", os.DirFS("."))
 }
 
-// migratedDB tạo một database mới với cả schema sample và schema identity đã
-// áp hết migration, rồi trả kết nối app của sample và kết nối admin (superuser)
-// để đọc information_schema của schema identity, vì sample_app không thấy bảng
-// của schema khác.
-func migratedDB(t *testing.T) (*pgtest.DB, *pgx.Conn, *pgx.Conn) {
+// migratedDB tạo một database mới đã áp hết migration của sample và trả kết
+// nối app của sample cùng database của test.
+func migratedDB(t *testing.T) (*pgtest.DB, *pgx.Conn) {
 	t.Helper()
 	ctx := context.Background()
 	db := pgtest.New(t, "sample")
@@ -40,27 +38,13 @@ func migratedDB(t *testing.T) (*pgtest.DB, *pgx.Conn, *pgx.Conn) {
 	if _, err := migrate.Run(ctx, db.MigratorURL("sample"), "sample", sampleScripts); err != nil {
 		t.Fatalf("migrate sample: %v", err)
 	}
-	identityScripts, err := fs.Sub(identdb.Scripts, "scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// sample_app không thấy bảng của schema khác nên thông tin cột của identity
-	// đọc qua kết nối admin bên dưới.
-	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", identityScripts); err != nil {
-		t.Fatalf("migrate identity: %v", err)
-	}
-	admin, err := pgx.Connect(ctx, db.AdminURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close(ctx) })
 
 	conn, err := pgx.Connect(ctx, db.AppURL("sample"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close(ctx) })
-	return db, conn, admin
+	return db, conn
 }
 
 // requireSQLState kiểm err mang đúng SQLSTATE code.
@@ -75,9 +59,52 @@ func requireSQLState(t *testing.T, err error, code string) {
 	}
 }
 
+// columnInfo là một cột trong information_schema.columns: tên cột, udt_name
+// (kiểu nội bộ, phân biệt text[] với integer[]) và is_nullable.
+type columnInfo struct {
+	name, udtName, nullable string
+}
+
+// tableColumns đọc cột của một bảng theo thứ tự khai báo qua information_schema.
+func tableColumns(t *testing.T, conn *pgx.Conn, schema, table string) []columnInfo {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := conn.Query(ctx, `SELECT column_name::text, udt_name::text, is_nullable::text
+		FROM information_schema.columns
+		WHERE table_schema = $1 AND table_name = $2
+		ORDER BY ordinal_position`, schema, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []columnInfo
+	for rows.Next() {
+		var c columnInfo
+		if err := rows.Scan(&c.name, &c.udtName, &c.nullable); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// rowCount đếm số dòng trong một bảng thuộc schema sample.
+func rowCount(t *testing.T, conn *pgx.Conn, table string) int64 {
+	t.Helper()
+	var n int64
+	if err := conn.QueryRow(context.Background(),
+		`SELECT count(*) FROM sample.`+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestAuditLogAppendOnly(t *testing.T) {
 	ctx := context.Background()
-	_, conn, _ := migratedDB(t)
+	_, conn := migratedDB(t)
 
 	var auditID string
 	err := conn.QueryRow(ctx, `INSERT INTO sample.audit_log
@@ -120,7 +147,7 @@ func TestAuditLogAppendOnly(t *testing.T) {
 
 func TestSampleItemNameCheck(t *testing.T) {
 	ctx := context.Background()
-	_, conn, _ := migratedDB(t)
+	_, conn := migratedDB(t)
 
 	const insert = `INSERT INTO sample.sample_item
 		(id, name, version, created_at, updated_at)
@@ -129,16 +156,16 @@ func TestSampleItemNameCheck(t *testing.T) {
 	cases := []struct {
 		name string
 		ok   bool
+		val  string
 	}{
-		{"tên hợp lệ có dấu", true},
-		{"một ký tự", true},
-		{"đúng 100 ký tự", true},
-		{"tên rỗng", false},
-		{"tên 101 ký tự", false},
+		{"tên hợp lệ có dấu", true, "Hộp Ánh"},
+		{"một ký tự", true, "Đ"},
+		{"đúng 100 ký tự", true, repeat(100)},
+		{"tên rỗng", false, ""},
+		{"tên 101 ký tự", false, repeat(101)},
 	}
-	names := []string{"Hộp Ánh", "Đ", repeat(100), "", repeat(101)}
-	for i, c := range cases {
-		_, err := conn.Exec(ctx, insert, names[i])
+	for _, c := range cases {
+		_, err := conn.Exec(ctx, insert, c.val)
 		if c.ok && err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -147,48 +174,127 @@ func TestSampleItemNameCheck(t *testing.T) {
 		}
 	}
 
-	var count int64
-	err := conn.QueryRow(ctx, `SELECT count(*) FROM sample.sample_item`).Scan(&count)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count != 3 {
+	if count := rowCount(t, conn, "sample_item"); count != 3 {
 		t.Errorf("số dòng sau các lần bị từ chối = %d, muốn 3", count)
+	}
+}
+
+func TestKnownAccountKindCheck(t *testing.T) {
+	ctx := context.Background()
+	_, conn := migratedDB(t)
+	now := time.Now()
+
+	if _, err := conn.Exec(ctx, `INSERT INTO sample.known_account
+		(id, kind, registered_at, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', $1, $1, $1)`, now); err != nil {
+		t.Fatalf("ghi known_account hợp lệ: %v", err)
+	}
+
+	_, err := conn.Exec(ctx, `INSERT INTO sample.known_account
+		(id, kind, registered_at, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'admin', $1, $1, $1)`, now)
+	requireSQLState(t, err, "23514")
+
+	if count := rowCount(t, conn, "known_account"); count != 1 {
+		t.Errorf("số dòng known_account sau khi bị từ chối = %d, muốn 1 (chỉ dòng hợp lệ)", count)
+	}
+}
+
+func TestOutboxAttemptCountCheck(t *testing.T) {
+	ctx := context.Background()
+	_, conn := migratedDB(t)
+	now := time.Now()
+	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	const insert = `INSERT INTO sample.outbox
+		(id, event_name, body, traceparent, attempt_count, next_attempt_at, sent_at, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'sample.SampleItemCreated.v1', '{}'::jsonb, $1, $2, $3, NULL, $3, $3)`
+	if _, err := conn.Exec(ctx, insert, traceparent, 0, now); err != nil {
+		t.Fatalf("ghi outbox hợp lệ: %v", err)
+	}
+
+	_, err := conn.Exec(ctx, insert, traceparent, -1, now)
+	requireSQLState(t, err, "23514")
+
+	if count := rowCount(t, conn, "outbox"); count != 1 {
+		t.Errorf("số dòng outbox sau khi bị từ chối = %d, muốn 1 (chỉ dòng hợp lệ)", count)
+	}
+}
+
+func TestIdempotencyKeyUniqueAccountRequest(t *testing.T) {
+	ctx := context.Background()
+	_, conn := migratedDB(t)
+	now := time.Now()
+
+	const insert = `INSERT INTO sample.idempotency_key
+		(id, account_id, request_key, request_hash, response_body, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, NULL, $4, $4)`
+	const (
+		accountID  = "00000000-0000-0000-0000-0000000000aa"
+		otherID    = "00000000-0000-0000-0000-0000000000ab"
+		requestKey = "00000000-0000-0000-0000-0000000000bb"
+	)
+	if _, err := conn.Exec(ctx, insert, accountID, requestKey, []byte{1}, now); err != nil {
+		t.Fatalf("ghi khóa đầu tiên: %v", err)
+	}
+	// Cùng request_key ở tài khoản khác được phép (khóa tính riêng theo tài khoản).
+	if _, err := conn.Exec(ctx, insert, otherID, requestKey, []byte{1}, now); err != nil {
+		t.Fatalf("cùng request_key ở tài khoản khác: %v", err)
+	}
+
+	_, err := conn.Exec(ctx, insert, accountID, requestKey, []byte{2}, now)
+	requireSQLState(t, err, "23505")
+
+	if count := rowCount(t, conn, "idempotency_key"); count != 2 {
+		t.Errorf("số dòng idempotency_key sau khi bị từ chối = %d, muốn 2 (chỉ hai dòng hợp lệ)", count)
+	}
+}
+
+func TestInboxRejectsDuplicateID(t *testing.T) {
+	ctx := context.Background()
+	_, conn := migratedDB(t)
+	now := time.Now()
+	messageID := "00000000-0000-0000-0000-0000000000cc"
+
+	const insert = `INSERT INTO sample.inbox
+		(id, event_name, created_at, updated_at) VALUES ($1, 'identity.AccountRegistered.v1', $2, $2)`
+	if _, err := conn.Exec(ctx, insert, messageID, now); err != nil {
+		t.Fatalf("ghi inbox đầu tiên: %v", err)
+	}
+
+	_, err := conn.Exec(ctx, insert, messageID, now)
+	if err == nil {
+		t.Fatal("trùng id inbox phải bị từ chối (khóa chính)")
+	}
+	requireSQLState(t, err, "23505")
+
+	if count := rowCount(t, conn, "inbox"); count != 1 {
+		t.Errorf("số dòng inbox sau khi bị từ chối = %d, muốn 1 (chỉ dòng hợp lệ)", count)
 	}
 }
 
 func TestColumnsMatchIdentity(t *testing.T) {
 	ctx := context.Background()
-	_, conn, admin := migratedDB(t)
+	db, conn := migratedDB(t)
 
-	type colKey struct{ name, typ string }
-	columns := func(c *pgx.Conn, schema, table string) []colKey {
-		t.Helper()
-		rows, err := c.Query(ctx, `SELECT column_name::text, data_type::text
-			FROM information_schema.columns
-			WHERE table_schema = $1 AND table_name = $2
-			ORDER BY ordinal_position`, schema, table)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var out []colKey
-		for rows.Next() {
-			var c colKey
-			if err := rows.Scan(&c.name, &c.typ); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, c)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		return out
+	// sample_app không thấy bảng của schema khác nên thông tin cột của identity
+	// đọc qua kết nối admin; migration identity chỉ áp trong test này.
+	identityScripts, err := fs.Sub(identdb.Scripts, "scripts")
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := migrate.Run(ctx, db.MigratorURL("identity"), "identity", identityScripts); err != nil {
+		t.Fatalf("migrate identity: %v", err)
+	}
+	admin, err := pgx.Connect(ctx, db.AdminURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
 
 	for _, table := range []string{"audit_log", "idempotency_key", "outbox"} {
-		sampleCols := columns(conn, "sample", table)
-		identityCols := columns(admin, "identity", table)
+		sampleCols := tableColumns(t, conn, "sample", table)
+		identityCols := tableColumns(t, admin, "identity", table)
 		if !slices.Equal(sampleCols, identityCols) {
 			t.Errorf("cột của %s lệch giữa sample và identity:\n sample:   %v\n identity: %v",
 				table, sampleCols, identityCols)
@@ -198,87 +304,55 @@ func TestColumnsMatchIdentity(t *testing.T) {
 
 func TestSampleItemAndKnownAccountColumns(t *testing.T) {
 	ctx := context.Background()
-	_, conn, _ := migratedDB(t)
+	_, conn := migratedDB(t)
 
-	type col struct {
-		name, typ string
-		nullable  string
-	}
-	query := func(schema, table string) []col {
-		t.Helper()
-		rows, err := conn.Query(ctx, `SELECT column_name::text, data_type::text, is_nullable::text
-			FROM information_schema.columns
-			WHERE table_schema = $1 AND table_name = $2
-			ORDER BY ordinal_position`, schema, table)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var out []col
-		for rows.Next() {
-			var c col
-			if err := rows.Scan(&c.name, &c.typ, &c.nullable); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, c)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-
-	wantSampleItem := []col{
+	wantSampleItem := []columnInfo{
 		{"id", "uuid", "NO"},
 		{"name", "text", "NO"},
-		{"version", "integer", "NO"},
-		{"created_at", "timestamp with time zone", "NO"},
-		{"updated_at", "timestamp with time zone", "NO"},
+		{"version", "int4", "NO"},
+		{"created_at", "timestamptz", "NO"},
+		{"updated_at", "timestamptz", "NO"},
 	}
-	if got := query("sample", "sample_item"); !slices.Equal(got, wantSampleItem) {
+	if got := tableColumns(t, conn, "sample", "sample_item"); !slices.Equal(got, wantSampleItem) {
 		t.Errorf("cột sample_item = %v, muốn %v", got, wantSampleItem)
 	}
 
-	wantInbox := []col{
+	wantInbox := []columnInfo{
 		{"id", "uuid", "NO"},
 		{"event_name", "text", "NO"},
-		{"created_at", "timestamp with time zone", "NO"},
-		{"updated_at", "timestamp with time zone", "NO"},
+		{"created_at", "timestamptz", "NO"},
+		{"updated_at", "timestamptz", "NO"},
 	}
-	if got := query("sample", "inbox"); !slices.Equal(got, wantInbox) {
+	if got := tableColumns(t, conn, "sample", "inbox"); !slices.Equal(got, wantInbox) {
 		t.Errorf("cột inbox = %v, muốn %v", got, wantInbox)
 	}
 
-	wantKnown := []col{
+	wantKnown := []columnInfo{
 		{"id", "uuid", "NO"},
 		{"kind", "text", "NO"},
-		{"registered_at", "timestamp with time zone", "NO"},
-		{"created_at", "timestamp with time zone", "NO"},
-		{"updated_at", "timestamp with time zone", "NO"},
+		{"registered_at", "timestamptz", "NO"},
+		{"created_at", "timestamptz", "NO"},
+		{"updated_at", "timestamptz", "NO"},
 	}
-	if got := query("sample", "known_account"); !slices.Equal(got, wantKnown) {
+	if got := tableColumns(t, conn, "sample", "known_account"); !slices.Equal(got, wantKnown) {
 		t.Errorf("cột known_account = %v, muốn %v", got, wantKnown)
 	}
 
-	tests := []struct{ name, sql, want string }{
-		{"index inbox created_at", `SELECT indexdef FROM pg_indexes
-			WHERE schemaname = 'sample' AND indexname = 'ix_inbox_created_at'`,
-			"CREATE INDEX ix_inbox_created_at ON sample.inbox USING btree (created_at)"},
+	// Index trên created_at của inbox dùng để dọn dòng quá hạn.
+	var def string
+	err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes
+		WHERE schemaname = 'sample' AND indexname = 'ix_inbox_created_at'`).Scan(&def)
+	if err != nil {
+		t.Fatalf("index ix_inbox_created_at: %v", err)
 	}
-	for _, tc := range tests {
-		var def string
-		if err := conn.QueryRow(ctx, tc.sql).Scan(&def); err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if def != tc.want {
-			t.Errorf("%s = %q, muốn %q", tc.name, def, tc.want)
-		}
+	if want := "CREATE INDEX ix_inbox_created_at ON sample.inbox USING btree (created_at)"; def != want {
+		t.Errorf("ix_inbox_created_at = %q, muốn %q", def, want)
 	}
 
 	// sample_app ghi, sửa, xóa được sample_item, inbox, known_account, outbox,
 	// idempotency_key; idempotency_key không có khóa ngoại tới account lạ.
 	var itemID string
-	err := conn.QueryRow(ctx, `INSERT INTO sample.sample_item
+	err = conn.QueryRow(ctx, `INSERT INTO sample.sample_item
 		(id, name, version, created_at, updated_at)
 		VALUES (gen_random_uuid(), $1, 1, now(), now()) RETURNING id::text`, "Đức").Scan(&itemID)
 	if err != nil {
@@ -299,13 +373,6 @@ func TestSampleItemAndKnownAccountColumns(t *testing.T) {
 		(id, event_name, created_at, updated_at) VALUES ($1, 'identity.AccountRegistered.v1', $2, $2)`,
 		messageID, now); err != nil {
 		t.Fatalf("ghi inbox: %v", err)
-	}
-	if _, err := conn.Exec(ctx, `INSERT INTO sample.inbox
-		(id, event_name, created_at, updated_at) VALUES ($1, 'identity.AccountRegistered.v1', $2, $2)`,
-		messageID, now); err == nil {
-		t.Error("trùng id inbox phải bị từ chối (khóa chính)")
-	} else {
-		requireSQLState(t, err, "23505")
 	}
 	tag, err = conn.Exec(ctx, `DELETE FROM sample.inbox WHERE id = $1`, messageID)
 	if err != nil || tag.RowsAffected() != 1 {
