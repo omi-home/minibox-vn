@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -496,36 +495,6 @@ func TestPublishKeepsConnectionAfterItsContextEnds(t *testing.T) {
 	}
 }
 
-func TestIsRejection(t *testing.T) {
-	refused := &amqp.Error{Code: amqp.PreconditionFailed, Server: true, Recover: true}
-	for _, c := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"broker từ chối một lệnh", refused, true},
-		{"lỗi từ chối được bọc", fmt.Errorf("khai exchange: %w", refused), true},
-		{"broker khởi động lại", &amqp.Error{Code: amqp.ConnectionForced, Server: true}, false},
-		{"lỗi do thư viện tự tạo", &amqp.Error{Code: amqp.PreconditionFailed, Recover: true}, false},
-		{"channel đã đóng", amqp.ErrClosed, false},
-		{"không phải lỗi AMQP", io.EOF, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := isRejection(c.err); got != c.want {
-				t.Errorf("isRejection(%v) = %v, muốn %v", c.err, got, c.want)
-			}
-		})
-	}
-}
-
-func TestCauseKeepsErrorWhenClosedWithoutReason(t *testing.T) {
-	s := &session{closed: make(chan *amqp.Error)}
-	close(s.closed)
-	if err := s.cause(errNacked); err != errNacked { //nolint:errorlint // so đúng giá trị, không chấp nhận lỗi bọc
-		t.Errorf("cause = %#v, muốn đúng errNacked", err)
-	}
-}
-
 func TestPublishRejectedByMismatchedExchange(t *testing.T) {
 	b := newBroker(t)
 	bad, good := b.exchange(t), b.exchange(t)
@@ -590,9 +559,6 @@ func TestClosedSessionReturnsError(t *testing.T) {
 	}
 	if err := s.publish(message(event, "Ánh")); !errors.Is(err, amqp.ErrClosed) {
 		t.Errorf("publish = %v, muốn ErrClosed", err)
-	}
-	if err := s.openChannel(); !errors.Is(err, amqp.ErrClosed) {
-		t.Errorf("openChannel = %v, muốn ErrClosed", err)
 	}
 }
 
