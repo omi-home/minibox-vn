@@ -256,6 +256,7 @@ func TestIdempotencyChecksAccessBeforeReplay(t *testing.T) {
 		code   string
 	}{
 		{"mất quyền", func(t *testing.T, e *env, refresh string) string {
+			t.Helper()
 			e.replaceOwnerAssignments(t, domain.Assignment{RoleCode: "warehouse", Warehouses: []string{"kho-hn"}})
 			r := e.post(t, "/auth/refresh", map[string]string{"refreshToken": refresh})
 			if r.status != http.StatusOK {
@@ -264,6 +265,7 @@ func TestIdempotencyChecksAccessBeforeReplay(t *testing.T) {
 			return r.json(t)["accessToken"].(string)
 		}, http.StatusForbidden, "forbidden"},
 		{"quá hạn step-up", func(t *testing.T, e *env, refresh string) string {
+			t.Helper()
 			return e.staleAuthToken(t, refresh)
 		}, http.StatusUnauthorized, "step_up_required"},
 	} {
