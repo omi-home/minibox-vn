@@ -769,20 +769,15 @@ func (e *env) seedActiveStaffWithSession(t *testing.T) (uuid.UUID, string) {
 		id, "duc@minibox.vn", "Đức", hash, now); err != nil {
 		t.Fatalf("tạo nhân viên Đức: %v", err)
 	}
-	plain, tokenHash := domain.NewSecret()
-	session := domain.NewSession(uuid.NewV7(), id, now)
 	if err := uow.New(e.pool).Do(ctx, func(ctx context.Context) error {
-		if err := store.NewSessionRepo(e.pool).Add(ctx, session, tokenHash); err != nil {
-			return err
-		}
 		return store.NewAssignmentRepo().Replace(ctx, id, []domain.Assignment{
 			{RoleCode: "warehouse", Warehouses: []string{"kho-hn", "kho-hcm"}},
 			{RoleCode: "technical", Farms: []string{"farm-01"}},
 		}, now)
 	}); err != nil {
-		t.Fatalf("tạo phiên và phân công Đức: %v", err)
+		t.Fatalf("tạo phân công Đức: %v", err)
 	}
-	return id, plain
+	return id, e.seedSession(t, id)
 }
 
 // sessionRevoked cho biết mọi phiên của tài khoản đều đã bị thu hồi.
