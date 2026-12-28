@@ -31,6 +31,22 @@ Chưa có `TEST_RABBITMQ_URL` hoặc `TEST_DATABASE_URL` thì lệnh tự dựng
 `127.0.0.1` ở cổng ngẫu nhiên và luôn xóa container đã dựng khi xong. Không có Docker,
 container không sẵn sàng sau 60 giây, hoặc không có test nào đều làm lệnh thoát khác 0 kèm câu nêu lý do.
 
+## Tạo service mới
+
+Từ `src/backend`, chép mẫu `templates/service` thành service mới và tạo
+`contracts/openapi/<svc>.yaml` tại gốc repo:
+
+```sh
+cd src/backend
+go run ./tools/newservice -n <svc>
+```
+
+Tên phải khớp `^[a-z][a-z0-9_]*$` và không trùng từ khóa Go; tên sai hoặc
+service/hợp đồng đã tồn tại thì báo lỗi và không tạo file nào. Lệnh chạy
+`go generate` cho service mới rồi in các bước còn phải làm tay: khai trong
+Compose, thêm vào `RABBITMQ_SERVICES`, viết JSON Schema cho sự kiện, và
+(thêm vào `bootstrap.sql` cùng `run.mjs` khi tên chưa có trong 12 service).
+
 ## Nhánh
 
 - `develop`: nhánh phát triển.
