@@ -6,12 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
 // Load chạy go list tại dir và trả mọi gói của module minibox.
 func Load(dir string) ([]Package, error) {
+	if err := trackSources(dir); err != nil {
+		return nil, fmt.Errorf("duyệt mã nguồn tại %s: %w", dir, err)
+	}
 	cmd := exec.Command("go", "list", "-deps", "-json", "./...")
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -21,6 +27,27 @@ func Load(dir string) ([]Package, error) {
 		return nil, fmt.Errorf("go list tại %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
 	}
 	return parse(&stdout)
+}
+
+// trackSources mở mọi thư mục, file .go và go.mod dưới dir mà không đọc nội dung.
+// Cache của go test chỉ theo dõi những gì chính tiến trình test mở bằng gói os,
+// không thấy file mà go list đọc; thiếu bước này, test đạt giả từ cache sau khi
+// mã nguồn đổi. Mở thư mục giúp Go thấy file thêm, sửa, xóa; mở từng file giúp
+// Go không cache khi file vừa đổi dưới 2 giây.
+func trackSources(dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || (filepath.Ext(path) != ".go" && d.Name() != "go.mod") {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		return f.Close()
+	})
 }
 
 // parse đọc chuỗi JSON của go list từ r và trả các gói của module minibox.
