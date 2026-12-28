@@ -90,6 +90,50 @@ func TestSampleItemRepoRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSampleItemRepoAddTrungIDConflict kiểm Add hai lần cùng id trả
+// Conflict/conflict, bảng còn đúng một dòng với tên của lần đầu.
+func TestSampleItemRepoAddTrungIDConflict(t *testing.T) {
+	pool, u := setup(t)
+	repo := store.NewSampleItemRepo(pool)
+	ctx := context.Background()
+	id := uuid.NewV7()
+	now := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC).Truncate(time.Microsecond)
+	first, err := domain.NewSampleItem(id, "Hộp Ánh", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := domain.NewSampleItem(id, "Thùng Đức", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, first) }); err != nil {
+		t.Fatal(err)
+	}
+	err = u.Do(ctx, func(ctx context.Context) error { return repo.Add(ctx, second) })
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != "conflict" || ae.Kind != apperr.Conflict {
+		t.Fatalf("Add trùng id = %v, muốn conflict/%d", err, apperr.Conflict)
+	}
+	var got *domain.SampleItem
+	if err := u.Do(ctx, func(ctx context.Context) error {
+		var gerr error
+		got, gerr = repo.ByID(ctx, id)
+		return gerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Name() != "Hộp Ánh" {
+		t.Errorf("dòng còn lại có tên %q, muốn tên lần đầu %q", got.Name(), "Hộp Ánh")
+	}
+	var n int64
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sample_item WHERE id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("bảng còn %d dòng với id đó, muốn đúng 1", n)
+	}
+}
+
 // TestSampleItemRepoRollbackKhongCon kiểm transaction bị rollback thì không
 // còn mặt hàng mẫu nào và đọc lại trả NotFound.
 func TestSampleItemRepoRollbackKhongCon(t *testing.T) {

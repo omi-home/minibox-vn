@@ -44,10 +44,6 @@ func RestoreSampleItem(id uuid.UUID, name string, version int, createdAt, update
 	}
 }
 
-// Saved đưa mặt hàng mẫu sang phiên bản version sau khi store lưu thành công,
-// để cập nhật tiếp cùng đối tượng trong một transaction vẫn đúng khóa lạc quan.
-func (i *SampleItem) Saved(version int) { i.version = version }
-
 // ID trả khóa chính.
 func (i *SampleItem) ID() uuid.UUID { return i.id }
 

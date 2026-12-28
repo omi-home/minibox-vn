@@ -143,11 +143,8 @@ func TestEventPublisherHaiDongDungThuTu(t *testing.T) {
 		}
 		gotIDs = append(gotIDs, body.ItemID.String())
 	}
-	if gotIDs[0] == gotIDs[1] {
-		t.Fatalf("hai dòng trùng itemId %v", gotIDs)
-	}
-	found := map[string]bool{gotIDs[0]: true, gotIDs[1]: true}
-	if !found[firstID.String()] || !found[secondID.String()] {
-		t.Errorf("itemId trong outbox = %v, muốn chứa %s và %s", gotIDs, firstID, secondID)
+	wantIDs := []string{firstID.String(), secondID.String()}
+	if !reflect.DeepEqual(gotIDs, wantIDs) {
+		t.Errorf("itemId trong outbox theo thứ tự id = %v, muốn đúng %v", gotIDs, wantIDs)
 	}
 }
