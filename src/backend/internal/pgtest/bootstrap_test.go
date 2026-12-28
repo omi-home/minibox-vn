@@ -43,6 +43,14 @@ func wantRoles() []string {
 	return roles
 }
 
+func wantAppRoles() []string {
+	var roles []string
+	for _, svc := range Services {
+		roles = append(roles, svc+"_app")
+	}
+	return roles
+}
+
 func TestBootstrapCreatesSchemasAndRoles(t *testing.T) {
 	db := New(t)
 	conn := connect(t, db.AdminURL())
@@ -158,13 +166,13 @@ func TestBootstrapTwiceKeepsRoleSettings(t *testing.T) {
 	conn := connect(t, db.AdminURL())
 	const q = `SELECT r.rolname::text || '=' || array_to_string(s.setconfig, ',')
 		FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
-		WHERE r.rolname LIKE '%\_app' ORDER BY 1`
-	before := queryStrings(t, conn, q)
+		WHERE r.rolname = ANY($1) ORDER BY 1`
+	before := queryStrings(t, conn, q, wantAppRoles())
 	if len(before) != len(Services) {
 		t.Fatalf("role có search_path: %d, muốn %d", len(before), len(Services))
 	}
 	db.bootstrap(t)
-	after := queryStrings(t, conn, q)
+	after := queryStrings(t, conn, q, wantAppRoles())
 	if !slices.Equal(before, after) {
 		t.Errorf("chạy bootstrap lần hai làm đổi cài đặt role\n%v\n%v", before, after)
 	}

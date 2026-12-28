@@ -150,9 +150,7 @@ func (db *DB) bootstrap(t *testing.T) {
 	}
 	defer conn.Close(ctx)
 	if len(db.extra) > 0 {
-		// SET không nhận tham số nên ghép chuỗi; tên đã qua checkServiceNames.
-		stmt := fmt.Sprintf("SET minibox.extra_services = '%s'", strings.Join(db.extra, ","))
-		if _, err := conn.Exec(ctx, stmt); err != nil {
+		if _, err := conn.Exec(ctx, "SELECT set_config('minibox.extra_services', $1, false)", strings.Join(db.extra, ",")); err != nil {
 			t.Fatalf("pgtest: đặt minibox.extra_services: %v", err)
 		}
 	}
