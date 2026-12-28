@@ -34,7 +34,10 @@ import (
 	"minibox/services/identity/internal/store"
 )
 
-const adminOrigin = "https://admin.minibox.test"
+const (
+	adminOrigin = "https://admin.minibox.test"
+	testIssuer  = "https://identity.test"
+)
 
 var linkRE = regexp.MustCompile(`^` + regexp.QuoteMeta(adminOrigin) + `/activate#token=[A-Za-z0-9_-]+\n$`)
 
@@ -51,6 +54,25 @@ func newDB(t *testing.T) {
 	}
 	t.Setenv("DATABASE_URL", db.AppURL("identity"))
 	t.Setenv("ADMIN_ORIGIN", adminOrigin)
+}
+
+// newSigner tạo khóa ký mới, trả signer dùng khóa đó và khóa ở dạng PEM.
+func newSigner(t *testing.T) (*store.Signer, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	signer, err := store.NewSigner(testIssuer, keyPEM, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer, keyPEM
 }
 
 func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
@@ -131,17 +153,29 @@ func TestCreateOwnerAfterActivationFails(t *testing.T) {
 
 // TestServerWithoutMFAKey kiểm service không khởi động khi thiếu MFA_ENCRYPTION_KEY.
 func TestServerWithoutMFAKey(t *testing.T) {
-	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY", "RABBITMQ_URL"} {
 		t.Setenv(k, "")
 	}
 	code, _, errOut := exec(t)
 	if code != 1 {
 		t.Fatalf("code = %d, muốn 1 (stderr %q)", code, errOut)
 	}
-	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY", "RABBITMQ_URL"} {
 		if !strings.Contains(errOut, k) {
 			t.Errorf("stderr thiếu %s: %q", k, errOut)
 		}
+	}
+}
+
+// TestServerWithoutRabbitMQURL kiểm chỉ thiếu RABBITMQ_URL thì server cũng không khởi động.
+func TestServerWithoutRabbitMQURL(t *testing.T) {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"} {
+		t.Setenv(k, "x")
+	}
+	t.Setenv("RABBITMQ_URL", "")
+	code, _, errOut := exec(t)
+	if code != 1 || !strings.Contains(errOut, `"thiếu cấu hình: RABBITMQ_URL"`) {
+		t.Errorf("code = %d, stderr = %q, muốn 1 và chỉ nêu RABBITMQ_URL", code, errOut)
 	}
 }
 
@@ -153,6 +187,7 @@ func TestServerWithWrongMFAKeyLength(t *testing.T) {
 		"JWT_ISSUER":         "https://identity.test",
 		"JWT_SIGNING_KEY":    "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n",
 		"MFA_ENCRYPTION_KEY": "AAAA", // 3 byte sau khi giải base64
+		"RABBITMQ_URL":       "amqp://x",
 	} {
 		t.Setenv(k, v)
 	}
@@ -179,24 +214,12 @@ func TestHandlerRunsWriteOncePerKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const issuer = "https://identity.test"
-	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	signer, _ := newSigner(t)
 	cipher, err := store.NewSecretCipher(make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(ctx, pool, issuer, signer, cipher)
+	h, err := newHandler(ctx, pool, testIssuer, signer, cipher)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +273,7 @@ func TestMigrateDoesNotNeedDatabaseURL(t *testing.T) {
 		t.Run(spelling, func(t *testing.T) {
 			db := pgtest.New(t)
 			t.Setenv("DATABASE_URL", "")
+			t.Setenv("RABBITMQ_URL", "")
 			t.Setenv("MINIBOX_MIGRATOR_CONNECTION", db.MigratorURL("identity"))
 			code, _, errOut := exec(t, spelling)
 			if code != 0 {
@@ -300,7 +324,7 @@ func serveHealth(t *testing.T, ready func(context.Context) error) (stop func()) 
 }
 
 func TestHealthcheck(t *testing.T) {
-	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY"} {
+	for _, k := range []string{"DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "RABBITMQ_URL"} {
 		t.Setenv(k, "") // không cần cấu hình
 	}
 	stop := serveHealth(t, nil)
@@ -390,40 +414,16 @@ func readOutboxRows(t *testing.T, pool *pgxpool.Pool) []outboxRow {
 	return out
 }
 
-// TestHandlerCreateStaffWritesAccountRegistered kiểm handler mà service thật
-// dùng (newHandler) nối EventPublisher vào CreateStaff: tạo Ánh qua HTTP ghi
-// đúng một dòng outbox identity.AccountRegistered.v1, body không chứa
-// email/tên/token.
-func TestHandlerCreateStaffWritesAccountRegistered(t *testing.T) {
-	newDB(t)
-	ctx, pool, now := context.Background(), openPool(t), time.Now()
+// newStaffRequest thêm chủ shop có đủ quyền và trả request POST /staff của chủ shop tạo Ánh.
+func newStaffRequest(t *testing.T, pool *pgxpool.Pool, signer *store.Signer) *http.Request {
+	t.Helper()
+	now := time.Now()
 	// Chủ shop mang đủ quyền và xác thực MFA+step-up qua handler guard:
 	// Issue với AuthTime = now và Methods pwd/mfa, token mang quyền toàn hệ thống.
 	chu := domain.NewAccount(uuid.NewV7(), domain.KindStaff, "chu-main@minibox.vn", "chu-main@minibox.vn", "Chủ shop", now)
-	if err := uow.New(pool).Do(ctx, func(ctx context.Context) error {
+	if err := uow.New(pool).Do(context.Background(), func(ctx context.Context) error {
 		return store.NewAccountRepo(pool).Add(ctx, chu)
 	}); err != nil {
-		t.Fatal(err)
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const issuer = "https://identity.test"
-	signer, err := store.NewSigner(issuer, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cipher, err := store.NewSecretCipher(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := newHandler(ctx, pool, issuer, signer, cipher)
-	if err != nil {
 		t.Fatal(err)
 	}
 	token, _, err := signer.Issue(app.TokenSubject{Account: *chu, AuthTime: now, Methods: []string{"pwd", "mfa"},
@@ -436,6 +436,26 @@ func TestHandlerCreateStaffWritesAccountRegistered(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Idempotency-Key", uuid.New().String())
+	return r
+}
+
+// TestHandlerCreateStaffWritesAccountRegistered kiểm handler mà service thật
+// dùng (newHandler) nối EventPublisher vào CreateStaff: tạo Ánh qua HTTP ghi
+// đúng một dòng outbox identity.AccountRegistered.v1, body không chứa
+// email/tên/token.
+func TestHandlerCreateStaffWritesAccountRegistered(t *testing.T) {
+	newDB(t)
+	ctx, pool := context.Background(), openPool(t)
+	signer, _ := newSigner(t)
+	cipher, err := store.NewSecretCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(ctx, pool, testIssuer, signer, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newStaffRequest(t, pool, signer)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusCreated {

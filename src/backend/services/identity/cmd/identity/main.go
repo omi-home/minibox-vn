@@ -25,7 +25,9 @@ import (
 	"minibox/pkg/httpx"
 	"minibox/pkg/idempotency"
 	"minibox/pkg/migrate"
+	"minibox/pkg/rabbitmq"
 	"minibox/pkg/uow"
+	"minibox/services/identity/contracts"
 	"minibox/services/identity/database"
 	"minibox/services/identity/internal/api"
 	"minibox/services/identity/internal/app/command"
@@ -33,10 +35,10 @@ import (
 	"minibox/services/identity/internal/store"
 )
 
-const (
-	schema     = "identity"
-	listenAddr = ":8080"
-)
+const schema = "identity"
+
+// listenAddr là địa chỉ server lắng nghe; biến để test chọn cổng trống.
+var listenAddr = ":8080"
 
 // healthURL là địa chỉ --healthcheck gọi; biến để test trỏ sang cổng khác.
 var healthURL = "http://127.0.0.1:8080/health/ready"
@@ -123,7 +125,7 @@ func runCreateOwner(ctx context.Context, email, displayName string, stdout io.Wr
 }
 
 func runServer(ctx context.Context) error {
-	if err := config.Require("DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY"); err != nil {
+	if err := config.Require("DATABASE_URL", "JWT_ISSUER", "JWT_SIGNING_KEY", "MFA_ENCRYPTION_KEY", "RABBITMQ_URL"); err != nil {
 		return err
 	}
 	mfaKey, err := base64.StdEncoding.DecodeString(config.Get("MFA_ENCRYPTION_KEY"))
@@ -150,6 +152,19 @@ func runServer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	pub := rabbitmq.NewPublisher(config.Get("RABBITMQ_URL"), contracts.AccountRegisteredV1)
+	defer func() { _ = pub.Close() }() // tiến trình sắp thoát, lỗi đóng không còn ý nghĩa
+	tx := uow.New(pool)
+	return serve(ctx, h, tx, pub, idempotency.New(tx))
+}
+
+// serve chạy h cùng các việc nền. Khi ctx hủy, server xử lý xong request đang chạy
+// rồi việc nền mới dừng; serve trả về khi cả hai đã dừng hẳn.
+func serve(ctx context.Context, h http.Handler, tx *uow.UnitOfWork, pub publisher, keys *idempotency.Store) error {
+	background, stop := context.WithCancel(context.WithoutCancel(ctx))
+	wait := startBackground(background, tx, pub, keys)
+	defer wait()
+	defer stop()
 	return httpx.Serve(ctx, listenAddr, h)
 }
 
