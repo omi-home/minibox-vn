@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "./lib/run.mjs";
@@ -6,11 +7,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * imageList liệt kê các image cần dựng: tên, Dockerfile (từ gốc repo) và build-arg.
+ * Mỗi service có `src/backend/services/<svc>/cmd/<svc>/main.go` thành một image
+ * `minibox/<svc>` (dấu `_` đổi thành `-`); service chưa có `main.go` bị bỏ qua.
+ * Hai image `bff-admin` và `admin` giữ nguyên, đứng sau các service.
+ * @param {string} [rootDir] gốc repo để quét services; mặc định là gốc của repo này
  * @returns {{name: string, dockerfile: string, args: Record<string, string>}[]}
  */
-export function imageList() {
+export function imageList(rootDir = root) {
+  const servicesDir = path.join(rootDir, "src/backend/services");
+  const services = existsSync(servicesDir)
+    ? readdirSync(servicesDir)
+        .filter((svc) => existsSync(path.join(servicesDir, svc, "cmd", svc, "main.go")))
+        .sort()
+    : [];
   return [
-    { name: "minibox/identity", dockerfile: "src/backend/Dockerfile", args: { CMD: "services/identity/cmd/identity" } },
+    ...services.map((svc) => ({
+      name: `minibox/${svc.replaceAll("_", "-")}`,
+      dockerfile: "src/backend/Dockerfile",
+      args: { CMD: `services/${svc}/cmd/${svc}` },
+    })),
     { name: "minibox/bff-admin", dockerfile: "src/backend/Dockerfile", args: { CMD: "bff/admin/cmd/bff-admin" } },
     { name: "minibox/admin", dockerfile: "src/frontend/Dockerfile", args: {} },
   ];
