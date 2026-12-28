@@ -209,6 +209,47 @@ func TestCreateOwnerRerunNoSecondEvent(t *testing.T) {
 	}
 }
 
+// TestCreateOwnerEventErrorNoAccount kiểm ghi sự kiện lỗi thì không có tài
+// khoản, token kích hoạt, nhật ký hay dòng outbox nào (rollback cùng transaction).
+func TestCreateOwnerEventErrorNoAccount(t *testing.T) {
+	e := setup(t)
+	boom := errors.New("ghi sự kiện hỏng")
+	fake := &fakeEventPublisher{err: boom}
+	uc := command.NewCreateOwner(e.tx, e.accounts, e.assignments, fake, e.clock)
+	out, err := uc.Handle(context.Background(), command.CreateOwnerInput{Email: "chu@minibox.vn", DisplayName: "Chủ shop"})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, muốn boom", err)
+	}
+	if len(fake.events) != 0 {
+		t.Fatalf("fake ghi %d sự kiện dù lỗi, muốn 0", len(fake.events))
+	}
+	if out.ActivationToken != "" {
+		t.Fatal("token kích hoạt phải rỗng khi ghi sự kiện lỗi")
+	}
+	var n int
+	if err := e.pool.QueryRow(context.Background(), "SELECT count(*) FROM account WHERE email_normalized = 'chu@minibox.vn'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("tài khoản = %d, muốn 0 khi ghi sự kiện lỗi", n)
+	}
+	if err := e.pool.QueryRow(context.Background(), "SELECT count(*) FROM activation_token").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("activation_token = %d, muốn 0 khi ghi sự kiện lỗi", n)
+	}
+	if err := e.pool.QueryRow(context.Background(), "SELECT count(*) FROM audit_log").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("audit_log = %d, muốn 0 khi ghi sự kiện lỗi", n)
+	}
+	if rows := staffOutboxRows(t, e); len(rows) != 0 {
+		t.Fatalf("outbox = %d dòng, muốn 0: %+v", len(rows), rows)
+	}
+}
+
 // TestCreateOwnerExistsNoExtraEvent kiểm ErrOwnerExists không thêm sự kiện:
 // thử email khác và thử lại sau kích hoạt đều giữ đúng một dòng.
 func TestCreateOwnerExistsNoExtraEvent(t *testing.T) {
