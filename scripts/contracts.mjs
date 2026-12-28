@@ -39,19 +39,34 @@ async function gitShow(rel, root) {
   return code === 0 ? out : null;
 }
 
-/** gitTreeFiles liệt kê tên file trực tiếp dưới `dir` ở `origin/develop`. */
+/**
+ * gitShowKnown trả nội dung file `rel` ở `origin/develop`.
+ * File đã biết có trong cây (ở `known`) mà `git show` lỗi thì quăng lỗi, không coi là file mới.
+ */
+export async function gitShowKnown(rel, root, known) {
+  const text = await gitShow(rel, root);
+  if (text === null && known) throw new Error(`git show origin/develop:${rel} thất bại`);
+  return text;
+}
+
+/** gitTreeFiles liệt kê tên blob trực tiếp dưới `dir` ở `origin/develop`. */
 async function gitTreeFiles(dir, root) {
   let out = "";
-  await run("git", ["ls-tree", "-r", "--name-only", "origin/develop", "--", dir], {
+  const code = await run("git", ["ls-tree", `origin/develop:${dir}`], {
     cwd: root,
     onStdout: (s) => (out += s),
   });
-  const prefix = `${dir}/`;
+  // Đường dẫn chưa có trong cây cũng lỗi như ref hỏng; phân biệt bằng cách hỏi riêng ref.
+  if (code !== 0) {
+    const refCode = await run("git", ["rev-parse", "--verify", "-q", "origin/develop^{commit}"], { cwd: root });
+    if (refCode !== 0) throw new Error(`git ls-tree origin/develop thất bại (mã ${code})`);
+    return [];
+  }
   return out
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.startsWith(prefix))
-    .map((l) => l.slice(prefix.length))
+    .filter((l) => l.startsWith("100644 ") || l.startsWith("100755 "))
+    .map((l) => l.slice(l.indexOf("\t") + 1))
     .filter((n) => n !== "" && !n.includes("/"));
 }
 
@@ -74,11 +89,17 @@ function parseEvent(text) {
 export async function checkEvents(root) {
   const dir = "contracts/events";
   const localDir = path.join(root, dir);
-  const local = existsSync(localDir) ? readdirSync(localDir) : [];
-  const names = [...new Set([...(await gitTreeFiles(dir, root)), ...local])].sort();
+  const local = existsSync(localDir)
+    ? readdirSync(localDir, { withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+    : [];
+  const baseNames = await gitTreeFiles(dir, root);
+  const names = [...new Set([...baseNames, ...local])].sort();
+  const baseSet = new Set(baseNames);
   const problems = [];
   for (const name of names) {
-    const baseText = await gitShow(`${dir}/${name}`, root);
+    const baseText = await gitShowKnown(`${dir}/${name}`, root, baseSet.has(name));
     const base = baseText === null ? null : parseEvent(baseText);
     const localFile = path.join(localDir, name);
     const head = existsSync(localFile) ? parseEvent(readFileSync(localFile, "utf8")) : null;

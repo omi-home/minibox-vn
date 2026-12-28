@@ -130,10 +130,47 @@ test("đổi additionalProperties của trường lồng nhau báo một lỗi",
 
 test("xóa trường bắt buộc khi vẫn giữ required vẫn báo xóa trường", () => {
   const head = schema();
-  delete head.properties.name;
+  delete head.properties.accountId;
+  const problems = eventSchemaProblems(NAME, schema(), head);
+  onlyOneProblem(problems);
+  assert.ok(problems[0].includes("properties.accountId"), problems[0]);
+  assert.ok(head.required.includes("accountId"), head.required.join(","));
+});
+
+test("xóa một khóa schema báo một lỗi", () => {
+  const head = schema();
+  delete head.properties.accountId.format;
+  const problems = eventSchemaProblems(NAME, schema(), head);
+  onlyOneProblem(problems);
+  assert.ok(problems[0].includes("properties.accountId"), problems[0]);
+  assert.ok(problems[0].includes("format"), problems[0]);
+});
+
+test("thêm một khóa schema báo một lỗi", () => {
+  const head = schema();
+  head.properties.name.maxLength = 50;
   const problems = eventSchemaProblems(NAME, schema(), head);
   onlyOneProblem(problems);
   assert.ok(problems[0].includes("properties.name"), problems[0]);
+  assert.ok(problems[0].includes("maxLength"), problems[0]);
+});
+
+test("additionalProperties vắng mặt ở bản cũ, bản mới đặt true vẫn đạt", () => {
+  const base = schema();
+  delete base.additionalProperties;
+  const head = clone(base);
+  head.additionalProperties = true;
+  assert.deepEqual(eventSchemaProblems(NAME, base, head), []);
+});
+
+test("additionalProperties vắng mặt ở bản cũ, bản mới đặt false báo lỗi", () => {
+  const base = schema();
+  delete base.additionalProperties;
+  const head = clone(base);
+  head.additionalProperties = false;
+  const problems = eventSchemaProblems(NAME, base, head);
+  onlyOneProblem(problems);
+  assert.ok(problems[0].includes("additionalProperties"), problems[0]);
 });
 
 test("xóa cả tệp báo một lỗi nêu tên tệp", () => {

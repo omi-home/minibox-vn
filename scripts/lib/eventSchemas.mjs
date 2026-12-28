@@ -36,12 +36,11 @@ function compareSchema(name, base, head, path, problems) {
     return;
   }
   // Khóa khác: bỏ qua title/description, xét đều mọi khóa còn lại.
+  // shortcut: $defs/definitions bị so như một nút, nên thêm mục mới cũng báo lỗi; xử lý như properties khi có schema dùng tới
   const keys = new Set([...Object.keys(base), ...Object.keys(head)].filter((k) => !META_KEYS.has(k)));
   for (const k of keys) {
     if (k === "properties" || k === "required" || k === "additionalProperties") continue;
-    if (!(k in head)) problems.push(`${name}: ${path}.${k}: đã xóa`);
-    else if (!(k in base)) problems.push(`${name}: ${path}.${k}: đã thêm`);
-    else compareGeneric(name, base[k], head[k], `${path}.${k}`, problems);
+    compareGeneric(name, base[k], head[k], `${path}.${k}`, problems);
   }
 
   // properties: xóa trường là phá vỡ; thêm trường chỉ được khi không bắt buộc (xét ở required).
