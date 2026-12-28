@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventSchemaProblems } from "./lib/eventSchemas.mjs";
 import { run } from "./lib/run.mjs";
 
 const OASDIFF = "github.com/oasdiff/oasdiff@v1.46.0";
@@ -38,6 +39,56 @@ async function gitShow(rel, root) {
   return code === 0 ? out : null;
 }
 
+/** gitTreeFiles liệt kê tên file trực tiếp dưới `dir` ở `origin/develop`. */
+async function gitTreeFiles(dir, root) {
+  let out = "";
+  await run("git", ["ls-tree", "-r", "--name-only", "origin/develop", "--", dir], {
+    cwd: root,
+    onStdout: (s) => (out += s),
+  });
+  const prefix = `${dir}/`;
+  return out
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith(prefix))
+    .map((l) => l.slice(prefix.length))
+    .filter((n) => n !== "" && !n.includes("/"));
+}
+
+const BAD_JSON = Symbol("badJson");
+/** parseEvent đọc một schema sự kiện, trả BAD_JSON khi JSON hỏng. */
+function parseEvent(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return BAD_JSON;
+  }
+}
+
+/**
+ * checkEvents trả các thay đổi phá vỡ của schema sự kiện giữa `origin/develop`
+ * và thư mục `contracts/events` hiện tại.
+ * @param {string} root
+ * @returns {Promise<string[]>}
+ */
+export async function checkEvents(root) {
+  const dir = "contracts/events";
+  const localDir = path.join(root, dir);
+  const local = existsSync(localDir) ? readdirSync(localDir) : [];
+  const names = [...new Set([...(await gitTreeFiles(dir, root)), ...local])].sort();
+  const problems = [];
+  for (const name of names) {
+    const baseText = await gitShow(`${dir}/${name}`, root);
+    const base = baseText === null ? null : parseEvent(baseText);
+    const localFile = path.join(localDir, name);
+    const head = existsSync(localFile) ? parseEvent(readFileSync(localFile, "utf8")) : null;
+    if (base === BAD_JSON) problems.push(`${name}: JSON ở develop không hợp lệ`);
+    else if (head === BAD_JSON) problems.push(`${name}: JSON không hợp lệ`);
+    else problems.push(...eventSchemaProblems(name, base, head));
+  }
+  return problems;
+}
+
 /** staleClient sinh lại client TS và cho biết file đã commit có khác bản sinh ra không. */
 async function staleClient(root) {
   const fe = path.join(root, "src", "frontend");
@@ -65,6 +116,7 @@ async function main() {
       }
       for (const p of await checkBreaking(base, path.join(dir, f))) problems.push(`${f}: ${p}`);
     }
+    problems.push(...(await checkEvents(root)));
     if (await staleClient(root)) problems.push("client TS đã commit khác bản sinh lại từ hợp đồng (chạy `pnpm generate`)");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

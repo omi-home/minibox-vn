@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { checkBreaking } from "../contracts.mjs";
+import { spawnSync } from "node:child_process";
+import { checkBreaking, checkEvents } from "../contracts.mjs";
 
 const dir = mkdtempSync(path.join(tmpdir(), "contracts-test-"));
 
@@ -53,4 +54,164 @@ test("thêm trường tùy chọn không phá vỡ", async () => {
 
 test("chưa có bản cũ thì không có gì để so", async () => {
   assert.deepEqual(await checkBreaking(null, spec("head4.yaml")), []);
+});
+
+/**
+ * gitRun chạy git trong thư mục thử nghiệm và ném lỗi kèm đầu ra khi thất bại.
+ * @param {string} cwd
+ * @param {string[]} args
+ */
+function gitRun(cwd, args) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout;
+}
+
+test("checkEvents báo khi xóa trường khỏi schema trên develop", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-"));
+  const base = {
+    title: "identity.AccountRegistered.v1",
+    type: "object",
+    required: ["accountId"],
+    properties: { accountId: { type: "string" }, kind: { type: "string" } },
+    additionalProperties: false,
+  };
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  const file = "identity.AccountRegistered.v1.schema.json";
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(base));
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  const head = JSON.parse(JSON.stringify(base));
+  delete head.properties.kind;
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(head));
+  const problems = await checkEvents(root);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.ok(problems[0].includes(file), problems[0]);
+  assert.ok(problems[0].includes("properties.kind"), problems[0]);
+});
+
+test("checkEvents báo khi xóa cả tệp trên develop", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-del-"));
+  const base = {
+    type: "object",
+    required: ["accountId"],
+    properties: { accountId: { type: "string" } },
+    additionalProperties: false,
+  };
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  const file = "identity.AccountRegistered.v1.schema.json";
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(base));
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  const { rmSync } = await import("node:fs");
+  rmSync(path.join(root, "contracts", "events", file));
+  const problems = await checkEvents(root);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.ok(problems[0].includes(file), problems[0]);
+});
+
+test("checkEvents báo khi JSON hiện tại hỏng", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-bad-"));
+  const base = {
+    type: "object",
+    required: ["accountId"],
+    properties: { accountId: { type: "string" } },
+    additionalProperties: false,
+  };
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  const file = "identity.AccountRegistered.v1.schema.json";
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(base));
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  writeFileSync(path.join(root, "contracts", "events", file), "{ không phải JSON");
+  const problems = await checkEvents(root);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.ok(problems[0].includes(file), problems[0]);
+  assert.ok(problems[0].includes("JSON không hợp lệ"), problems[0]);
+});
+
+test("checkEvents báo khi JSON ở develop hỏng", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-badbase-"));
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  const file = "identity.AccountRegistered.v1.schema.json";
+  writeFileSync(path.join(root, "contracts", "events", file), "{ hỏng ở develop");
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  gitRun(root, ["show", "HEAD:contracts/events/identity.AccountRegistered.v1.schema.json"]);
+  const problems = await checkEvents(root);
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.ok(problems[0].includes(file), problems[0]);
+  assert.ok(problems[0].includes("JSON ở develop không hợp lệ"), problems[0]);
+});
+
+test("checkEvents không báo khi thiếu thư mục events", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-none-"));
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  writeFileSync(path.join(root, "README.md"), "x\n");
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  assert.deepEqual(await checkEvents(root), []);
+});
+
+test("checkEvents đạt khi develop chưa có thư mục events", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-nogit-"));
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  writeFileSync(
+    path.join(root, "contracts", "events", "identity.AccountRegistered.v1.schema.json"),
+    JSON.stringify({ type: "object", properties: { accountId: { type: "string" } } }),
+  );
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  // commit file tạm khác thư mục rồi bỏ file events khỏi lịch sử: develop có ref nhưng không có thư mục
+  writeFileSync(path.join(root, "README.md"), "x\n");
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  assert.deepEqual(await checkEvents(root), []);
+});
+
+test("checkEvents đạt khi chỉ đổi mô tả", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "contracts-events-"));
+  const base = {
+    title: "identity.AccountRegistered.v1",
+    description: "Mô tả cũ.",
+    type: "object",
+    required: ["accountId"],
+    properties: { accountId: { type: "string", description: "Cũ." } },
+    additionalProperties: false,
+  };
+  mkdirSync(path.join(root, "contracts", "events"), { recursive: true });
+  const file = "identity.AccountRegistered.v1.schema.json";
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(base));
+  gitRun(root, ["init", "-q"]);
+  gitRun(root, ["config", "user.email", "test@minibox.local"]);
+  gitRun(root, ["config", "user.name", "Test"]);
+  gitRun(root, ["add", "."]);
+  gitRun(root, ["commit", "-q", "-m", "base"]);
+  gitRun(root, ["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+  const head = JSON.parse(JSON.stringify(base));
+  head.description = "Mô tả mới.";
+  head.properties.accountId.description = "Mới.";
+  writeFileSync(path.join(root, "contracts", "events", file), JSON.stringify(head));
+  assert.deepEqual(await checkEvents(root), []);
 });
