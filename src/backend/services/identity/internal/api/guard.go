@@ -54,6 +54,16 @@ var routes = map[string]access{
 	"ListAudit":         {permission: domain.PermAuditRead},
 }
 
+// createStaffExtraPermission đòi thêm quyền identity.assignment.manage khi yêu
+// cầu tạo nhân viên có phân công khác rỗng.
+func createStaffExtraPermission(request any) string {
+	body := request.(gen.CreateStaffRequestObject).Body
+	if body.Assignments == nil || len(*body.Assignments) == 0 {
+		return ""
+	}
+	return domain.PermAssignmentManage
+}
+
 var errRouteForbidden = apperr.New(apperr.Forbidden, "forbidden", "Không đủ quyền.")
 
 // guard chặn request không đạt điều kiện khai trong routes, theo thứ tự

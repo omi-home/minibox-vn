@@ -76,16 +76,6 @@ func assignments(inputs []gen.AssignmentInput) []domain.Assignment {
 	return out
 }
 
-// createStaffExtraPermission đòi thêm quyền identity.assignment.manage khi yêu
-// cầu tạo nhân viên có phân công khác rỗng.
-func createStaffExtraPermission(request any) string {
-	body := request.(gen.CreateStaffRequestObject).Body
-	if body.Assignments == nil || len(*body.Assignments) == 0 {
-		return ""
-	}
-	return domain.PermAssignmentManage
-}
-
 // CreateStaff tạo nhân viên mới ở trạng thái pending và trả token kích hoạt
 // dạng gốc một lần, không log. Route khai trong routes quyền
 // identity.staff.manage, quyền identity.assignment.manage khi có phân công
