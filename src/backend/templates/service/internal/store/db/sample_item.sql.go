@@ -52,3 +52,35 @@ func (q *Queries) InsertSampleItem(ctx context.Context, arg InsertSampleItemPara
 	)
 	return err
 }
+
+const listSampleItemsForRead = `-- name: ListSampleItemsForRead :many
+SELECT id, name, created_at
+FROM sample_item
+ORDER BY name COLLATE "vi-x-icu", id
+`
+
+type ListSampleItemsForReadRow struct {
+	ID        uuid.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListSampleItemsForRead(ctx context.Context) ([]ListSampleItemsForReadRow, error) {
+	rows, err := q.db.Query(ctx, listSampleItemsForRead)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSampleItemsForReadRow
+	for rows.Next() {
+		var i ListSampleItemsForReadRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

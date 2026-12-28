@@ -1,0 +1,147 @@
+# Khi chép mẫu: đổi tên service ở `info`, thay đường dẫn, quyền và schema `SampleItem` bằng tài nguyên của service mới.
+openapi: 3.1.0
+info:
+  title: sample
+  version: 1.0.0
+  description: Hợp đồng API của service mẫu (mặt hàng mẫu).
+paths:
+  /sample-items:
+    get:
+      operationId: listSampleItems
+      summary: Danh sách mặt hàng mẫu theo tên; cần quyền sample.item.read ở phạm vi toàn hệ thống.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Danh sách mặt hàng mẫu, sắp theo tên theo thứ tự tiếng Việt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SampleItemList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createSampleItem
+      summary: Tạo mặt hàng mẫu; cần quyền sample.item.manage ở phạm vi toàn hệ thống.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSampleItemRequest"
+      responses:
+        "201":
+          description: Đã tạo mặt hàng mẫu; gửi lại cùng khóa thì nhận đúng id của lần đầu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedSampleItem"
+        "400":
+          description: Yêu cầu không hợp lệ (`invalid_request`) hoặc tên không hợp lệ (`sample_item_name_invalid`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Unauthorized:
+      description: Thiếu hoặc sai access token (`unauthorized`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: Chưa qua MFA (`mfa_required`) hoặc thiếu quyền ở phạm vi toàn hệ thống (`forbidden`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RequestTooLarge:
+      description: Body quá lớn (`request_too_large`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CreateSampleItemRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Tên mặt hàng mẫu; sau khi cắt khoảng trắng hai đầu còn từ 1 đến 100 ký tự, sai thì trả `sample_item_name_invalid`.
+    CreatedSampleItem:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          format: uuid
+    SampleItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SampleItem"
+    SampleItem:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    Problem:
+      type: object
+      description: Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
