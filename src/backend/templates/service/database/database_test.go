@@ -350,8 +350,8 @@ func TestSampleItemAndKnownAccountColumns(t *testing.T) {
 		t.Errorf("ix_inbox_created_at = %q, muốn %q", def, want)
 	}
 
-	// sample_app ghi, sửa, xóa được sample_item, inbox, known_account, outbox,
-	// idempotency_key; idempotency_key không có khóa ngoại tới account lạ.
+	// sample_app ghi, sửa, xóa sample_item; ghi và xóa inbox, known_account;
+	// ghi outbox; ghi idempotency_key với account ngoài schema (không có khóa ngoại).
 	var itemID string
 	err = conn.QueryRow(ctx, `INSERT INTO sample_item
 		(id, name, version, created_at, updated_at)
