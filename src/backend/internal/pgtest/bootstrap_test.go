@@ -166,7 +166,7 @@ func TestAppRoleSearchPath(t *testing.T) {
 }
 
 func TestBootstrapTwiceKeepsRoleSettings(t *testing.T) {
-	db := New(t)
+	db := New(t, "sample")
 	conn := connect(t, db.AdminURL())
 	const q = `SELECT r.rolname::text || '=' || array_to_string(s.setconfig, ',')
 		FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
