@@ -5,6 +5,8 @@ import (
 	"context"
 	"time"
 
+	"uuid"
+
 	"minibox/pkg/audit"
 	"minibox/templates/service/contracts"
 	"minibox/templates/service/internal/domain"
@@ -14,6 +16,12 @@ import (
 type SampleItemRepository interface {
 	// Add thêm mặt hàng mẫu mới.
 	Add(ctx context.Context, item *domain.SampleItem) error
+}
+
+// KnownAccountRepository lưu tài khoản đã biết qua sự kiện. Mọi method chạy trong transaction của ctx.
+type KnownAccountRepository interface {
+	// Save ghi hoặc cập nhật tài khoản đã biết theo id, loại và thời điểm đăng ký.
+	Save(ctx context.Context, id uuid.UUID, kind string, registeredAt time.Time) error
 }
 
 // EventPublisher phát sự kiện nghiệp vụ trong cùng transaction với dữ liệu tạo ra nó.
@@ -42,3 +50,6 @@ type Auditor interface {
 
 // ActionSampleItemCreated là mã thao tác tạo mặt hàng mẫu.
 const ActionSampleItemCreated = "sample_item_created"
+
+// ActionKnownAccountRemembered là mã thao tác ghi nhớ tài khoản qua sự kiện.
+const ActionKnownAccountRemembered = "known_account_remembered"
