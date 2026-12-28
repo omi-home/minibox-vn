@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,16 @@ func TestLoadFailsWhenSourceUnreadable(t *testing.T) {
 				t.Errorf("Load = lỗi %v, muốn lỗi duyệt mã nguồn", err)
 			}
 		})
+	}
+}
+
+func TestParseKeepsOnlyModulePackages(t *testing.T) {
+	got, err := parse(strings.NewReader(`{"ImportPath":"minibox/pkg/apperr"} {"ImportPath":"github.com/google/uuid"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Package{{ImportPath: "minibox/pkg/apperr"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("parse = %+v, muốn %+v", got, want)
 	}
 }
 
