@@ -448,7 +448,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
+          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -493,7 +493,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -538,7 +538,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
+          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -707,7 +707,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
+          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
