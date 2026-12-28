@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -137,6 +137,13 @@ test("checkEvents báo khi JSON ở develop hỏng", async () => {
   assert.equal(problems.length, 1, problems.join("\n"));
   assert.ok(problems[0].includes(FILE), problems[0]);
   assert.ok(problems[0].includes("JSON ở develop không hợp lệ"), problems[0]);
+});
+
+test("contracts.mjs hỏi ref bằng refs/remotes/origin/develop mà không dùng ^", async () => {
+  const src = readFileSync(new URL("../contracts.mjs", import.meta.url), "utf8");
+  assert.ok(src.includes('"refs/remotes/origin/develop"'), "phải hỏi ref bằng refs/remotes/origin/develop");
+  assert.ok(src.includes("cmd.exe"), "comment phải nêu lý do tránh ^");
+  assert.ok(!src.includes("origin/develop^{commit}"), 'không dùng ^ vì cmd.exe trên Windows nuốt ký tự này');
 });
 
 test("checkEvents không báo khi thiếu thư mục events", async () => {

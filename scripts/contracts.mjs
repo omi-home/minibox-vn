@@ -57,8 +57,9 @@ async function gitTreeFiles(dir, root) {
     onStdout: (s) => (out += s),
   });
   // Đường dẫn chưa có trong cây cũng lỗi như ref hỏng; phân biệt bằng cách hỏi riêng ref.
+  // Hỏi bằng refs/remotes/origin/develop vì trên Windows lệnh chạy qua cmd.exe, ký tự ^ bị nuốt nên rev-parse trả mã khác 0 dù ref vẫn tốt.
   if (code !== 0) {
-    const refCode = await run("git", ["rev-parse", "--verify", "-q", "origin/develop^{commit}"], { cwd: root });
+    const refCode = await run("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/develop"], { cwd: root });
     if (refCode !== 0) throw new Error(`git ls-tree origin/develop thất bại (mã ${code})`);
     return [];
   }
