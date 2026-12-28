@@ -9,9 +9,9 @@ function ev(action, pkg, t, output) {
   return JSON.stringify(o) + "\n";
 }
 
-function reader() {
+function reader(deps) {
   const chunks = [];
-  const r = createGoTestReader((s) => chunks.push(s));
+  const r = createGoTestReader((s) => chunks.push(s), deps);
   return { r, text: () => chunks.join("") };
 }
 
@@ -243,6 +243,45 @@ test("dòng null đi thẳng ra write như dòng không phải JSON", () => {
   r.push(ev("fail", "p", "TestHỏng"));
   r.end();
   assert.equal(text(), "null\n    x_test.go:1: vẫn hỏng Đức\n");
+});
+
+test("bật tùy chọn in test đạt: một dòng cho test đạt, gồm subtest, không lẫn log của test", () => {
+  const { r, text } = reader(true);
+  r.push(ev("run", "p", "TestĐạt"));
+  r.push(ev("output", "p", "TestĐạt", "=== RUN   TestĐạt\n"));
+  r.push(ev("output", "p", "TestĐạt", "    x_test.go:3: log Ánh\n"));
+  r.push(ev("run", "p", "TestĐạt/sub"));
+  r.push(ev("output", "p", "TestĐạt/sub", "--- PASS: TestĐạt/sub (0.01s)\n"));
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt/sub", Elapsed: 0.01 }) + "\n");
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt", Elapsed: 0.02 }) + "\n");
+  r.end();
+  assert.equal(text(), "PASS p TestĐạt/sub (0.01s)\nPASS p TestĐạt (0.02s)\n");
+  assert.equal(r.count, 2);
+});
+
+test("bật tùy chọn in test đạt: test bị bỏ qua in một dòng riêng, đếm chỉ test đạt+hỏng", () => {
+  const { r, text } = reader(true);
+  r.push(ev("output", "p", "TestBỏ", "--- SKIP: TestBỏ (0.00s)\n"));
+  r.push(JSON.stringify({ Action: "skip", Package: "p", Test: "TestBỏ", Elapsed: 0.005 }) + "\n");
+  r.push(ev("output", "p", "TestĐạt", "--- PASS: TestĐạt (0.00s)\n"));
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt", Elapsed: 0.03 }) + "\n");
+  r.end();
+  assert.equal(text(), "SKIP p TestBỏ (0.005s)\nPASS p TestĐạt (0.03s)\n");
+  // skip không tăng count: assertRan vẫn dựa trên pass/fail như cũ.
+  assert.equal(r.count, 1);
+});
+
+test("tắt tùy chọn in test đạt (mặc định): output không đổi, skip không in thêm", () => {
+  const { r, text } = reader();
+  r.push(ev("output", "p", "TestĐạt", "--- PASS: TestĐạt (0.00s)\n"));
+  r.push(JSON.stringify({ Action: "pass", Package: "p", Test: "TestĐạt", Elapsed: 0.03 }) + "\n");
+  r.push(ev("output", "p", "TestBỏ", "--- SKIP: TestBỏ (0.00s)\n"));
+  r.push(JSON.stringify({ Action: "skip", Package: "p", Test: "TestBỏ", Elapsed: 0.005 }) + "\n");
+  r.push(ev("output", "p", "TestHỏng", "    x_test.go:1: vẫn hỏng Đức\n"));
+  r.push(JSON.stringify({ Action: "fail", Package: "p", Test: "TestHỏng", Elapsed: 0.04 }) + "\n");
+  r.end();
+  assert.equal(text(), "    x_test.go:1: vẫn hỏng Đức\n");
+  assert.equal(r.count, 2);
 });
 
 test("hết test fail vẫn giữ count đúng kể cả khi package fail", () => {

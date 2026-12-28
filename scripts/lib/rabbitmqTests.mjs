@@ -59,7 +59,7 @@ export async function rabbitmqTests(cwd, deps = {}) {
     return 1;
   }
   return withTestContainers(env, deps, async (testEnv) => {
-    const reader = createGoTestReader((s) => process.stdout.write(s));
+    const reader = createGoTestReader((s) => process.stdout.write(s), { printPass: true });
     const code = await runner("go", ["test", "-json", "-tags", "rabbitmq", ...packages], {
       cwd,
       env: testEnv,
@@ -68,6 +68,7 @@ export async function rabbitmqTests(cwd, deps = {}) {
     reader.end();
     if (code !== 0) return code;
     assertRan("rabbitmq", reader.count);
+    process.stdout.write(`rabbitmq: ${reader.count} test đã chạy\n`);
     return 0;
   });
 }

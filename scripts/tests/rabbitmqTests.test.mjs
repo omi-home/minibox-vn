@@ -68,15 +68,20 @@ const WITH_ENV = {
 };
 
 async function printed(fn) {
-  const saved = { error: console.error, log: console.log };
+  const saved = { error: console.error, log: console.log, write: process.stdout.write };
   let text = "";
   console.error = (...a) => (text += a.join(" ") + "\n");
   console.log = (...a) => (text += a.join(" ") + "\n");
+  process.stdout.write = (s) => {
+    text += s;
+    return true;
+  };
   try {
     return { code: await fn(), text };
   } finally {
     console.error = saved.error;
     console.log = saved.log;
+    process.stdout.write = saved.write;
   }
 }
 
@@ -208,6 +213,22 @@ test("không có file mang tag rabbitmq trả mã khác 0 kèm câu nêu lý do,
   assert.notEqual(code, 0);
   assert.match(text, /không có test nào|không có file mang tag/);
   assert.ok(!calls.some((c) => c.cmd === "go"));
+});
+
+test("nhóm rabbitmq in tên test đạt kèm tổng số test", async () => {
+  const backend = fixtureBackend({ "pkg/rabbitmq/publisher_test.go": RABBIT });
+  const goLines =
+    goJsonLine("pass", { Test: "TestPublishDeliversMessage", Elapsed: 0.12 }) +
+    goJsonLine("pass", { Test: "TestPublishDeliversMessage/sub", Elapsed: 0.01 }) +
+    goJsonLine("skip", { Test: "TestBỏQua", Elapsed: 0 }) +
+    goJsonLine("pass", { Package: "minibox/pkg/rabbitmq" });
+  const { run } = fakeRun({ goLines });
+  const { code, text } = await printed(() => rabbitmqTests(backend, { run, env: { ...WITH_ENV } }));
+  assert.equal(code, 0);
+  assert.ok(text.includes("PASS minibox/pkg/rabbitmq TestPublishDeliversMessage (0.12s)\n"), text);
+  assert.ok(text.includes("PASS minibox/pkg/rabbitmq TestPublishDeliversMessage/sub (0.01s)\n"), text);
+  assert.ok(text.includes("SKIP minibox/pkg/rabbitmq TestBỏQua\n"), text);
+  assert.ok(text.includes("rabbitmq: 2 test đã chạy\n"), text);
 });
 
 test("quét đúng //go:build rabbitmq, bỏ qua file không mang tag và tag khác", async () => {
