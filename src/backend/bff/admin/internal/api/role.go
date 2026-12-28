@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/oapi-codegen/runtime/types"
+
 	"minibox/bff/admin/internal/api/gen"
 	"minibox/bff/admin/internal/clients/identity"
 )
@@ -75,9 +77,10 @@ func (s *server) GetRole(w http.ResponseWriter, r *http.Request, code string) {
 
 // ChangeRole thay toàn bộ tập quyền của một vai trò qua identity rồi trả
 // 204 không body: bearer mang access token của phiên đã qua authorized;
-// lỗi của identity (step_up_required giữ cookie, role_immutable, version
-// cũ) được giữ nguyên mã bởi forward.
-func (s *server) ChangeRole(w http.ResponseWriter, r *http.Request, code string) {
+// Idempotency-Key của trình duyệt được chuyển tiếp nguyên, không gửi thì tự
+// sinh một UUID mới; lỗi của identity (step_up_required giữ cookie,
+// role_immutable, version cũ) được giữ nguyên mã bởi forward.
+func (s *server) ChangeRole(w http.ResponseWriter, r *http.Request, code string, params gen.ChangeRoleParams) {
 	var body gen.ChangeRoleRequest
 	if !decodeBody(w, r, &body) {
 		return
@@ -86,9 +89,9 @@ func (s *server) ChangeRole(w http.ResponseWriter, r *http.Request, code string)
 		Version:     body.Version,
 		Permissions: body.Permissions,
 	}
-	params := &identity.ChangeRoleParams{IdempotencyKey: idempotencyKey(nil)}
+	forward := &identity.ChangeRoleParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ChangeRole(ctx, code, params, req, bearer)
+		return s.deps.Identity.ChangeRole(ctx, code, forward, req, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil

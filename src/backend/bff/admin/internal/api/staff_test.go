@@ -399,6 +399,7 @@ type staffWriteCapture struct {
 	unlockID   string
 	linkAuth   string
 	linkID     string
+	keys       map[string]string
 }
 
 // wantActivationURL là link kích hoạt kỳ vọng `<ADMIN_ORIGIN>/activate#token=<token>`.
@@ -418,11 +419,16 @@ const changeAssignmentsJSON = `{"version":3,"assignments":[{"roleCode":"warehous
 // setStaffWriteHandlers đặt năm route ghi nhân viên của identity giả dùng
 // chung bộ ghi bắt; bearer lạ bị trả 401 unauthorized như identity thật.
 func setStaffWriteHandlers(e *testEnv, c *staffWriteCapture) {
+	if c.keys == nil {
+		c.keys = map[string]string{}
+	}
 	checkAuth := func(r *http.Request) bool {
 		auth := r.Header.Get("Authorization")
 		return auth == "Bearer "+accessTok || auth == "Bearer AT-new"
 	}
+	recordKey := func(r *http.Request) { c.keys[r.Method+" "+r.URL.Path] = r.Header.Get("Idempotency-Key") }
 	e.f.set("POST /staff", func(w http.ResponseWriter, r *http.Request) {
+		recordKey(r)
 		c.createAuth = r.Header.Get("Authorization")
 		_ = json.NewDecoder(r.Body).Decode(&c.createBody)
 		if !checkAuth(r) {
@@ -434,6 +440,7 @@ func setStaffWriteHandlers(e *testEnv, c *staffWriteCapture) {
 		fmt.Fprintf(w, `{"id":%q,"activationToken":%q}`, staffNewID, staffToken)
 	})
 	e.f.set("PUT /staff/"+staffDucID+"/assignments", func(w http.ResponseWriter, r *http.Request) {
+		recordKey(r)
 		c.assignAuth = r.Header.Get("Authorization")
 		parts := strings.Split(r.URL.Path, "/")
 		c.assignID = parts[2]
@@ -445,6 +452,7 @@ func setStaffWriteHandlers(e *testEnv, c *staffWriteCapture) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	e.f.set("POST /staff/"+staffAnhID+"/lock", func(w http.ResponseWriter, r *http.Request) {
+		recordKey(r)
 		c.lockAuth = r.Header.Get("Authorization")
 		c.lockID = strings.Split(r.URL.Path, "/")[2]
 		if !checkAuth(r) {
@@ -454,6 +462,7 @@ func setStaffWriteHandlers(e *testEnv, c *staffWriteCapture) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	e.f.set("POST /staff/"+staffDucID+"/unlock", func(w http.ResponseWriter, r *http.Request) {
+		recordKey(r)
 		c.unlockAuth = r.Header.Get("Authorization")
 		c.unlockID = strings.Split(r.URL.Path, "/")[2]
 		if !checkAuth(r) {
@@ -463,6 +472,7 @@ func setStaffWriteHandlers(e *testEnv, c *staffWriteCapture) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	e.f.set("POST /staff/"+staffAnhID+"/activation-link", func(w http.ResponseWriter, r *http.Request) {
+		recordKey(r)
 		c.linkAuth = r.Header.Get("Authorization")
 		c.linkID = strings.Split(r.URL.Path, "/")[2]
 		if !checkAuth(r) {
@@ -1027,5 +1037,102 @@ func TestStaffWriteLogsNoLink(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("log chứa %q: %s", secret, out)
 		}
+	}
+}
+
+// staffBrowserKey là khóa chống trùng trình duyệt gửi cho năm thao tác ghi
+// nhân viên; dạng UUID bất kỳ, không cần v4 vì BFF chuyển tiếp nguyên.
+const staffBrowserKey = "0193e5a0-0000-7000-8000-0000000000b1"
+
+// withIdempotencyKey đặt header Idempotency-Key trên request tới BFF.
+func withIdempotencyKey(key string, c *http.Cookie) func(*http.Request) {
+	return func(r *http.Request) {
+		r.Header.Set("Idempotency-Key", key)
+		r.AddCookie(c)
+	}
+}
+
+// TestStaffWriteForwardsBrowserKey kiểm năm thao tác ghi nhân viên: trình
+// duyệt gửi khóa cho trước thì identity nhận đúng khóa đó; trình duyệt
+// không gửi thì identity nhận một UUID.
+func TestStaffWriteForwardsBrowserKey(t *testing.T) {
+	for _, tc := range staffWriteCases {
+		t.Run(tc.name+" khóa của trình duyệt", func(t *testing.T) {
+			e := newEnv(t)
+			c := &staffWriteCapture{}
+			setStaffWriteHandlers(e, c)
+			res := e.do(t, tc.method, tc.path, tc.body, withIdempotencyKey(staffBrowserKey, e.cookie(t, freshData())))
+			body := readBody(t, res)
+			if res.StatusCode >= 300 {
+				t.Fatalf("status = %d; body %s", res.StatusCode, body)
+			}
+			if got := c.keys[tc.route]; got != staffBrowserKey {
+				t.Errorf("identity nhận Idempotency-Key = %q, muốn khóa của trình duyệt %q", got, staffBrowserKey)
+			}
+			if n := e.f.count(tc.route); n != 1 {
+				t.Errorf("gọi identity %d lần, muốn 1", n)
+			}
+		})
+		t.Run(tc.name+" không gửi khóa", func(t *testing.T) {
+			e := newEnv(t)
+			c := &staffWriteCapture{}
+			setStaffWriteHandlers(e, c)
+			res := e.do(t, tc.method, tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+			body := readBody(t, res)
+			if res.StatusCode >= 300 {
+				t.Fatalf("status = %d; body %s", res.StatusCode, body)
+			}
+			if got := c.keys[tc.route]; got == "" {
+				t.Errorf("identity không nhận Idempotency-Key khi trình duyệt không gửi")
+			}
+			if n := e.f.count(tc.route); n != 1 {
+				t.Errorf("gọi identity %d lần, muốn 1", n)
+			}
+		})
+	}
+}
+
+// TestStaffWriteInvalidBrowserKeyIs400 kiểm năm thao tác ghi nhân viên: khóa
+// `abc` bị bộ kiểm hợp đồng chặn 400 invalid_request trước handler, identity
+// không bị gọi và cookie không bị đụng.
+func TestStaffWriteInvalidBrowserKeyIs400(t *testing.T) {
+	for _, tc := range staffWriteCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			setStaffWriteHandlers(e, &staffWriteCapture{})
+			res := e.do(t, tc.method, tc.path, tc.body, withIdempotencyKey("abc", e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusBadRequest, "invalid_request")
+			wantNoSetCookie(t, res)
+			if n := e.f.count(tc.route); n != 0 {
+				t.Errorf("gọi identity %d lần khi khóa hỏng", n)
+			}
+		})
+	}
+}
+
+// TestStaffWriteWithheldKeepsCode kiểm tạo nhân viên và cấp lại link khi
+// identity trả 409 idempotency_result_withheld thì BFF giữ nguyên status và
+// mã, không đụng cookie, identity vẫn được gọi một lần.
+func TestStaffWriteWithheldKeepsCode(t *testing.T) {
+	cases := []struct {
+		name, method, path, body, route string
+	}{
+		{"tạo", "POST", "/api/staff", createStaffJSON, "POST /staff"},
+		{"cấp lại link", "POST", "/api/staff/" + staffAnhID + "/activation-link", "", "POST /staff/" + staffAnhID + "/activation-link"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			setStaffWriteHandlers(e, &staffWriteCapture{})
+			e.f.set(tc.route, func(w http.ResponseWriter, _ *http.Request) {
+				problem(w, http.StatusConflict, "idempotency_result_withheld")
+			})
+			res := e.do(t, tc.method, tc.path, tc.body, withCookie(e.cookie(t, freshData())))
+			wantProblem(t, res, http.StatusConflict, "idempotency_result_withheld")
+			wantNoSetCookie(t, res)
+			if n := e.f.count(tc.route); n != 1 {
+				t.Errorf("gọi identity %d lần, muốn 1 (409 withheld vẫn tới identity)", n)
+			}
+		})
 	}
 }

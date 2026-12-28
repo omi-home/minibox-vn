@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: bff-admin
-  version: 2.0.0
+  version: 2.1.0
   description: Hợp đồng API của BFF admin (mặt tiền phiên đăng nhập cho app admin). Không response nào chứa token; phiên chỉ nằm trong cookie mã hóa của trình duyệt.
 paths:
   /api/session:
@@ -278,6 +278,8 @@ paths:
     post:
       operationId: createStaff
       summary: Tạo nhân viên mới; cần phiên đã qua MFA, quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống. Link kích hoạt một lần được dựng từ origin của app admin và chỉ trả về trình duyệt.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -310,7 +312,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Email đã được sử dụng (`email_taken`).
+          description: Email đã được sử dụng (`email_taken`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
           content:
             application/problem+json:
               schema:
@@ -370,6 +372,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -404,7 +407,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`).
+          description: Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -424,6 +427,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: Đã khóa nhân viên và thu hồi mọi phiên của người đó.
@@ -448,7 +452,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`).
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -468,6 +472,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: Đã mở khóa nhân viên; không thu hồi phiên nào.
@@ -492,7 +497,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`).
+          description: Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -512,6 +517,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: Đã cấp lại link kích hoạt; trả link một lần và thu hồi mọi phiên của người đó.
@@ -540,7 +546,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`).
+          description: Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`).
           content:
             application/problem+json:
               schema:
@@ -625,6 +631,7 @@ paths:
           schema:
             type: string
             pattern: "^[a-z0-9_-]+$"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -659,7 +666,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`).
+          description: Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`).
           content:
             application/problem+json:
               schema:
@@ -745,6 +752,15 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới.
+      schema:
+        type: string
+        format: uuid
   responses:
     InvalidRequest:
       description: Yêu cầu không hợp lệ (`invalid_request`).

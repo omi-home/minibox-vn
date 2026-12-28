@@ -99,10 +99,12 @@ func assignmentInputs(inputs []gen.AssignmentInput) []identity.AssignmentInput {
 
 // CreateStaff tạo nhân viên mới qua identity rồi dựng activationUrl từ
 // origin của app admin và token dạng gốc identity trả về, kèm id vừa tạo:
-// bearer mang access token của phiên đã qua authorized; lỗi của identity
-// (thiếu quyền, step_up_required, email đã dùng) được giữ nguyên mã bởi
-// forward, step_up_required giữ cookie; link không được ghi nhật ký.
-func (s *server) CreateStaff(w http.ResponseWriter, r *http.Request) {
+// bearer mang access token của phiên đã qua authorized; Idempotency-Key của
+// trình duyệt được chuyển tiếp nguyên, không gửi thì tự sinh một UUID mới;
+// lỗi của identity (thiếu quyền, step_up_required, email đã dùng) được giữ
+// nguyên mã bởi forward, step_up_required giữ cookie; link không được ghi
+// nhật ký.
+func (s *server) CreateStaff(w http.ResponseWriter, r *http.Request, params gen.CreateStaffParams) {
 	var body gen.CreateStaffRequest
 	if !decodeBody(w, r, &body) {
 		return
@@ -115,9 +117,9 @@ func (s *server) CreateStaff(w http.ResponseWriter, r *http.Request) {
 		inputs := assignmentInputs(*body.Assignments)
 		req.Assignments = &inputs
 	}
-	params := &identity.CreateStaffParams{IdempotencyKey: idempotencyKey(nil)}
+	forward := &identity.CreateStaffParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.CreateStaff(ctx, params, req, bearer)
+		return s.deps.Identity.CreateStaff(ctx, forward, req, bearer)
 	}, func(resp *http.Response) error {
 		var out identity.CreatedStaff
 		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -134,9 +136,11 @@ func (s *server) CreateStaff(w http.ResponseWriter, r *http.Request) {
 
 // ChangeAssignments thay toàn bộ phân công của một nhân viên qua identity
 // rồi trả 204 không body: bearer mang access token của phiên đã qua
-// authorized; lỗi của identity (step_up_required, version cũ, gỡ chủ shop
-// cuối cùng) được giữ nguyên mã bởi forward, step_up_required giữ cookie.
-func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id types.UUID) {
+// authorized; Idempotency-Key của trình duyệt được chuyển tiếp nguyên, không
+// gửi thì tự sinh một UUID mới; lỗi của identity (step_up_required, version
+// cũ, gỡ chủ shop cuối cùng) được giữ nguyên mã bởi forward, step_up_required
+// giữ cookie.
+func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id types.UUID, params gen.ChangeAssignmentsParams) {
 	var body gen.ChangeAssignmentsRequest
 	if !decodeBody(w, r, &body) {
 		return
@@ -145,9 +149,9 @@ func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id ty
 		Version:     body.Version,
 		Assignments: assignmentInputs(body.Assignments),
 	}
-	params := &identity.ChangeAssignmentsParams{IdempotencyKey: idempotencyKey(nil)}
+	forward := &identity.ChangeAssignmentsParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ChangeAssignments(ctx, id, params, req, bearer)
+		return s.deps.Identity.ChangeAssignments(ctx, id, forward, req, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -155,13 +159,14 @@ func (s *server) ChangeAssignments(w http.ResponseWriter, r *http.Request, id ty
 }
 
 // LockStaff khóa một nhân viên qua identity rồi trả 204 không body: bearer
-// mang access token của phiên đã qua authorized; lỗi của identity
-// (step_up_required, khóa chủ shop cuối cùng) được giữ nguyên mã bởi
-// forward, step_up_required giữ cookie.
-func (s *server) LockStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
-	params := &identity.LockStaffParams{IdempotencyKey: idempotencyKey(nil)}
+// mang access token của phiên đã qua authorized; Idempotency-Key của trình
+// duyệt được chuyển tiếp nguyên, không gửi thì tự sinh một UUID mới; lỗi của
+// identity (step_up_required, khóa chủ shop cuối cùng) được giữ nguyên mã
+// bởi forward, step_up_required giữ cookie.
+func (s *server) LockStaff(w http.ResponseWriter, r *http.Request, id types.UUID, params gen.LockStaffParams) {
+	forward := &identity.LockStaffParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.LockStaff(ctx, id, params, bearer)
+		return s.deps.Identity.LockStaff(ctx, id, forward, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -169,13 +174,14 @@ func (s *server) LockStaff(w http.ResponseWriter, r *http.Request, id types.UUID
 }
 
 // UnlockStaff mở khóa một nhân viên qua identity rồi trả 204 không body:
-// bearer mang access token của phiên đã qua authorized; lỗi của identity
-// (step_up_required, tài khoản không ở trạng thái đã khóa) được giữ nguyên
-// mã bởi forward, step_up_required giữ cookie.
-func (s *server) UnlockStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
-	params := &identity.UnlockStaffParams{IdempotencyKey: idempotencyKey(nil)}
+// bearer mang access token của phiên đã qua authorized; Idempotency-Key của
+// trình duyệt được chuyển tiếp nguyên, không gửi thì tự sinh một UUID mới;
+// lỗi của identity (step_up_required, tài khoản không ở trạng thái đã khóa)
+// được giữ nguyên mã bởi forward, step_up_required giữ cookie.
+func (s *server) UnlockStaff(w http.ResponseWriter, r *http.Request, id types.UUID, params gen.UnlockStaffParams) {
+	forward := &identity.UnlockStaffParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.UnlockStaff(ctx, id, params, bearer)
+		return s.deps.Identity.UnlockStaff(ctx, id, forward, bearer)
 	}, func(resp *http.Response) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
@@ -184,14 +190,15 @@ func (s *server) UnlockStaff(w http.ResponseWriter, r *http.Request, id types.UU
 
 // ResetStaff cấp lại link kích hoạt cho một nhân viên qua identity rồi
 // dựng activationUrl từ origin của app admin và token dạng gốc identity
-// trả về: bearer mang access token của phiên đã qua authorized; lỗi của
-// identity (step_up_required, cấp lại link của chủ shop cuối cùng) được
-// giữ nguyên mã bởi forward, step_up_required giữ cookie; link không được
-// ghi nhật ký.
-func (s *server) ResetStaff(w http.ResponseWriter, r *http.Request, id types.UUID) {
-	params := &identity.ResetStaffParams{IdempotencyKey: idempotencyKey(nil)}
+// trả về: bearer mang access token của phiên đã qua authorized;
+// Idempotency-Key của trình duyệt được chuyển tiếp nguyên, không gửi thì tự
+// sinh một UUID mới; lỗi của identity (step_up_required, cấp lại link của
+// chủ shop cuối cùng) được giữ nguyên mã bởi forward, step_up_required giữ
+// cookie; link không được ghi nhật ký.
+func (s *server) ResetStaff(w http.ResponseWriter, r *http.Request, id types.UUID, params gen.ResetStaffParams) {
+	forward := &identity.ResetStaffParams{IdempotencyKey: idempotencyKey((*types.UUID)(params.IdempotencyKey))}
 	s.forward(w, r, func(ctx context.Context, bearer identity.RequestEditorFn) (*http.Response, error) {
-		return s.deps.Identity.ResetStaff(ctx, id, params, bearer)
+		return s.deps.Identity.ResetStaff(ctx, id, forward, bearer)
 	}, func(resp *http.Response) error {
 		var out identity.StaffActivationLink
 		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
