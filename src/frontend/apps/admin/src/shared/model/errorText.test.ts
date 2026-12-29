@@ -16,6 +16,9 @@ const KNOWN_CODES = [
   "email_invalid",
   "email_taken",
   "forbidden",
+  "idempotency_in_progress",
+  "idempotency_key_reused",
+  "idempotency_result_withheld",
   "invalid_credentials",
   "invalid_request",
   "last_owner",
@@ -48,6 +51,24 @@ test("mã đã biết trả câu tiếng Việt tương ứng trong messages.err
       messages.errors[code],
     );
   }
+});
+
+test("idempotency_result_withheld nói thao tác đã làm và chỉ cách cấp lại link", () => {
+  expect(errorText({ code: "idempotency_result_withheld" })).toBe(
+    "Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.",
+  );
+});
+
+test("idempotency_in_progress bảo chờ rồi thử lại", () => {
+  expect(errorText({ code: "idempotency_in_progress" })).toBe(
+    "Thao tác đang được xử lý. Hãy chờ vài giây rồi thử lại.",
+  );
+});
+
+test("idempotency_key_reused bảo thử lại", () => {
+  expect(errorText({ code: "idempotency_key_reused" })).toBe(
+    "Yêu cầu không khớp với lần gửi trước. Hãy thử lại.",
+  );
 });
 
 test("invalid_credentials giữ câu cũ của màn đăng nhập", () => {

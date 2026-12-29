@@ -1,15 +1,16 @@
 /** Các nhóm test, theo thứ tự chạy. */
-export const GROUPS = ["scripts", "contracts", "go", "frontend", "e2e"];
+export const GROUPS = ["scripts", "contracts", "go", "rabbitmq", "frontend", "e2e"];
 
 const rules = [
   [/^(?:.*\.md|docs\/.*)$/, []],
-  [/^contracts\//, ["contracts", "go", "frontend", "e2e"]],
-  [/^src\/backend\//, ["go", "e2e"]],
-  [/^database\//, ["go", "e2e"]],
+  [/^contracts\//, ["contracts", "go", "rabbitmq", "frontend", "e2e"]],
+  [/^src\/backend\//, ["go", "rabbitmq", "e2e"]],
+  [/^database\//, ["go", "rabbitmq", "e2e"]],
   [/^scripts\/e2e\.mjs$/, ["scripts", "e2e"]],
   [/^scripts\/dev\.mjs$/, ["scripts", "e2e"]],
   [/^scripts\/images\.mjs$/, ["scripts", "e2e"]],
-  [/^scripts\/(?:test\.mjs|lib\/goLint\.mjs|lib\/goTestOutput\.mjs|lib\/goCoverage\.mjs)$/, ["scripts", "go", "e2e"]],
+  [/^scripts\/(?:test\.mjs|lib\/goLint\.mjs|lib\/goTestOutput\.mjs|lib\/goCoverage\.mjs)$/, ["scripts", "go", "rabbitmq", "e2e"]],
+  [/^scripts\/lib\/(?:rabbitmqTests|testContainers)\.mjs$/, ["scripts", "rabbitmq", "e2e"]],
   [/^scripts\/lib\//, ["scripts", "e2e"]],
   [/^scripts\//, ["scripts"]],
   [/^deploy\//, ["e2e"]],

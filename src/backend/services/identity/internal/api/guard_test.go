@@ -94,11 +94,67 @@ func TestGuardTableMatchesContract(t *testing.T) {
 	}
 }
 
+// TestOnceRoutes kiểm đúng sáu thao tác ghi khai once: mọi route có quyền
+// .manage đều có, mã thành công khớp hợp đồng, và chỉ hai thao tác trả link giữ kết quả.
+func TestOnceRoutes(t *testing.T) {
+	want := map[string]once{
+		"CreateStaff":       {status: http.StatusCreated, withhold: true},
+		"ChangeAssignments": {status: http.StatusNoContent},
+		"LockStaff":         {status: http.StatusNoContent},
+		"UnlockStaff":       {status: http.StatusNoContent},
+		"ResetStaff":        {status: http.StatusOK, withhold: true},
+		"ChangeRole":        {status: http.StatusNoContent},
+	}
+	for id, a := range routes {
+		if strings.HasSuffix(a.permission, ".manage") && a.once == nil {
+			t.Errorf("%s có quyền %s nhưng không khai once", id, a.permission)
+		}
+		w, ok := want[id]
+		if ok != (a.once != nil) || (ok && *a.once != w) {
+			t.Errorf("%s: once = %+v, muốn %+v (có khai: %v)", id, a.once, w, ok)
+		}
+	}
+
+	spec, err := gen.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range spec.Paths.Map() {
+		for _, op := range item.Operations() {
+			w, ok := want[strings.ToUpper(op.OperationID[:1])+op.OperationID[1:]]
+			if ok && op.Responses.Status(w.status) == nil {
+				t.Errorf("hợp đồng của %s không có mã %d", op.OperationID, w.status)
+			}
+		}
+	}
+}
+
+// TestCreateStaffExtraPermission kiểm chỉ phân công khác rỗng mới đòi thêm quyền.
+func TestCreateStaffExtraPermission(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		assignments *[]gen.AssignmentInput
+		want        string
+	}{
+		{"không gửi", nil, ""},
+		{"rỗng", &[]gen.AssignmentInput{}, ""},
+		{"hai phân công", &[]gen.AssignmentInput{{RoleCode: "warehouse"}, {RoleCode: "technical"}}, "identity.assignment.manage"},
+	} {
+		request := gen.CreateStaffRequestObject{Body: &gen.CreateStaffJSONRequestBody{Assignments: c.assignments}}
+		if got := createStaffExtraPermission(request); got != c.want {
+			t.Errorf("%s: %q, muốn %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestGuard(t *testing.T) {
-	const perm = "identity.staff.manage"
+	const perm, extra = "identity.staff.manage", "identity.assignment.manage"
 	setRoute(t, "TestSignedIn", access{})
 	setRoute(t, "TestPermission", access{permission: perm})
 	setRoute(t, "TestStepUp", access{permission: perm, stepUp: true})
+
+	setRoute(t, "TestExtra", access{permission: perm, stepUp: true, extraPermission: func(any) string { return extra }})
+	setRoute(t, "TestNoExtra", access{permission: perm, extraPermission: func(any) string { return "" }})
 
 	keys := newGuardKeys(t)
 	now := time.Now().Truncate(time.Second)
@@ -116,6 +172,9 @@ func TestGuard(t *testing.T) {
 	full := keys.token(t, now, fresh, "staff", mfa, granted)
 	fullLimit := keys.token(t, now, limit, "staff", mfa, granted)
 	fullOld := keys.token(t, now, old, "staff", mfa, granted)
+
+	both := keys.token(t, now, fresh, "staff", mfa, map[string][]string{"*": {perm, extra}})
+	extraScoped := keys.token(t, now, fresh, "staff", mfa, map[string][]string{"*": {perm}, "wh:kho-hn": {extra}})
 
 	cases := []struct {
 		name      string
@@ -143,6 +202,11 @@ func TestGuard(t *testing.T) {
 		{"step-up với auth_time cũ", "TestStepUp", fullOld, 401, "step_up_required"},
 		{"step-up đúng 5 phút", "TestStepUp", fullLimit, 200, ""},
 		{"step-up vừa xác thực", "TestStepUp", full, 200, ""},
+		{"thiếu quyền theo nội dung", "TestExtra", full, 403, "forbidden"},
+		{"quyền theo nội dung chỉ trong một kho", "TestExtra", extraScoped, 403, "forbidden"},
+		{"thiếu quyền theo nội dung xét trước step-up", "TestExtra", fullOld, 403, "forbidden"},
+		{"đủ quyền theo nội dung", "TestExtra", both, 200, ""},
+		{"nội dung không đòi thêm quyền", "TestNoExtra", full, 200, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

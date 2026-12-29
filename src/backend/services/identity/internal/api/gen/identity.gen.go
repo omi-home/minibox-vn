@@ -323,6 +323,9 @@ type VerifyMFARequest struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = openapi_types.UUID
+
 // InvalidRequest Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
 type InvalidRequest = Problem
 
@@ -354,6 +357,42 @@ type ListAuditParams struct {
 type LoginParams struct {
 	// XClientAddress Địa chỉ IP của người thử đăng nhập, do BFF đặt; giá trị không phải IP hợp lệ thì bị bỏ qua, giá trị dài quá 45 ký tự trả 400 `invalid_request`.
 	XClientAddress *string `json:"X-Client-Address,omitempty"`
+}
+
+// ChangeRoleParams defines parameters for ChangeRole.
+type ChangeRoleParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CreateStaffParams defines parameters for CreateStaff.
+type CreateStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ResetStaffParams defines parameters for ResetStaff.
+type ResetStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ChangeAssignmentsParams defines parameters for ChangeAssignments.
+type ChangeAssignmentsParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LockStaffParams defines parameters for LockStaff.
+type LockStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// UnlockStaffParams defines parameters for UnlockStaff.
+type UnlockStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ActivateJSONRequestBody defines body for Activate for application/json ContentType.
@@ -426,28 +465,28 @@ type ServerInterface interface {
 	GetRole(w http.ResponseWriter, r *http.Request, code string)
 	// ChangeRole Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	// (PUT /roles/{code}/permissions)
-	ChangeRole(w http.ResponseWriter, r *http.Request, code string)
+	ChangeRole(w http.ResponseWriter, r *http.Request, code string, params ChangeRoleParams)
 	// ListStaff Danh sách nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	// (GET /staff)
 	ListStaff(w http.ResponseWriter, r *http.Request)
 	// CreateStaff Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
 	// (POST /staff)
-	CreateStaff(w http.ResponseWriter, r *http.Request)
+	CreateStaff(w http.ResponseWriter, r *http.Request, params CreateStaffParams)
 	// GetStaff Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	// (GET /staff/{id})
 	GetStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// ResetStaff Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	// (POST /staff/{id}/activation-link)
-	ResetStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	ResetStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ResetStaffParams)
 	// ChangeAssignments Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	// (PUT /staff/{id}/assignments)
-	ChangeAssignments(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	ChangeAssignments(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ChangeAssignmentsParams)
 	// LockStaff Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	// (POST /staff/{id}/lock)
-	LockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	LockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params LockStaffParams)
 	// UnlockStaff Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	// (POST /staff/{id}/unlock)
-	UnlockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	UnlockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params UnlockStaffParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -765,8 +804,36 @@ func (siw *ServerInterfaceWrapper) ChangeRole(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangeRoleParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ChangeRole(w, r, code)
+		siw.Handler.ChangeRole(w, r, code, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -793,8 +860,39 @@ func (siw *ServerInterfaceWrapper) ListStaff(w http.ResponseWriter, r *http.Requ
 // CreateStaff operation middleware
 func (siw *ServerInterfaceWrapper) CreateStaff(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateStaffParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateStaff(w, r)
+		siw.Handler.CreateStaff(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -845,8 +943,36 @@ func (siw *ServerInterfaceWrapper) ResetStaff(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResetStaffParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ResetStaff(w, r, id)
+		siw.Handler.ResetStaff(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -871,8 +997,36 @@ func (siw *ServerInterfaceWrapper) ChangeAssignments(w http.ResponseWriter, r *h
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangeAssignmentsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ChangeAssignments(w, r, id)
+		siw.Handler.ChangeAssignments(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -897,8 +1051,36 @@ func (siw *ServerInterfaceWrapper) LockStaff(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LockStaffParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.LockStaff(w, r, id)
+		siw.Handler.LockStaff(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -923,8 +1105,36 @@ func (siw *ServerInterfaceWrapper) UnlockStaff(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UnlockStaffParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UnlockStaff(w, r, id)
+		siw.Handler.UnlockStaff(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1927,8 +2137,9 @@ func (response GetRole404ApplicationProblemPlusJSONResponse) VisitGetRoleRespons
 }
 
 type ChangeRoleRequestObject struct {
-	Code string `json:"code"`
-	Body *ChangeRoleJSONRequestBody
+	Code   string `json:"code"`
+	Params ChangeRoleParams
+	Body   *ChangeRoleJSONRequestBody
 }
 
 type ChangeRoleResponseObject interface {
@@ -2079,7 +2290,8 @@ func (response ListStaff403ApplicationProblemPlusJSONResponse) VisitListStaffRes
 }
 
 type CreateStaffRequestObject struct {
-	Body *CreateStaffJSONRequestBody
+	Params CreateStaffParams
+	Body   *CreateStaffJSONRequestBody
 }
 
 type CreateStaffResponseObject interface {
@@ -2253,7 +2465,8 @@ func (response GetStaff404ApplicationProblemPlusJSONResponse) VisitGetStaffRespo
 }
 
 type ResetStaffRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id     openapi_types.UUID `json:"id"`
+	Params ResetStaffParams
 }
 
 type ResetStaffResponseObject interface {
@@ -2363,8 +2576,9 @@ func (response ResetStaff413ApplicationProblemPlusJSONResponse) VisitResetStaffR
 }
 
 type ChangeAssignmentsRequestObject struct {
-	Id   openapi_types.UUID `json:"id"`
-	Body *ChangeAssignmentsJSONRequestBody
+	Id     openapi_types.UUID `json:"id"`
+	Params ChangeAssignmentsParams
+	Body   *ChangeAssignmentsJSONRequestBody
 }
 
 type ChangeAssignmentsResponseObject interface {
@@ -2466,7 +2680,8 @@ func (response ChangeAssignments413ApplicationProblemPlusJSONResponse) VisitChan
 }
 
 type LockStaffRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id     openapi_types.UUID `json:"id"`
+	Params LockStaffParams
 }
 
 type LockStaffResponseObject interface {
@@ -2570,7 +2785,8 @@ func (response LockStaff413ApplicationProblemPlusJSONResponse) VisitLockStaffRes
 }
 
 type UnlockStaffRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id     openapi_types.UUID `json:"id"`
+	Params UnlockStaffParams
 }
 
 type UnlockStaffResponseObject interface {
@@ -3123,10 +3339,11 @@ func (sh *strictHandler) GetRole(w http.ResponseWriter, r *http.Request, code st
 }
 
 // ChangeRole operation middleware
-func (sh *strictHandler) ChangeRole(w http.ResponseWriter, r *http.Request, code string) {
+func (sh *strictHandler) ChangeRole(w http.ResponseWriter, r *http.Request, code string, params ChangeRoleParams) {
 	var request ChangeRoleRequestObject
 
 	request.Code = code
+	request.Params = params
 
 	var body ChangeRoleJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -3180,8 +3397,10 @@ func (sh *strictHandler) ListStaff(w http.ResponseWriter, r *http.Request) {
 }
 
 // CreateStaff operation middleware
-func (sh *strictHandler) CreateStaff(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CreateStaff(w http.ResponseWriter, r *http.Request, params CreateStaffParams) {
 	var request CreateStaffRequestObject
+
+	request.Params = params
 
 	var body CreateStaffJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -3237,10 +3456,11 @@ func (sh *strictHandler) GetStaff(w http.ResponseWriter, r *http.Request, id ope
 }
 
 // ResetStaff operation middleware
-func (sh *strictHandler) ResetStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) ResetStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ResetStaffParams) {
 	var request ResetStaffRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ResetStaff(ctx, request.(ResetStaffRequestObject))
@@ -3263,10 +3483,11 @@ func (sh *strictHandler) ResetStaff(w http.ResponseWriter, r *http.Request, id o
 }
 
 // ChangeAssignments operation middleware
-func (sh *strictHandler) ChangeAssignments(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) ChangeAssignments(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params ChangeAssignmentsParams) {
 	var request ChangeAssignmentsRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	var body ChangeAssignmentsJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -3296,10 +3517,11 @@ func (sh *strictHandler) ChangeAssignments(w http.ResponseWriter, r *http.Reques
 }
 
 // LockStaff operation middleware
-func (sh *strictHandler) LockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) LockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params LockStaffParams) {
 	var request LockStaffRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.LockStaff(ctx, request.(LockStaffRequestObject))
@@ -3322,10 +3544,11 @@ func (sh *strictHandler) LockStaff(w http.ResponseWriter, r *http.Request, id op
 }
 
 // UnlockStaff operation middleware
-func (sh *strictHandler) UnlockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) UnlockStaff(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params UnlockStaffParams) {
 	var request UnlockStaffRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.UnlockStaff(ctx, request.(UnlockStaffRequestObject))
@@ -3352,88 +3575,92 @@ func (sh *strictHandler) UnlockStaff(w http.ResponseWriter, r *http.Request, id 
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"x2FkzTz98eAx/mnhawq+ZjuX3ZfocA4O/n8A",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

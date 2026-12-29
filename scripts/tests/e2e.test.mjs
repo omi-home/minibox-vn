@@ -5,6 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { E2E, E2E_PROJECT, runE2e } from "../e2e.mjs";
+import { DEV } from "../dev.mjs";
 
 /** deps giả ghi mọi lần gọi; `playwrightCode` là mã trả của Playwright. */
 function fakeDeps(playwrightCode = 0, { upFails = false, downFails = false } = {}) {
@@ -46,6 +47,13 @@ test("E2E dùng project minibox-e2e với cổng riêng (không phải cổng de
   assert.notEqual(E2E.ports.admin, 3101);
   assert.notEqual(E2E.ports.postgres, 5433);
   assert.ok(E2E.ports.admin > 0 && E2E.ports.postgres > 0);
+});
+
+test("E2E khai cổng RabbitMQ khác cổng dev (5683/15683)", async () => {
+  assert.equal(E2E.ports.rabbitmq, 5683);
+  assert.equal(E2E.ports.rabbitmqManagement, 15683);
+  assert.notEqual(E2E.ports.rabbitmq, DEV.ports.rabbitmq);
+  assert.notEqual(E2E.ports.rabbitmqManagement, DEV.ports.rabbitmqManagement);
 });
 
 test("runE2e dựng stack e2e, chạy Playwright rồi hạ stack", async () => {

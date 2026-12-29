@@ -64,6 +64,8 @@ const sent = async () => {
   const req = fetchMock.mock.calls[0]![0] as Request;
   return { method: req.method, path: new URL(req.url).pathname, body: await req.clone().json() };
 };
+const keyOf = (call: number) => (fetchMock.mock.calls[call]![0] as Request).headers.get("Idempotency-Key");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 test("mở sheet với phân công hiện tại: vai trò, mã farm và mã kho", () => {
   mount();
@@ -72,6 +74,49 @@ test("mở sheet với phân công hiện tại: vai trò, mã farm và mã kho"
   expect(values("Vai trò")).toEqual(["warehouse", "production"]);
   expect(values("Mã farm")).toEqual(["", "farm-01"]);
   expect(values("Mã kho")).toEqual(["kho-hn, kho-hcm", ""]);
+});
+
+test("lưu thành công rồi lưu lại đúng nội dung đó với cùng version thì khóa khác", async () => {
+  fetchMock.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount();
+  open();
+  save();
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  open();
+  save();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+});
+
+test("mất mạng rồi bấm lại không sửa gì thì cùng khóa; sửa một ô thì khóa khác", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount();
+  open();
+  save();
+  await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  save();
+  expect(keyOf(1)).toBe(keyOf(0));
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  open();
+  fireEvent.change(screen.getAllByLabelText(/^Mã farm/)[1]!, { target: { value: "farm-02" } });
+  save();
+  expect(keyOf(2)).toMatch(UUID);
+  expect(keyOf(2)).not.toBe(keyOf(0));
+});
+
+test("401 step_up_required xác thực xong thì lần gửi thứ hai cùng khóa", async () => {
+  fetchMock.mockResolvedValueOnce(problem(401, "step_up_required")).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(ok());
+  mount();
+  open();
+  save();
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  fireEvent.change(screen.getByLabelText(/Mã xác thực/), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Xác thực và tiếp tục" }));
+  await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+  expect(keyOf(0)).toMatch(UUID);
+  expect(keyOf(2)).toBe(keyOf(0));
 });
 
 test("lưu gửi version và toàn bộ phân công; thành công thì báo, đóng sheet và tải lại dữ liệu", async () => {

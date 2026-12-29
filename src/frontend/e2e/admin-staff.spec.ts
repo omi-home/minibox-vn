@@ -19,6 +19,7 @@ import {
  * `/api/staff` → 403 → chủ shop thêm quyền xem nhật ký cho vai trò kho → đăng nhập lại thì thấy mục Nhật ký
  * (người chỉ được giao kho `kho-hn` thì không) → khóa nhân viên thì đăng nhập bị từ chối → nhật ký có đủ các việc
  * trên kèm trước và sau; các trang mới không cuộn ngang ở bốn cỡ màn hình và không lỗi axe nghiêm trọng.
+ * Test phụ kiểm gửi trùng tạo nhân viên cùng một khóa chống trùng.
  */
 
 /** Tên hiển thị của chủ shop: phần trước `@` của email. */
@@ -32,6 +33,72 @@ const ANH = { name: "Trần Thị Ánh", email: "anh.tran@minibox.vn" };
 
 /** Nhân viên kho chỉ ở `kho-hn`: quyền của vai trò không lên toàn hệ thống. */
 const DUC = { name: "Đỗ Văn Đức", email: "duc.do@minibox.vn", warehouse: "kho-hn" };
+
+/**
+ * Nhân viên trong ca gửi trùng: chỉ ở `kho-hn` để kiểm phân công giới hạn, không phải toàn hệ thống.
+ */
+const ANH_TRUNG = { name: "Lê Thị Ánh", email: "anh.le@minibox.vn", warehouse: "kho-hn" };
+
+/**
+ * Gọi POST /api/staff từ trong trang hai lần với cùng `Idempotency-Key` và cùng nội dung.
+ * @param page - Trang của chủ shop.
+ * @returns Hai phản hồi kèm `status`, mã lỗi và body đã đọc thành text.
+ */
+async function createStaffTwice(page: Page): Promise<{
+  first: { status: number; code?: string; id?: string; activationUrl?: string };
+  second: { status: number; code?: string; bodyText: string };
+}> {
+  return page.evaluate(
+    async (input: { key: string; displayName: string; email: string; warehouse: string }) => {
+      const body = {
+        displayName: input.displayName,
+        email: input.email,
+        assignments: [{ roleCode: "warehouse", warehouses: [input.warehouse] }],
+      };
+      const send = async () => {
+        const res = await fetch("/api/staff", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": input.key },
+          body: JSON.stringify(body),
+        });
+        const text = await res.text();
+        const parsed = (JSON.parse(text) as { code?: string; id?: string; activationUrl?: string }) ?? {};
+        return { status: res.status, code: parsed.code, id: parsed.id, activationUrl: parsed.activationUrl, bodyText: text };
+      };
+      const first = await send();
+      const second = await send();
+      return { first, second };
+    },
+    { key: crypto.randomUUID(), displayName: ANH_TRUNG.name, email: ANH_TRUNG.email, warehouse: ANH_TRUNG.warehouse },
+  );
+}
+
+/**
+ * Lấy danh sách nhân viên từ API.
+ * @param page - Trang của chủ shop.
+ * @returns Danh sách nhân viên.
+ */
+async function listStaffApi(page: Page): Promise<{ id: string; displayName: string; email: string }[]> {
+  return page.evaluate(async () => {
+    const res = await fetch("/api/staff", { credentials: "same-origin" });
+    const data = (await res.json()) as { items?: { id: string; displayName: string; email: string }[] };
+    return data.items ?? [];
+  });
+}
+
+/**
+ * Lấy nhật ký `staff_created` của một đối tượng từ API.
+ * @param page - Trang của chủ shop.
+ * @returns Các dòng nhật ký khớp.
+ */
+async function listCreatedAuditApi(page: Page, subjectId: string): Promise<{ action: string; targetName: string; after: string[] }[]> {
+  return page.evaluate(async (id) => {
+    const res = await fetch(`/api/audit?action=staff_created&subjectId=${encodeURIComponent(id)}`, { credentials: "same-origin" });
+    const data = (await res.json()) as { items?: { action: string; targetName: string; after: string[] }[] };
+    return data.items ?? [];
+  }, subjectId);
+}
 
 /**
  * Chủ shop tạo một nhân viên kho rồi đóng hộp thoại link.
@@ -214,4 +281,33 @@ test("quản trị nhân viên: tạo, kích hoạt, thêm quyền cho vai trò,
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     await expectCleanAtEveryWidth(page);
   }
+});
+
+test("gửi trùng tạo nhân viên cùng khóa trả 409 giữ kết quả, một nhân viên và một dòng nhật ký", async ({ page }) => {
+  await signIn(page);
+
+  const { first, second } = await createStaffTwice(page);
+  expect(first.status).toBe(201);
+  expect(first.activationUrl).toMatch(/\/activate#token=/);
+  expect(second.status).toBe(409);
+  expect(second.code).toBe("idempotency_result_withheld");
+  expect(second.bodyText).not.toContain("activate#token=");
+  expect(first.id).toBeTruthy();
+
+  const staff = await listStaffApi(page);
+  const matching = staff.filter((s) => s.displayName === ANH_TRUNG.name);
+  expect(matching).toHaveLength(1);
+  expect(matching[0]).toEqual(expect.objectContaining({ email: ANH_TRUNG.email, id: first.id }));
+
+  const audits = await listCreatedAuditApi(page, first.id ?? "");
+  expect(audits).toHaveLength(1);
+  expect(audits[0]).toEqual(
+    expect.objectContaining({
+      action: "staff_created",
+      actorName: "chu",
+      before: [],
+      targetName: ANH_TRUNG.name,
+      after: [`${ROLE}: ${ANH_TRUNG.warehouse}`],
+    }),
+  );
 });

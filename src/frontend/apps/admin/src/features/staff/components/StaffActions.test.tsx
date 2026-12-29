@@ -44,6 +44,8 @@ const mount = (status: "pending" | "active" | "locked", lastActiveOwner = false)
 
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const confirm = (label: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: label }));
+const keyOf = (call: number) => (fetchMock.mock.calls[call]![0] as Request).headers.get("Idempotency-Key");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 test("khóa: hỏi xác nhận, gửi lệnh, toast và tải lại dữ liệu", async () => {
   fetchMock.mockResolvedValueOnce(ok());
@@ -181,6 +183,108 @@ test("mở khóa bị dừng vì đóng hộp thoại xác thực: nhả trạng
   click("Mở khóa tài khoản");
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
+});
+
+test("khóa mất mạng bấm lại giữ cùng khóa", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok());
+  mount("active");
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." }));
+  expect(keyOf(0)).toMatch(UUID);
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã khóa Đức Ánh" }));
+  expect(keyOf(1)).toBe(keyOf(0));
+  expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/lock"]);
+});
+
+test("khóa xong mở khóa dùng khóa khác; đóng xác thực rồi bấm lại giữ khóa mở khóa", async () => {
+  fetchMock
+    .mockResolvedValueOnce(ok())
+    .mockResolvedValueOnce(problem(401, "step_up_required"))
+    .mockResolvedValueOnce(ok());
+  const { rerender } = mount("active");
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã khóa Đức Ánh" }));
+  expect(keyOf(0)).toMatch(UUID);
+  rerender(
+    <StepUpProvider>
+      <StaffActions staff={{ id: "nv-7", displayName: "Đức Ánh", status: "locked", lastActiveOwner: false }} />
+    </StepUpProvider>,
+  );
+  click("Mở khóa tài khoản");
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Xác thực lại" })).toBeNull());
+  click("Mở khóa tài khoản");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  expect(keyOf(2)).toBe(keyOf(1));
+  expect(await request(2)).toEqual(["POST", "/api/staff/nv-7/unlock"]);
+});
+
+test("401 step_up_required khi khóa: xác thực xong gửi lại cùng khóa", async () => {
+  fetchMock.mockResolvedValueOnce(problem(401, "step_up_required")).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(ok());
+  mount("active");
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await screen.findByRole("dialog", { name: "Xác thực lại" });
+  fireEvent.change(screen.getByLabelText(/Mã xác thực/), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Xác thực và tiếp tục" }));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã khóa Đức Ánh" }));
+  expect(keyOf(0)).toMatch(UUID);
+  expect(keyOf(2)).toBe(keyOf(0));
+});
+
+test("cấp lại link nhận 409 idempotency_result_withheld: toast đúng câu, không mở hộp link, bấm lại gửi khóa mới và hiện link", async () => {
+  fetchMock.mockResolvedValueOnce(problem(409, "idempotency_result_withheld")).mockResolvedValueOnce(issued());
+  mount("pending");
+  click("Cấp lại link kích hoạt");
+  confirm("Cấp link mới");
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith({
+      tone: "danger",
+      title: "Thao tác đã được thực hiện. Nếu chưa nhận được link kích hoạt, hãy mở nhân viên này và bấm Cấp lại link.",
+    }),
+  );
+  expect(screen.queryByRole("dialog", { name: "Link mới cho Đức Ánh" })).toBeNull();
+  expect(keyOf(0)).toMatch(UUID);
+  click("Cấp lại link kích hoạt");
+  confirm("Cấp link mới");
+  expect(await screen.findByRole("dialog", { name: "Link mới cho Đức Ánh" })).toBeTruthy();
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(await request(1)).toEqual(["POST", "/api/staff/nv-7/activation-link"]);
+});
+
+test("cấp lại link mất mạng bấm lại giữ cùng khóa", async () => {
+  fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(issued());
+  mount("pending");
+  click("Cấp lại link kích hoạt");
+  confirm("Cấp link mới");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: "danger", title: "Hệ thống tạm thời gián đoạn. Thử lại sau ít phút." }));
+  expect(keyOf(0)).toMatch(UUID);
+  click("Cấp lại link kích hoạt");
+  confirm("Cấp link mới");
+  expect(await screen.findByRole("dialog", { name: "Link mới cho Đức Ánh" })).toBeTruthy();
+  expect(keyOf(1)).toBe(keyOf(0));
+});
+
+test("khóa thành công rồi bấm khóa lại cùng nội dung dùng khóa mới", async () => {
+  fetchMock.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  mount("active");
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Đã khóa Đức Ánh" }));
+  expect(keyOf(0)).toMatch(UUID);
+  click("Khóa tài khoản");
+  confirm("Khóa tài khoản");
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(keyOf(1)).toMatch(UUID);
+  expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
 test("502 thân rỗng: toast lỗi, không báo đã khóa, không tải lại", async () => {

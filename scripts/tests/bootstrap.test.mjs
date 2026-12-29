@@ -97,6 +97,14 @@ test("bootstrap nhận tên container khác mặc định", async () => {
   assert.ok(!calls[0].includes("minibox-vn-dev-database-postgres"));
 });
 
+test("bootstrap.sql đọc tham số extra services; luồng thật không đặt tham số", async () => {
+  const sql = await readFile(new URL("../../database/bootstrap/bootstrap.sql", import.meta.url), "utf8");
+  assert.match(sql, /minibox\.extra_services/);
+  assert.match(sql, /string_to_array\(/);
+  const run = await readFile(new URL("../../database/bootstrap/run.mjs", import.meta.url), "utf8");
+  assert.ok(!run.includes("extra_services"), "run.mjs không được đặt minibox.extra_services");
+});
+
 test("tên container không hợp lệ bị từ chối, không gọi exec", async () => {
   for (const bad of ["", "-it", "a b", "../x"]) {
     let called = false;

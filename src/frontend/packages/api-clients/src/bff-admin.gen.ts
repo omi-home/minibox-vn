@@ -531,7 +531,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+        IdempotencyKey: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -932,7 +935,10 @@ export interface operations {
     createStaff: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -978,7 +984,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email đã được sử dụng (`email_taken`). */
+            /** @description Email đã được sử dụng (`email_taken`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1045,7 +1051,10 @@ export interface operations {
     changeAssignments: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: string;
             };
@@ -1100,7 +1109,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). */
+            /** @description Version đã cũ (`conflict`) hoặc gỡ chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1116,7 +1125,10 @@ export interface operations {
     lockStaff: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: string;
             };
@@ -1159,7 +1171,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). */
+            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc khóa chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1175,7 +1187,10 @@ export interface operations {
     unlockStaff: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: string;
             };
@@ -1218,7 +1233,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). */
+            /** @description Tài khoản không ở trạng thái đã khóa (`account_state_invalid`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1234,7 +1249,10 @@ export interface operations {
     resetStaff: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: string;
             };
@@ -1279,7 +1297,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`). */
+            /** @description Tài khoản đã khóa (`account_state_invalid`) hoặc cấp lại link của chủ shop cuối cùng (`last_owner`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`), lần gửi trước đang chạy (`idempotency_in_progress`) hoặc kết quả lần trước không được trả lại (`idempotency_result_withheld`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1385,7 +1403,10 @@ export interface operations {
     changeRole: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên. Không gửi thì BFF tự sinh một khóa mới. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 code: string;
             };
@@ -1440,7 +1461,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). */
+            /** @description Version đã cũ (`conflict`) hoặc vai trò Chủ shop không sửa được (`role_immutable`). Với `Idempotency-Key` còn có khóa đã dùng cho yêu cầu khác (`idempotency_key_reused`) hoặc lần gửi trước đang chạy (`idempotency_in_progress`). */
             409: {
                 headers: {
                     [name: string]: unknown;

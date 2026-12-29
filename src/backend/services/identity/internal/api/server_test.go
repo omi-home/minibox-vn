@@ -14,16 +14,19 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"minibox/internal/pgtest"
 	"minibox/pkg/audit"
 	"minibox/pkg/authn"
+	"minibox/pkg/idempotency"
 	"minibox/pkg/migrate"
 	"minibox/pkg/uow"
 	"minibox/services/identity/database"
@@ -120,7 +123,7 @@ func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := command.NewCreateOwner(tx, accounts, assignments, clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
+	out, err := command.NewCreateOwner(tx, accounts, assignments, store.NewEventPublisher(), clock).Handle(ctx, command.CreateOwnerInput{Email: ownerEmail, DisplayName: "Chủ shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,13 +146,14 @@ func setup(t *testing.T, overrides ...func(*api.Deps)) *env {
 		VerifyMFA:         command.NewVerifyMFA(tx, accounts, sessions, mfa, assignments, limiter, audit.Writer{}, signer, clock),
 		ChangePassword:    command.NewChangePassword(tx, accounts, sessions, hasher, limiter, audit.Writer{}, clock),
 		Staff:             query.NewStaff(tx, store.NewStaffReader()),
-		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
+		CreateStaff:       command.NewCreateStaff(tx, accounts, store.NewRoleRepo(), assignments, store.NewEventPublisher(), audit.Writer{}, clock),
 		ChangeAssignments: command.NewChangeAssignments(tx, accounts, store.NewRoleRepo(), assignments, audit.Writer{}, clock),
 		LockStaff:         command.NewLockStaff(tx, accounts, sessions, assignments, audit.Writer{}, clock),
 		ResetStaff:        command.NewResetStaff(tx, accounts, sessions, mfa, assignments, audit.Writer{}, clock),
 		Roles:             query.NewRoles(tx, store.NewRoleReader()),
 		ChangeRole:        command.NewChangeRole(tx, store.NewRoleRepo(), audit.Writer{}, clock),
 		Audit:             query.NewAudit(tx, store.NewAuditReader()),
+		Idempotency:       idempotency.New(tx),
 		Ping:              pool.Ping,
 	}
 	for _, override := range overrides {
@@ -176,7 +180,12 @@ func (r result) json(t *testing.T) map[string]any {
 	return m
 }
 
-func (e *env) do(t *testing.T, method, path, contentType, token string, body io.Reader) result {
+// keyedWrite khớp "METHOD đường dẫn" của sáu operation bắt buộc Idempotency-Key.
+var keyedWrite = regexp.MustCompile(`^(POST /staff(/[^/]+/(lock|unlock|activation-link))?|PUT /staff/[^/]+/assignments|PUT /roles/[^/]+/permissions)$`)
+
+// do gửi một request; sáu operation ghi được tự gắn một Idempotency-Key mới,
+// edits chạy sau cùng nên test đổi hay bỏ được header.
+func (e *env) do(t *testing.T, method, path, contentType, token string, body io.Reader, edits ...func(*http.Request)) result {
 	t.Helper()
 	req, err := http.NewRequest(method, e.srv.URL+path, body)
 	if err != nil {
@@ -187,6 +196,12 @@ func (e *env) do(t *testing.T, method, path, contentType, token string, body io.
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if keyedWrite.MatchString(method + " " + path) {
+		req.Header.Set("Idempotency-Key", uuid.New().String())
+	}
+	for _, edit := range edits {
+		edit(req)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -562,6 +577,108 @@ func TestLoginIPv6PrefixSharesCounter(t *testing.T) {
 	// /64 khác vẫn đăng nhập được.
 	if r := e.postWithClientAddress(t, "/auth/login", map[string]string{"identifier": ownerEmail, "password": ownerPassword}, "2001:db8:1:2::1"); r.status != http.StatusOK {
 		t.Fatalf("đăng nhập từ /64 khác: %d %s", r.status, r.body)
+	}
+}
+
+// outboxBodyRow là một dòng outbox đọc bằng pool riêng của env.
+type outboxBodyRow struct {
+	event string
+	body  []byte
+}
+
+// outboxRows đọc mọi dòng outbox theo thứ tự id.
+func (e *env) outboxRows(t *testing.T) []outboxBodyRow {
+	t.Helper()
+	rows, err := e.pool.Query(context.Background(),
+		`SELECT event_name, body FROM outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []outboxBodyRow
+	for rows.Next() {
+		var r outboxBodyRow
+		if err := rows.Scan(&r.event, &r.body); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestCreateStaffViaAPIWritesOneAccountRegistered kiểm POST /staff thành công
+// qua wiring thật của api: outbox có dòng của chủ shop (setup tạo, Task 21) và
+// đúng một dòng identity.AccountRegistered.v1 cho nhân viên vừa tạo, kind staff,
+// không chứa email/tên/token của nhân viên đó. Tổng hai dòng, so cả nội dung.
+func TestCreateStaffViaAPIWritesOneAccountRegistered(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+	r := e.doJSON(t, http.MethodPost, "/staff", mfaAccess, map[string]any{
+		"displayName": "Ánh",
+		"email":       "anh-api@minibox.vn",
+		"assignments": []map[string]any{
+			assignmentJSON("warehouse", []string{}, []string{"kho-hn", "kho-hcm"}),
+		},
+	})
+	id, token := wantCreatedStaff(t, r)
+	rows := e.outboxRows(t)
+	if len(rows) != 2 {
+		t.Fatalf("outbox = %d dòng, muốn đúng 2 (chủ shop từ setup + nhân viên vừa tạo): %+v", len(rows), rows)
+	}
+	for i, row := range rows {
+		if row.event != "identity.AccountRegistered.v1" {
+			t.Errorf("dòng %d event_name = %q, muốn identity.AccountRegistered.v1", i, row.event)
+		}
+	}
+	var evt struct {
+		AccountID    string `json:"accountId"`
+		Kind         string `json:"kind"`
+		RegisteredAt string `json:"registeredAt"`
+	}
+	// Dòng nhân viên là dòng khớp id vừa tạo; dòng còn lại là chủ shop khác id.
+	var staffRow, ownerRow outboxBodyRow
+	for _, row := range rows {
+		var e1 struct {
+			AccountID string `json:"accountId"`
+		}
+		if err := json.Unmarshal(row.body, &e1); err != nil {
+			t.Fatal(err)
+		}
+		if e1.AccountID == id {
+			staffRow = row
+		} else {
+			ownerRow = row
+		}
+	}
+	if staffRow.body == nil || ownerRow.body == nil {
+		t.Fatalf("outbox thiếu dòng nhân viên hoặc chủ shop: %+v", rows)
+	}
+	if err := json.Unmarshal(staffRow.body, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if evt.AccountID != id || evt.Kind != "staff" || evt.RegisteredAt == "" {
+		t.Errorf("sự kiện nhân viên = %+v, muốn accountId %s kind staff registeredAt có giá trị", evt, id)
+	}
+	body := string(staffRow.body)
+	for _, secret := range []string{"anh-api@minibox.vn", "Ánh", token} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body nhân viên chứa %q: %s", secret, body)
+		}
+	}
+	// Dòng chủ shop không mang id nhân viên và không chứa bí mật của nhân viên.
+	var ownerEvt struct {
+		AccountID string `json:"accountId"`
+		Kind      string `json:"kind"`
+	}
+	if err := json.Unmarshal(ownerRow.body, &ownerEvt); err != nil {
+		t.Fatal(err)
+	}
+	if ownerEvt.AccountID == "" || ownerEvt.AccountID == id || ownerEvt.Kind != "staff" {
+		t.Errorf("sự kiện chủ shop = %+v, muốn accountId khác nhân viên và kind staff", ownerEvt)
 	}
 }
 

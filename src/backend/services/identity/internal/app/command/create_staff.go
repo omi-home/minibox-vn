@@ -10,6 +10,7 @@ import (
 
 	"minibox/pkg/apperr"
 	"minibox/pkg/audit"
+	"minibox/services/identity/contracts"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/domain"
 )
@@ -44,20 +45,24 @@ type CreateStaff struct {
 	accounts    app.AccountRepository
 	roles       app.RoleRepository
 	assignments app.AssignmentRepository
+	events      app.EventPublisher
 	auditor     app.Auditor
 	clock       app.Clock
 }
 
 // NewCreateStaff tạo use case CreateStaff.
-func NewCreateStaff(tx app.Transactor, accounts app.AccountRepository, roles app.RoleRepository, assignments app.AssignmentRepository, auditor app.Auditor, clock app.Clock) *CreateStaff {
-	return &CreateStaff{tx: tx, accounts: accounts, roles: roles, assignments: assignments, auditor: auditor, clock: clock}
+func NewCreateStaff(tx app.Transactor, accounts app.AccountRepository, roles app.RoleRepository, assignments app.AssignmentRepository, events app.EventPublisher, auditor app.Auditor, clock app.Clock) *CreateStaff {
+	return &CreateStaff{tx: tx, accounts: accounts, roles: roles, assignments: assignments, events: events, auditor: auditor, clock: clock}
 }
 
 // Handle kiểm tra tên hiển thị và email, kiểm người thực hiện có đủ quyền của các vai trò giao cho
-// rồi tạo tài khoản pending, giao phân công, cấp token kích hoạt và ghi nhật ký staff_created trong một
-// transaction. Email trùng khác hoa thường trả ErrEmailTaken; tên trống hoặc quá 100 ký tự trả
+// rồi tạo tài khoản pending, giao phân công, cấp token kích hoạt, phát sự kiện
+// identity.AccountRegistered.v1 và ghi nhật ký staff_created trong một transaction.
+// Email trùng khác hoa thường trả ErrEmailTaken; tên trống hoặc quá 100 ký tự trả
 // ErrDisplayNameInvalid; người thực hiện thiếu quyền của vai trò giao cho trả domain.ErrPrivilegeExceeded.
 // Nhật ký ghi After là các Label của phân công, không chứa token kích hoạt.
+// Sự kiện chỉ gồm accountId, kind và registeredAt (= now của clock), phát trước khi ghi nhật ký;
+// lỗi ở bất kỳ bước nào trong transaction đều rollback cả tài khoản, sự kiện và nhật ký.
 func (c *CreateStaff) Handle(ctx context.Context, in CreateStaffInput) (CreateStaffOutput, error) {
 	display := strings.TrimSpace(in.DisplayName)
 	if display == "" || utf8.RuneCountInString(display) > 100 {
@@ -101,6 +106,13 @@ func (c *CreateStaff) Handle(ctx context.Context, in CreateStaffInput) (CreateSt
 		labels := make([]string, 0, len(grants))
 		for _, g := range grants {
 			labels = append(labels, g.Label())
+		}
+		if err := c.events.AccountRegistered(ctx, contracts.AccountRegistered{
+			AccountID:    acc.ID(),
+			Kind:         string(domain.KindStaff),
+			RegisteredAt: now,
+		}); err != nil {
+			return err
 		}
 		return c.auditor.Write(ctx, audit.Entry{
 			Action: app.ActionStaffCreated,

@@ -277,31 +277,14 @@ func TestRoleGetReturnsHolders(t *testing.T) {
 	if len(holders) != 1 {
 		t.Fatalf("technical.holders = %+v, muốn 1 (Ánh)", holders)
 	}
-	holder := holders[0]
-	if holder["displayName"] != "Ánh" || holder["id"] != scopedID.String() {
-		t.Fatalf("technical.holder = %+v, muốn Ánh/%s", holder, scopedID)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holder["farms"]}, "x"); !slices.Equal(got, []string{"farm-01"}) {
-		t.Errorf("technical Ánh.farms = %v, muốn [farm-01]", got)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holder["warehouses"]}, "x"); len(got) != 0 {
-		t.Errorf("technical Ánh.warehouses = %v, muốn rỗng", got)
-	}
+	wantHolder(t, holders[0], scopedID, "Ánh", []string{"farm-01"}, []string{})
 
 	item = e.getRole(t, mfaAccess, "owner")
 	holders = roleHolders(t, item)
 	if len(holders) != 1 {
 		t.Fatalf("owner.holders = %+v, muốn 1 (chủ shop)", holders)
 	}
-	if holders[0]["displayName"] != "Chủ shop" || holders[0]["id"] != ownerID.String() {
-		t.Errorf("owner.holder = %+v, muốn Chủ shop/%s", holders[0], ownerID)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holders[0]["farms"]}, "x"); len(got) != 0 {
-		t.Errorf("owner.holder.farms = %v, muốn rỗng (toàn hệ thống)", got)
-	}
-	if got := wantStringSlice(t, map[string]any{"x": holders[0]["warehouses"]}, "x"); len(got) != 0 {
-		t.Errorf("owner.holder.warehouses = %v, muốn rỗng (toàn hệ thống)", got)
-	}
+	wantHolder(t, holders[0], ownerID, "Chủ shop", []string{}, []string{})
 }
 
 // TestRoleGetNULCodeIs400 kiểm code chứa byte NUL (%00) bị bộ kiểm hợp đồng
@@ -551,4 +534,25 @@ func TestRoleWithoutMFAIs403(t *testing.T) {
 		t.Errorf("role_changed = %d, muốn 0 khi chưa qua MFA", got)
 	}
 	e.wantWarehouseUnchanged(t)
+}
+
+// TestRoleChangeIdempotencyKeyRequired kiểm changeRole thiếu hoặc sai
+// Idempotency-Key bị 400 invalid_request, không đổi tập quyền, không nhật ký.
+func TestRoleChangeIdempotencyKeyRequired(t *testing.T) {
+	e := setup(t)
+	e.activate(t)
+	mfaAccess, _ := e.loginMFA(t)
+	audits := e.auditTotal(t)
+
+	for name, edit := range badIdempotencyKeys {
+		t.Run(name, func(t *testing.T) {
+			r := e.do(t, http.MethodPut, "/roles/warehouse/permissions", "application/json", mfaAccess,
+				strings.NewReader(`{"version":1,"permissions":["identity.staff.read"]}`), edit)
+			wantProblem(t, r, http.StatusBadRequest, "invalid_request")
+			if got := e.auditTotal(t); got != audits {
+				t.Errorf("audit_log = %d dòng, muốn %d", got, audits)
+			}
+			e.wantWarehouseUnchanged(t)
+		})
+	}
 }

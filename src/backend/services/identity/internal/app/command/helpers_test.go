@@ -76,7 +76,7 @@ func setup(t *testing.T) *env {
 		hasher:      store.NewArgon2Hasher(),
 		clock:       &fakeClock{now: time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)},
 	}
-	e.create = command.NewCreateOwner(e.tx, e.accounts, e.assignments, e.clock)
+	e.create = command.NewCreateOwner(e.tx, e.accounts, e.assignments, store.NewEventPublisher(), e.clock)
 	e.activate = command.NewActivate(e.tx, e.accounts, e.hasher, e.clock)
 	return e
 }

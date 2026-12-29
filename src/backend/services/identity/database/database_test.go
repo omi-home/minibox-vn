@@ -1,6 +1,7 @@
 package database_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -520,5 +522,207 @@ func TestSeedStaffRoles(t *testing.T) {
 	}
 	if customerAssignments != 0 {
 		t.Errorf("phân công của customer: %d, muốn 0", customerAssignments)
+	}
+}
+
+func TestIdempotencyKeyConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	const insertAccount = `INSERT INTO identity.account
+		(id, kind, email, email_normalized, display_name, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'staff', $1, $1, $2, 'active', now(), now())
+		RETURNING id::text`
+	var anhID, ducID string
+	if err := conn.QueryRow(ctx, insertAccount, "anh@x.vn", "Ánh").Scan(&anhID); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, insertAccount, "duc@x.vn", "Đức").Scan(&ducID); err != nil {
+		t.Fatal(err)
+	}
+
+	const insert = `INSERT INTO identity.idempotency_key
+		(id, account_id, request_key, request_hash, response_body, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NULL, $5, $6)`
+	const (
+		firstID    = "00000000-0000-0000-0000-000000000001"
+		secondID   = "00000000-0000-0000-0000-000000000002"
+		rejectedID = "00000000-0000-0000-0000-000000000003"
+		requestKey = "00000000-0000-0000-0000-0000000000aa"
+		newKey     = "00000000-0000-0000-0000-0000000000bb"
+		unknownID  = "00000000-0000-0000-0000-0000000000ff"
+	)
+	hash, now := []byte{1}, time.Now()
+	// response_body để NULL: thao tác có link không lưu nội dung trả về.
+	if _, err := conn.Exec(ctx, insert, firstID, anhID, requestKey, hash, now, now); err != nil {
+		t.Fatalf("khóa đầu tiên: %v", err)
+	}
+	if _, err := conn.Exec(ctx, insert, secondID, ducID, requestKey, hash, now, now); err != nil {
+		t.Fatalf("cùng request_key ở tài khoản khác: %v", err)
+	}
+
+	rejected := []struct {
+		name, code, detail string // detail: tên ràng buộc, hoặc tên cột với 23502
+		args               []any
+	}{
+		{"trùng tài khoản và khóa", "23505", "uq_idempotency_key_account_id_request_key",
+			[]any{rejectedID, anhID, requestKey, []byte{2}, now, now}},
+		{"trùng id", "23505", "pk_idempotency_key", []any{firstID, anhID, newKey, hash, now, now}},
+		{"tài khoản lạ", "23503", "fk_idempotency_key_account",
+			[]any{rejectedID, unknownID, newKey, hash, now, now}},
+		{"thiếu account_id", "23502", "account_id", []any{rejectedID, nil, newKey, hash, now, now}},
+		{"thiếu request_key", "23502", "request_key", []any{rejectedID, anhID, nil, hash, now, now}},
+		{"thiếu request_hash", "23502", "request_hash", []any{rejectedID, anhID, newKey, nil, now, now}},
+		{"thiếu created_at", "23502", "created_at", []any{rejectedID, anhID, newKey, hash, nil, now}},
+		{"thiếu updated_at", "23502", "updated_at", []any{rejectedID, anhID, newKey, hash, now, nil}},
+	}
+	for _, c := range rejected {
+		_, err := conn.Exec(ctx, insert, c.args...)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) {
+			t.Errorf("%s: cần SQLSTATE %s, nhận %v", c.name, c.code, err)
+		} else if got := cmp.Or(pgErr.ConstraintName, pgErr.ColumnName); pgErr.Code != c.code || got != c.detail {
+			t.Errorf("%s: nhận %s %s, muốn %s %s", c.name, pgErr.Code, got, c.code, c.detail)
+		}
+	}
+
+	var hasIndex bool
+	if err := conn.QueryRow(ctx,
+		`SELECT to_regclass('identity.ix_idempotency_key_created_at') IS NOT NULL`).Scan(&hasIndex); err != nil {
+		t.Fatal(err)
+	}
+	if !hasIndex {
+		t.Error("thiếu index ix_idempotency_key_created_at")
+	}
+
+	rows, err := conn.Query(ctx, `SELECT id::text FROM identity.idempotency_key ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, []string{firstID, secondID}) {
+		t.Errorf("sau các lần bị từ chối còn %v, muốn hai dòng đầu", ids)
+	}
+
+	tag, err := conn.Exec(ctx, `DELETE FROM identity.idempotency_key WHERE id = $1`, firstID)
+	if err != nil {
+		t.Fatalf("role app xóa khóa: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("xóa %d dòng, muốn 1", tag.RowsAffected())
+	}
+}
+
+func TestOutboxConstraints(t *testing.T) {
+	ctx := context.Background()
+	conn := migratedConn(t)
+
+	const insert = `INSERT INTO identity.outbox
+		(id, event_name, body, traceparent, attempt_count, next_attempt_at, sent_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+	const (
+		firstID    = "00000000-0000-0000-0000-000000000011"
+		secondID   = "00000000-0000-0000-0000-000000000012"
+		rejectedID = "00000000-0000-0000-0000-000000000013"
+	)
+	now := time.Now()
+	body := []byte(`{"accountId":"00000000-0000-0000-0000-0000000000aa","kind":"staff"}`)
+	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	if _, err := conn.Exec(ctx, insert, firstID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, now); err != nil {
+		t.Fatalf("dòng outbox đầu tiên: %v", err)
+	}
+	// attempt_count để mặc định 0 khi không ghi cột này.
+	var defaultAttempt int32
+	if err := conn.QueryRow(ctx, `INSERT INTO identity.outbox
+		(id, event_name, body, traceparent, next_attempt_at, sent_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING attempt_count`, secondID, "identity.AccountRegistered.v1", body, traceparent, now, nil, now, now).
+		Scan(&defaultAttempt); err != nil {
+		t.Fatalf("dòng outbox không ghi attempt_count: %v", err)
+	}
+	if defaultAttempt != 0 {
+		t.Errorf("attempt_count mặc định = %d, muốn 0", defaultAttempt)
+	}
+
+	rejected := []struct {
+		name, code, detail string
+		args               []any
+	}{
+		{"attempt_count âm", "23514", "ck_outbox_attempt_count",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, -1, now, nil, now, now}},
+		{"thiếu event_name", "23502", "event_name",
+			[]any{rejectedID, nil, body, traceparent, 0, now, nil, now, now}},
+		{"thiếu body", "23502", "body",
+			[]any{rejectedID, "identity.AccountRegistered.v1", nil, traceparent, 0, now, nil, now, now}},
+		{"thiếu traceparent", "23502", "traceparent",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, nil, 0, now, nil, now, now}},
+		{"thiếu next_attempt_at", "23502", "next_attempt_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, nil, nil, now, now}},
+		{"thiếu created_at", "23502", "created_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, nil, now}},
+		{"thiếu updated_at", "23502", "updated_at",
+			[]any{rejectedID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, nil}},
+		{"trùng id", "23505", "pk_outbox",
+			[]any{firstID, "identity.AccountRegistered.v1", body, traceparent, 0, now, nil, now, now}},
+	}
+	for _, c := range rejected {
+		_, err := conn.Exec(ctx, insert, c.args...)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) {
+			t.Errorf("%s: cần SQLSTATE %s, nhận %v", c.name, c.code, err)
+		} else if got := cmp.Or(pgErr.ConstraintName, pgErr.ColumnName); pgErr.Code != c.code || got != c.detail {
+			t.Errorf("%s: nhận %s %s, muốn %s %s", c.name, pgErr.Code, got, c.code, c.detail)
+		}
+	}
+
+	var unsentDef, sentDef string
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_id_unsent'`).
+		Scan(&unsentDef); err != nil {
+		t.Fatal(err)
+	}
+	if want := "CREATE INDEX ix_outbox_id_unsent ON identity.outbox USING btree (id) WHERE (sent_at IS NULL)"; unsentDef != want {
+		t.Errorf("ix_outbox_id_unsent = %q, muốn %q", unsentDef, want)
+	}
+	var oldDef string
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_next_attempt_at_id'`).
+		Scan(&oldDef); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("ix_outbox_next_attempt_at_id vẫn còn (%q), muốn đã bỏ; err=%v", oldDef, err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'ix_outbox_sent_at'`).
+		Scan(&sentDef); err != nil {
+		t.Fatal(err)
+	}
+	if want := "CREATE INDEX ix_outbox_sent_at ON identity.outbox USING btree (sent_at) WHERE (sent_at IS NOT NULL)"; sentDef != want {
+		t.Errorf("ix_outbox_sent_at = %q, muốn %q", sentDef, want)
+	}
+
+	rows, err := conn.Query(ctx, `SELECT id::text FROM identity.outbox ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, []string{firstID, secondID}) {
+		t.Errorf("sau các lần bị từ chối còn %v, muốn hai dòng đầu", ids)
+	}
+
+	tag, err := conn.Exec(ctx, `UPDATE identity.outbox SET attempt_count = 1, updated_at = $2 WHERE id = $1`, firstID, now)
+	if err != nil {
+		t.Fatalf("role app sửa outbox: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("sửa %d dòng, muốn 1", tag.RowsAffected())
+	}
+	tag, err = conn.Exec(ctx, `DELETE FROM identity.outbox WHERE id = $1`, firstID)
+	if err != nil {
+		t.Fatalf("role app xóa outbox: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Errorf("xóa %d dòng, muốn 1", tag.RowsAffected())
 	}
 }

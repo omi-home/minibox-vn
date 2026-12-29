@@ -1,10 +1,15 @@
 # Lớp dev: chỉ mở cổng trên 127.0.0.1. Cổng do scripts/dev.mjs đặt
-# (mặc định admin 3101, PostgreSQL 5433).
+# (mặc định admin 3101, PostgreSQL 5433, RabbitMQ 5673 và quản trị 15673).
 
 services:
   database-postgres:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:?}:5432"
+
+  infra-rabbitmq:
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:?}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:?}:15672"
 
   admin:
     ports:

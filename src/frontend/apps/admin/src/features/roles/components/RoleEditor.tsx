@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { Card } from "@/shared/components/Card";
 import { errorText } from "@/shared/model/errorText";
+import { createIdempotencyKeys } from "@/shared/model/idempotencyKey";
 import { messages } from "@/shared/model/messages";
 import { scopeText } from "@/shared/model/scopeText";
 import { permissionGroups } from "../model/permissions";
@@ -40,6 +41,7 @@ export const RoleEditor = ({ role, canEdit }: { role: RoleDetail; canEdit: boole
   const [saved, setSaved] = useState<string[]>();
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [keys] = useState(createIdempotencyKeys);
   const sending = useRef(false);
 
   const owner = role.code === "owner";
@@ -60,9 +62,11 @@ export const RoleEditor = ({ role, canEdit }: { role: RoleDetail; canEdit: boole
     sending.current = true;
     setBusy(true);
     setConflict(false);
+    const body = { version: role.version, permissions: draft };
+    const key = keys.keyFor(body);
     try {
-      const body = { version: role.version, permissions: draft };
-      const result = await stepUp(() => changeRolePermissions(role.code, body));
+      const result = await stepUp(() => changeRolePermissions(role.code, body, key));
+      if (result) keys.settle({ ok: result.response.ok, code: problemCode(result.error) });
       if (!result) return;
       if (!result.response.ok) {
         if (problemCode(result.error) === "conflict") setConflict(true);

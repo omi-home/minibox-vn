@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { errorText } from "@/shared/model/errorText";
+import { createIdempotencyKeys } from "@/shared/model/idempotencyKey";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts, toDrafts } from "../model/assignments";
@@ -32,6 +33,7 @@ export const EditAssignments = ({ staff, roles }: { staff: StaffProfile; roles: 
   const [showErrors, setShowErrors] = useState(false);
   const [alert, setAlert] = useState<SheetAlert>();
   const [busy, setBusy] = useState(false);
+  const [keys] = useState(createIdempotencyKeys);
   const sending = useRef(false);
 
   /**
@@ -59,9 +61,11 @@ export const EditAssignments = ({ staff, roles }: { staff: StaffProfile; roles: 
     sending.current = true;
     setBusy(true);
     setAlert(undefined);
+    const body = { version: staff.version, assignments: fromDrafts(drafts) };
+    const key = keys.keyFor(body);
     try {
-      const body = { version: staff.version, assignments: fromDrafts(drafts) };
-      const result = await stepUp(() => changeAssignments(staff.id, body));
+      const result = await stepUp(() => changeAssignments(staff.id, body, key));
+      if (result) keys.settle({ ok: result.response.ok, code: problemCode(result.error) });
       if (!result) return;
       if (!result.response.ok) {
         const code = problemCode(result.error);

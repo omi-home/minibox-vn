@@ -15,6 +15,7 @@ import (
 	"minibox/pkg/apperr"
 	"minibox/pkg/authn"
 	"minibox/pkg/httpx"
+	"minibox/pkg/idempotency"
 	"minibox/services/identity/internal/api/gen"
 	"minibox/services/identity/internal/app"
 	"minibox/services/identity/internal/app/command"
@@ -78,6 +79,8 @@ type Deps struct {
 	ChangeRole *command.ChangeRole
 	// Audit là use case đọc nhật ký đã lọc và phân trang.
 	Audit *query.Audit
+	// Idempotency giữ khóa chống trùng của các thao tác ghi về nhân viên và vai trò.
+	Idempotency *idempotency.Store
 	// Ping kiểm database còn trả lời cho /health/ready; nil nghĩa là luôn sẵn sàng.
 	Ping func(context.Context) error
 }
@@ -94,7 +97,9 @@ func NewHandler(deps Deps) http.Handler {
 		panic("identity api: đọc OpenAPI: " + err.Error())
 	}
 	s := &server{deps}
-	strict := gen.NewStrictHandlerWithOptions(s, []gen.StrictMiddlewareFunc{guard(deps.Verifier, time.Now)}, gen.StrictHTTPServerOptions{
+	// Phần tử sau bọc ngoài: guard kiểm quyền trước khi idempotent xét khóa.
+	middlewares := []gen.StrictMiddlewareFunc{idempotent(deps.Idempotency), guard(deps.Verifier, time.Now)}
+	strict := gen.NewStrictHandlerWithOptions(s, middlewares, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  func(w http.ResponseWriter, r *http.Request, _ error) { httpx.WriteProblem(w, r, errInvalidRequest) },
 		ResponseErrorHandlerFunc: writeError,
 	})

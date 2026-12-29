@@ -316,6 +316,9 @@ type VerifyMFARequest struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = openapi_types.UUID
+
 // InvalidRequest Lỗi theo RFC 9457; `type` có dạng `urn:minibox:error:<code>`.
 type InvalidRequest = Problem
 
@@ -347,6 +350,42 @@ type ListAuditParams struct {
 type LoginParams struct {
 	// XClientAddress Địa chỉ IP của người thử đăng nhập, do BFF đặt; giá trị không phải IP hợp lệ thì bị bỏ qua, giá trị dài quá 45 ký tự trả 400 `invalid_request`.
 	XClientAddress *string `json:"X-Client-Address,omitempty"`
+}
+
+// ChangeRoleParams defines parameters for ChangeRole.
+type ChangeRoleParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CreateStaffParams defines parameters for CreateStaff.
+type CreateStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ResetStaffParams defines parameters for ResetStaff.
+type ResetStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ChangeAssignmentsParams defines parameters for ChangeAssignments.
+type ChangeAssignmentsParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// LockStaffParams defines parameters for LockStaff.
+type LockStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// UnlockStaffParams defines parameters for UnlockStaff.
+type UnlockStaffParams struct {
+	// IdempotencyKey UUID cho mỗi lần người dùng quyết định thực hiện; gửi lại cùng yêu cầu thì giữ nguyên.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ActivateJSONRequestBody defines body for Activate for application/json ContentType.
@@ -581,14 +620,14 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-	ChangeRoleWithBody(ctx context.Context, code string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ChangeRoleWithBody(ctx context.Context, code string, params *ChangeRoleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeRole Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-	ChangeRole(ctx context.Context, code string, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ChangeRole(ctx context.Context, code string, params *ChangeRoleParams, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListStaff Danh sách nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
@@ -600,14 +639,14 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /staff (the `CreateStaff` operationId).
-	CreateStaffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateStaffWithBody(ctx context.Context, params *CreateStaffParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateStaff Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /staff (the `CreateStaff` operationId).
-	CreateStaff(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateStaff(ctx context.Context, params *CreateStaffParams, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetStaff Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
@@ -617,31 +656,31 @@ type ClientInterface interface {
 	// ResetStaff Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Corresponds with POST /staff/{id}/activation-link (the `ResetStaff` operationId).
-	ResetStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ResetStaff(ctx context.Context, id openapi_types.UUID, params *ResetStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeAssignmentsWithBody Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-	ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeAssignments Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-	ChangeAssignments(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ChangeAssignments(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// LockStaff Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Corresponds with POST /staff/{id}/lock (the `LockStaff` operationId).
-	LockStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	LockStaff(ctx context.Context, id openapi_types.UUID, params *LockStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UnlockStaff Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Corresponds with POST /staff/{id}/unlock (the `UnlockStaff` operationId).
-	UnlockStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UnlockStaff(ctx context.Context, id openapi_types.UUID, params *UnlockStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListAudit Danh sách nhật ký đã lọc và phân trang; cần quyền identity.audit.read ở phạm vi toàn hệ thống.
@@ -962,8 +1001,8 @@ func (c *Client) GetRole(ctx context.Context, code string, reqEditors ...Request
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-func (c *Client) ChangeRoleWithBody(ctx context.Context, code string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewChangeRoleRequestWithBody(c.Server, code, contentType, body)
+func (c *Client) ChangeRoleWithBody(ctx context.Context, code string, params *ChangeRoleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeRoleRequestWithBody(c.Server, code, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -979,8 +1018,8 @@ func (c *Client) ChangeRoleWithBody(ctx context.Context, code string, contentTyp
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-func (c *Client) ChangeRole(ctx context.Context, code string, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewChangeRoleRequest(c.Server, code, body)
+func (c *Client) ChangeRole(ctx context.Context, code string, params *ChangeRoleParams, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeRoleRequest(c.Server, code, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1011,8 +1050,8 @@ func (c *Client) ListStaff(ctx context.Context, reqEditors ...RequestEditorFn) (
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /staff (the `CreateStaff` operationId).
-func (c *Client) CreateStaffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateStaffRequestWithBody(c.Server, contentType, body)
+func (c *Client) CreateStaffWithBody(ctx context.Context, params *CreateStaffParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateStaffRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1028,8 +1067,8 @@ func (c *Client) CreateStaffWithBody(ctx context.Context, contentType string, bo
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /staff (the `CreateStaff` operationId).
-func (c *Client) CreateStaff(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateStaffRequest(c.Server, body)
+func (c *Client) CreateStaff(ctx context.Context, params *CreateStaffParams, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateStaffRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,8 +1097,8 @@ func (c *Client) GetStaff(ctx context.Context, id openapi_types.UUID, reqEditors
 // ResetStaff Cấp lại link kích hoạt cho một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 //
 // Corresponds with POST /staff/{id}/activation-link (the `ResetStaff` operationId).
-func (c *Client) ResetStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewResetStaffRequest(c.Server, id)
+func (c *Client) ResetStaff(ctx context.Context, id openapi_types.UUID, params *ResetStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetStaffRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1075,8 +1114,8 @@ func (c *Client) ResetStaff(ctx context.Context, id openapi_types.UUID, reqEdito
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-func (c *Client) ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewChangeAssignmentsRequestWithBody(c.Server, id, contentType, body)
+func (c *Client) ChangeAssignmentsWithBody(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeAssignmentsRequestWithBody(c.Server, id, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1092,8 +1131,8 @@ func (c *Client) ChangeAssignmentsWithBody(ctx context.Context, id openapi_types
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-func (c *Client) ChangeAssignments(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewChangeAssignmentsRequest(c.Server, id, body)
+func (c *Client) ChangeAssignments(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeAssignmentsRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1107,8 +1146,8 @@ func (c *Client) ChangeAssignments(ctx context.Context, id openapi_types.UUID, b
 // LockStaff Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 //
 // Corresponds with POST /staff/{id}/lock (the `LockStaff` operationId).
-func (c *Client) LockStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewLockStaffRequest(c.Server, id)
+func (c *Client) LockStaff(ctx context.Context, id openapi_types.UUID, params *LockStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLockStaffRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1122,8 +1161,8 @@ func (c *Client) LockStaff(ctx context.Context, id openapi_types.UUID, reqEditor
 // UnlockStaff Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 //
 // Corresponds with POST /staff/{id}/unlock (the `UnlockStaff` operationId).
-func (c *Client) UnlockStaff(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUnlockStaffRequest(c.Server, id)
+func (c *Client) UnlockStaff(ctx context.Context, id openapi_types.UUID, params *UnlockStaffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUnlockStaffRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1659,18 +1698,18 @@ func NewGetRoleRequest(server string, code string) (*http.Request, error) {
 }
 
 // NewChangeRoleRequest calls the generic ChangeRole builder with application/json body
-func NewChangeRoleRequest(server string, code string, body ChangeRoleJSONRequestBody) (*http.Request, error) {
+func NewChangeRoleRequest(server string, code string, params *ChangeRoleParams, body ChangeRoleJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewChangeRoleRequestWithBody(server, code, "application/json", bodyReader)
+	return NewChangeRoleRequestWithBody(server, code, params, "application/json", bodyReader)
 }
 
 // NewChangeRoleRequestWithBody constructs an http.Request for the ChangeRole method, with any body, and a specified content type
-func NewChangeRoleRequestWithBody(server string, code string, contentType string, body io.Reader) (*http.Request, error) {
+func NewChangeRoleRequestWithBody(server string, code string, params *ChangeRoleParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1701,6 +1740,19 @@ func NewChangeRoleRequestWithBody(server string, code string, contentType string
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
 
 	return req, nil
 }
@@ -1733,18 +1785,18 @@ func NewListStaffRequest(server string) (*http.Request, error) {
 }
 
 // NewCreateStaffRequest calls the generic CreateStaff builder with application/json body
-func NewCreateStaffRequest(server string, body CreateStaffJSONRequestBody) (*http.Request, error) {
+func NewCreateStaffRequest(server string, params *CreateStaffParams, body CreateStaffJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCreateStaffRequestWithBody(server, "application/json", bodyReader)
+	return NewCreateStaffRequestWithBody(server, params, "application/json", bodyReader)
 }
 
 // NewCreateStaffRequestWithBody constructs an http.Request for the CreateStaff method, with any body, and a specified content type
-func NewCreateStaffRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+func NewCreateStaffRequestWithBody(server string, params *CreateStaffParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1768,6 +1820,19 @@ func NewCreateStaffRequestWithBody(server string, contentType string, body io.Re
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
 
 	return req, nil
 }
@@ -1807,7 +1872,7 @@ func NewGetStaffRequest(server string, id openapi_types.UUID) (*http.Request, er
 }
 
 // NewResetStaffRequest constructs an http.Request for the ResetStaff method
-func NewResetStaffRequest(server string, id openapi_types.UUID) (*http.Request, error) {
+func NewResetStaffRequest(server string, id openapi_types.UUID, params *ResetStaffParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1837,22 +1902,35 @@ func NewResetStaffRequest(server string, id openapi_types.UUID) (*http.Request, 
 		return nil, err
 	}
 
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
 	return req, nil
 }
 
 // NewChangeAssignmentsRequest calls the generic ChangeAssignments builder with application/json body
-func NewChangeAssignmentsRequest(server string, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody) (*http.Request, error) {
+func NewChangeAssignmentsRequest(server string, id openapi_types.UUID, params *ChangeAssignmentsParams, body ChangeAssignmentsJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewChangeAssignmentsRequestWithBody(server, id, "application/json", bodyReader)
+	return NewChangeAssignmentsRequestWithBody(server, id, params, "application/json", bodyReader)
 }
 
 // NewChangeAssignmentsRequestWithBody constructs an http.Request for the ChangeAssignments method, with any body, and a specified content type
-func NewChangeAssignmentsRequestWithBody(server string, id openapi_types.UUID, contentType string, body io.Reader) (*http.Request, error) {
+func NewChangeAssignmentsRequestWithBody(server string, id openapi_types.UUID, params *ChangeAssignmentsParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1884,11 +1962,24 @@ func NewChangeAssignmentsRequestWithBody(server string, id openapi_types.UUID, c
 
 	req.Header.Add("Content-Type", contentType)
 
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
 	return req, nil
 }
 
 // NewLockStaffRequest constructs an http.Request for the LockStaff method
-func NewLockStaffRequest(server string, id openapi_types.UUID) (*http.Request, error) {
+func NewLockStaffRequest(server string, id openapi_types.UUID, params *LockStaffParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1918,11 +2009,24 @@ func NewLockStaffRequest(server string, id openapi_types.UUID) (*http.Request, e
 		return nil, err
 	}
 
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
 	return req, nil
 }
 
 // NewUnlockStaffRequest constructs an http.Request for the UnlockStaff method
-func NewUnlockStaffRequest(server string, id openapi_types.UUID) (*http.Request, error) {
+func NewUnlockStaffRequest(server string, id openapi_types.UUID, params *UnlockStaffParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1950,6 +2054,19 @@ func NewUnlockStaffRequest(server string, id openapi_types.UUID) (*http.Request,
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: "uuid"})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
 	}
 
 	return req, nil
@@ -2137,14 +2254,14 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-	ChangeRoleWithBodyWithResponse(ctx context.Context, code string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error)
+	ChangeRoleWithBodyWithResponse(ctx context.Context, code string, params *ChangeRoleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error)
 
 	// ChangeRoleWithResponse Thay toàn bộ tập quyền của một vai trò; cần quyền identity.role.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-	ChangeRoleWithResponse(ctx context.Context, code string, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error)
+	ChangeRoleWithResponse(ctx context.Context, code string, params *ChangeRoleParams, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error)
 
 	// ListStaffWithResponse Danh sách nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
@@ -2158,14 +2275,14 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /staff (the `CreateStaff` operationId).
-	CreateStaffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
+	CreateStaffWithBodyWithResponse(ctx context.Context, params *CreateStaffParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
 
 	// CreateStaffWithResponse Tạo nhân viên mới; cần quyền identity.staff.manage và xác thực MFA gần đây. Gửi phân công khác rỗng thì cần thêm quyền identity.assignment.manage ở phạm vi toàn hệ thống.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /staff (the `CreateStaff` operationId).
-	CreateStaffWithResponse(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
+	CreateStaffWithResponse(ctx context.Context, params *CreateStaffParams, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error)
 
 	// GetStaffWithResponse Chi tiết một nhân viên; cần quyền identity.staff.read ở phạm vi toàn hệ thống.
 	//
@@ -2179,35 +2296,35 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /staff/{id}/activation-link (the `ResetStaff` operationId).
-	ResetStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*ResetStaffResponse, error)
+	ResetStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *ResetStaffParams, reqEditors ...RequestEditorFn) (*ResetStaffResponse, error)
 
 	// ChangeAssignmentsWithBodyWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-	ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
+	ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
 
 	// ChangeAssignmentsWithResponse Thay toàn bộ phân công của một nhân viên; cần quyền identity.assignment.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-	ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
+	ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error)
 
 	// LockStaffWithResponse Khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /staff/{id}/lock (the `LockStaff` operationId).
-	LockStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*LockStaffResponse, error)
+	LockStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *LockStaffParams, reqEditors ...RequestEditorFn) (*LockStaffResponse, error)
 
 	// UnlockStaffWithResponse Mở khóa một nhân viên; cần quyền identity.staff.manage ở phạm vi toàn hệ thống và xác thực MFA gần đây.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /staff/{id}/unlock (the `UnlockStaff` operationId).
-	UnlockStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*UnlockStaffResponse, error)
+	UnlockStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *UnlockStaffParams, reqEditors ...RequestEditorFn) (*UnlockStaffResponse, error)
 }
 
 type ListAuditResponse struct {
@@ -3807,8 +3924,8 @@ func (c *ClientWithResponses) GetRoleWithResponse(ctx context.Context, code stri
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-func (c *ClientWithResponses) ChangeRoleWithBodyWithResponse(ctx context.Context, code string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error) {
-	rsp, err := c.ChangeRoleWithBody(ctx, code, contentType, body, reqEditors...)
+func (c *ClientWithResponses) ChangeRoleWithBodyWithResponse(ctx context.Context, code string, params *ChangeRoleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error) {
+	rsp, err := c.ChangeRoleWithBody(ctx, code, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3820,8 +3937,8 @@ func (c *ClientWithResponses) ChangeRoleWithBodyWithResponse(ctx context.Context
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /roles/{code}/permissions (the `ChangeRole` operationId).
-func (c *ClientWithResponses) ChangeRoleWithResponse(ctx context.Context, code string, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error) {
-	rsp, err := c.ChangeRole(ctx, code, body, reqEditors...)
+func (c *ClientWithResponses) ChangeRoleWithResponse(ctx context.Context, code string, params *ChangeRoleParams, body ChangeRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeRoleResponse, error) {
+	rsp, err := c.ChangeRole(ctx, code, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3846,8 +3963,8 @@ func (c *ClientWithResponses) ListStaffWithResponse(ctx context.Context, reqEdit
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /staff (the `CreateStaff` operationId).
-func (c *ClientWithResponses) CreateStaffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
-	rsp, err := c.CreateStaffWithBody(ctx, contentType, body, reqEditors...)
+func (c *ClientWithResponses) CreateStaffWithBodyWithResponse(ctx context.Context, params *CreateStaffParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
+	rsp, err := c.CreateStaffWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3859,8 +3976,8 @@ func (c *ClientWithResponses) CreateStaffWithBodyWithResponse(ctx context.Contex
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /staff (the `CreateStaff` operationId).
-func (c *ClientWithResponses) CreateStaffWithResponse(ctx context.Context, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
-	rsp, err := c.CreateStaff(ctx, body, reqEditors...)
+func (c *ClientWithResponses) CreateStaffWithResponse(ctx context.Context, params *CreateStaffParams, body CreateStaffJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStaffResponse, error) {
+	rsp, err := c.CreateStaff(ctx, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3885,8 +4002,8 @@ func (c *ClientWithResponses) GetStaffWithResponse(ctx context.Context, id opena
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /staff/{id}/activation-link (the `ResetStaff` operationId).
-func (c *ClientWithResponses) ResetStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*ResetStaffResponse, error) {
-	rsp, err := c.ResetStaff(ctx, id, reqEditors...)
+func (c *ClientWithResponses) ResetStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *ResetStaffParams, reqEditors ...RequestEditorFn) (*ResetStaffResponse, error) {
+	rsp, err := c.ResetStaff(ctx, id, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3898,8 +4015,8 @@ func (c *ClientWithResponses) ResetStaffWithResponse(ctx context.Context, id ope
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-func (c *ClientWithResponses) ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
-	rsp, err := c.ChangeAssignmentsWithBody(ctx, id, contentType, body, reqEditors...)
+func (c *ClientWithResponses) ChangeAssignmentsWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
+	rsp, err := c.ChangeAssignmentsWithBody(ctx, id, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3911,8 +4028,8 @@ func (c *ClientWithResponses) ChangeAssignmentsWithBodyWithResponse(ctx context.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /staff/{id}/assignments (the `ChangeAssignments` operationId).
-func (c *ClientWithResponses) ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
-	rsp, err := c.ChangeAssignments(ctx, id, body, reqEditors...)
+func (c *ClientWithResponses) ChangeAssignmentsWithResponse(ctx context.Context, id openapi_types.UUID, params *ChangeAssignmentsParams, body ChangeAssignmentsJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeAssignmentsResponse, error) {
+	rsp, err := c.ChangeAssignments(ctx, id, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3924,8 +4041,8 @@ func (c *ClientWithResponses) ChangeAssignmentsWithResponse(ctx context.Context,
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /staff/{id}/lock (the `LockStaff` operationId).
-func (c *ClientWithResponses) LockStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*LockStaffResponse, error) {
-	rsp, err := c.LockStaff(ctx, id, reqEditors...)
+func (c *ClientWithResponses) LockStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *LockStaffParams, reqEditors ...RequestEditorFn) (*LockStaffResponse, error) {
+	rsp, err := c.LockStaff(ctx, id, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3937,8 +4054,8 @@ func (c *ClientWithResponses) LockStaffWithResponse(ctx context.Context, id open
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /staff/{id}/unlock (the `UnlockStaff` operationId).
-func (c *ClientWithResponses) UnlockStaffWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*UnlockStaffResponse, error) {
-	rsp, err := c.UnlockStaff(ctx, id, reqEditors...)
+func (c *ClientWithResponses) UnlockStaffWithResponse(ctx context.Context, id openapi_types.UUID, params *UnlockStaffParams, reqEditors ...RequestEditorFn) (*UnlockStaffResponse, error) {
+	rsp, err := c.UnlockStaff(ctx, id, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

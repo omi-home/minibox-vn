@@ -13,8 +13,10 @@ erDiagram
     refresh_session ||--o{ refresh_token : "xoay vòng"
     account ||--o| totp_credential : "xác thực TOTP"
     account ||--o{ recovery_code : "khôi phục"
+    account ||--o{ idempotency_key : "chống trùng"
     account |o--o{ audit_log : "thực hiện"
     attempt_limit
+    outbox
     role ||--o{ role_permission : "có quyền"
     account ||--o{ role_assignment : "được giao"
     role ||--o{ role_assignment : "được giao"
@@ -190,4 +192,32 @@ Phạm vi farm hoặc kho của một phân công; không có dòng nghĩa là t
 | `role_assignment_id` | uuid | khóa ngoại tới `role_assignment`, xóa theo phân công |
 | `kind` | text | `farm` hoặc `warehouse` (CHECK) |
 | `code` | text | mã trang trại hoặc kho, duy nhất theo phân công và loại |
+| `created_at`, `updated_at` | timestamptz | |
+
+## `idempotency_key`
+
+Khóa chống trùng của các thao tác ghi, riêng theo từng tài khoản. Role app được xóa dòng để dọn khóa quá hạn.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính |
+| `account_id` | uuid | khóa ngoại tới `account` |
+| `request_key` | uuid | giá trị `Idempotency-Key`, duy nhất theo `account_id` |
+| `request_hash` | bytea | băm của nội dung gửi lên |
+| `response_body` | jsonb null | nội dung trả về của lần đầu; null khi không lưu |
+| `created_at`, `updated_at` | timestamptz | `created_at` có index để dọn khóa quá hạn |
+
+## `outbox`
+
+Sự kiện chờ phát, ghi trong cùng transaction với dữ liệu tạo ra nó. `id` cũng là message id gửi sang broker. Role app được sửa và xóa dòng để đánh dấu đã gửi và dọn dòng quá hạn.
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | uuid | khóa chính, cũng là message id |
+| `event_name` | text | tên sự kiện, ví dụ `identity.AccountRegistered.v1` |
+| `body` | jsonb | nội dung sự kiện |
+| `traceparent` | text | trace của request tạo ra sự kiện |
+| `attempt_count` | integer | số lần gửi thất bại, mặc định 0, không âm (CHECK) |
+| `next_attempt_at` | timestamptz | thời điểm đến hạn thử gửi; relay đọc dòng chưa gửi theo `id`, có index `ix_outbox_id_unsent` trên các dòng chưa gửi (`sent_at IS NULL`) |
+| `sent_at` | timestamptz null | lúc broker xác nhận; null khi chưa gửi; có index trên các dòng đã gửi để dọn quá hạn |
 | `created_at`, `updated_at` | timestamptz | |

@@ -29,11 +29,19 @@ DECLARE
   role text;
   migrator text;
   app text;
+  services text[];
 BEGIN
-  FOREACH svc IN ARRAY ARRAY[
+  services := ARRAY[
     'identity', 'catalog', 'content', 'order', 'payment', 'minixu',
     'inventory', 'farm', 'purchasing', 'finance', 'support', 'localization'
-  ] LOOP
+  ];
+  -- Chỉ pgtest đặt tham số minibox.extra_services để dựng thêm schema cho
+  -- service ngoài danh sách (service mẫu, service mới); không đặt thì
+  -- current_setting trả NULL, text[] || NULL giữ nguyên mảng nên không thêm
+  -- gì. Lệnh bootstrap thật không đặt tham số này.
+  services := services || string_to_array(current_setting('minibox.extra_services', true), ',');
+
+  FOREACH svc IN ARRAY services LOOP
     migrator := svc || '_migrator';
     app := svc || '_app';
 

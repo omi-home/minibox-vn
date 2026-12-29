@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { errorText } from "@/shared/model/errorText";
+import { createIdempotencyKeys } from "@/shared/model/idempotencyKey";
 import { messages } from "@/shared/model/messages";
 import { AssignmentEditor } from "./AssignmentEditor";
 import { type Draft, draftErrors, fromDrafts } from "../model/assignments";
@@ -35,6 +36,7 @@ export const StaffForm = ({ roles, canAssign }: { roles: { code: string; name: s
   const [error, setError] = useState<{ field?: "name" | "email"; text: string }>();
   const [created, setCreated] = useState<{ id: string; name: string; url: string }>();
   const [busy, setBusy] = useState(false);
+  const [keys] = useState(createIdempotencyKeys);
   const sending = useRef(false);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -52,14 +54,16 @@ export const StaffForm = ({ roles, canAssign }: { roles: { code: string; name: s
     sending.current = true;
     setBusy(true);
     setError(undefined);
+    const key = keys.keyFor(body);
     try {
-      const result = await stepUp(() => createStaff(body));
-      // Thành công thì giữ khóa gửi: tài khoản đã tạo.
+      const result = await stepUp(() => createStaff(body, key));
+      if (result) keys.settle({ ok: !!result.data, code: problemCode(result.error) });
+      // Thành công thì bộ khóa đã bỏ khóa cũ: tài khoản đã tạo.
       if (result?.data) {
         setCreated({ id: result.data.id, name: displayName, url: result.data.activationUrl });
         return;
       }
-      // `undefined`: người dùng đóng hộp thoại xác thực, giữ nguyên form.
+      // `undefined`: người dùng đóng hộp thoại xác thực, giữ nguyên form và khóa.
       if (result) setError({ field: fieldOfCode[problemCode(result.error) ?? ""], text: errorText(result.error, result.response) });
     } catch {
       setError({ text: messages.auth.unavailable });

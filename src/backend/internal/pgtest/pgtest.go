@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -43,17 +44,36 @@ type DB struct {
 	server *url.URL // superuser, database postgres
 	name   string
 	binDir string
+	extra  []string // service ngoài Services được xin thêm ở phiên bootstrap
+}
+
+// serviceNamePattern là mẫu tên service hợp lệ: chữ thường, số, gạch dưới.
+var serviceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// checkServiceNames kiểm tra mọi tên service khớp serviceNamePattern.
+func checkServiceNames(names ...string) error {
+	for _, name := range names {
+		if !serviceNamePattern.MatchString(name) {
+			return fmt.Errorf("pgtest: tên service %q không khớp %s", name, serviceNamePattern.String())
+		}
+	}
+	return nil
 }
 
 // New tạo database mới trên cụm test, chạy bootstrap rồi xóa database khi test xong.
-func New(t *testing.T) *DB {
+// Mỗi tên trong extra là một service ngoài Services: schema và cặp role của nó
+// được dựng thêm với quyền như một service thật. Tên sai mẫu thì test hỏng.
+func New(t *testing.T, extra ...string) *DB {
 	t.Helper()
+	if err := checkServiceNames(extra...); err != nil {
+		t.Fatalf("%v", err)
+	}
 	ctx := context.Background()
 	c := getCluster(t)
 
 	buf := make([]byte, 8)
 	_, _ = rand.Read(buf)
-	db := &DB{server: c.server, name: "pgtest_" + hex.EncodeToString(buf), binDir: c.binDir}
+	db := &DB{server: c.server, name: "pgtest_" + hex.EncodeToString(buf), binDir: c.binDir, extra: extra}
 
 	conn, err := pgx.Connect(ctx, c.server.String())
 	if err != nil {
@@ -127,10 +147,16 @@ func (db *DB) bootstrap(t *testing.T) {
 		t.Fatalf("pgtest: kết nối database test: %v", err)
 	}
 	defer conn.Close(ctx)
+	if len(db.extra) > 0 {
+		if _, err := conn.Exec(ctx, "SELECT set_config('minibox.extra_services', $1, false)", strings.Join(db.extra, ",")); err != nil {
+			t.Fatalf("pgtest: đặt minibox.extra_services: %v", err)
+		}
+	}
 	if _, err := conn.Exec(ctx, string(sql)); err != nil {
 		t.Fatalf("pgtest: chạy bootstrap.sql: %v", err)
 	}
-	for _, svc := range Services {
+	allServices := append(slices.Clone(Services), db.extra...)
+	for _, svc := range allServices {
 		for _, role := range []string{svc + "_migrator", svc + "_app"} {
 			// ALTER ROLE không nhận tham số nên ghép chuỗi; mật khẩu là hằng của test.
 			stmt := fmt.Sprintf("ALTER ROLE %s PASSWORD '%s'", pgx.Identifier{role}.Sanitize(), rolePassword)

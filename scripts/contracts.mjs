@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventSchemaProblems } from "./lib/eventSchemas.mjs";
 import { run } from "./lib/run.mjs";
 
 const OASDIFF = "github.com/oasdiff/oasdiff@v1.46.0";
@@ -38,6 +39,77 @@ async function gitShow(rel, root) {
   return code === 0 ? out : null;
 }
 
+/**
+ * gitShowKnown trả nội dung file `rel` ở `origin/develop`.
+ * File đã biết có trong cây (ở `known`) mà `git show` lỗi thì quăng lỗi, không coi là file mới.
+ */
+export async function gitShowKnown(rel, root, known) {
+  const text = await gitShow(rel, root);
+  if (text === null && known) throw new Error(`git show origin/develop:${rel} thất bại`);
+  return text;
+}
+
+/** gitTreeFiles liệt kê tên blob trực tiếp dưới `dir` ở `origin/develop`. */
+async function gitTreeFiles(dir, root) {
+  let out = "";
+  const code = await run("git", ["ls-tree", `origin/develop:${dir}`], {
+    cwd: root,
+    onStdout: (s) => (out += s),
+  });
+  // Đường dẫn chưa có trong cây cũng lỗi như ref hỏng; phân biệt bằng cách hỏi riêng ref.
+  // Hỏi bằng refs/remotes/origin/develop vì trên Windows lệnh chạy qua cmd.exe, ký tự ^ bị nuốt nên rev-parse trả mã khác 0 dù ref vẫn tốt.
+  if (code !== 0) {
+    const refCode = await run("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/develop"], { cwd: root });
+    if (refCode !== 0) throw new Error(`git ls-tree origin/develop thất bại (mã ${code})`);
+    return [];
+  }
+  return out
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("100644 ") || l.startsWith("100755 "))
+    .map((l) => l.slice(l.indexOf("\t") + 1));
+}
+
+const BAD_JSON = Symbol("badJson");
+/** parseEvent đọc một schema sự kiện, trả BAD_JSON khi JSON hỏng. */
+function parseEvent(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return BAD_JSON;
+  }
+}
+
+/**
+ * checkEvents trả các thay đổi phá vỡ của schema sự kiện giữa `origin/develop`
+ * và thư mục `contracts/events` hiện tại.
+ * @param {string} root
+ * @returns {Promise<string[]>}
+ */
+export async function checkEvents(root) {
+  const dir = "contracts/events";
+  const localDir = path.join(root, dir);
+  const local = existsSync(localDir)
+    ? readdirSync(localDir, { withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => e.name)
+    : [];
+  const baseNames = await gitTreeFiles(dir, root);
+  const names = [...new Set([...baseNames, ...local])].sort();
+  const baseSet = new Set(baseNames);
+  const problems = [];
+  for (const name of names) {
+    const baseText = await gitShowKnown(`${dir}/${name}`, root, baseSet.has(name));
+    const base = baseText === null ? null : parseEvent(baseText);
+    const localFile = path.join(localDir, name);
+    const head = existsSync(localFile) ? parseEvent(readFileSync(localFile, "utf8")) : null;
+    if (base === BAD_JSON) problems.push(`${name}: JSON ở develop không hợp lệ`);
+    else if (head === BAD_JSON) problems.push(`${name}: JSON không hợp lệ`);
+    else problems.push(...eventSchemaProblems(name, base, head));
+  }
+  return problems;
+}
+
 /** staleClient sinh lại client TS và cho biết file đã commit có khác bản sinh ra không. */
 async function staleClient(root) {
   const fe = path.join(root, "src", "frontend");
@@ -65,6 +137,7 @@ async function main() {
       }
       for (const p of await checkBreaking(base, path.join(dir, f))) problems.push(`${f}: ${p}`);
     }
+    problems.push(...(await checkEvents(root)));
     if (await staleClient(root)) problems.push("client TS đã commit khác bản sinh lại từ hợp đồng (chạy `pnpm generate`)");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

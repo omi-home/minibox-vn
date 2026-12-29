@@ -4,11 +4,11 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stackUp, stackDown, reset, main, imageTag } from "../dev.mjs";
+import { DEV, stackUp, stackDown, reset, main, imageTag } from "../dev.mjs";
 import { ensureDevSecrets } from "../lib/devSecrets.mjs";
 
 const tmp = () => mkdtemp(path.join(os.tmpdir(), "dev-"));
-const options = async () => ({ project: "minibox-x", ports: { admin: 4101, postgres: 6433 }, secretsDir: await tmp() });
+const options = async () => ({ project: "minibox-x", ports: { admin: 4101, postgres: 6433, rabbitmq: 6673, rabbitmqManagement: 16673 }, secretsDir: await tmp() });
 
 /** fakeDeps ghi lại từng bước; `fail` chọn bước trả mã lỗi. */
 function fakeDeps(fail = () => false) {
@@ -17,11 +17,18 @@ function fakeDeps(fail = () => false) {
     ensureSecrets: async (dir) => (await ensureDevSecrets(dir), void steps.push("secrets")),
     bootstrapExec: async (args) => (steps.push("bootstrap"), deps.psql.push(args), 0),
     psql: [],
+    provisionRabbitmq: async (...a) => {
+      steps.push("provision");
+      deps.provisionCalls.push(a);
+      return fail("provision") ? Promise.reject(new Error("provision thất bại")) : undefined;
+    },
+    provisionCalls: [],
     run: async (cmd, args, opts) => {
       const step =
         args.includes("logs") ? "logs"
         : args.includes("--migrate") ? "migrate"
         : args.includes("database-postgres") ? "postgres"
+        : args.includes("infra-rabbitmq") ? "rabbitmq"
         : args.includes("up") ? "rest"
         : args.join(" ");
       steps.push(step);
@@ -34,10 +41,10 @@ function fakeDeps(fail = () => false) {
   return { steps, deps };
 }
 
-test("stackUp: secret → PostgreSQL → bootstrap → migrate → phần còn lại", async () => {
+test("stackUp: secret → PostgreSQL → bootstrap → migrate → RabbitMQ → provision → phần còn lại", async () => {
   const { steps, deps } = fakeDeps();
   await stackUp(await options(), deps);
-  assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "rest"]);
+  assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "rabbitmq", "provision", "rest"]);
 });
 
 test("stackUp nhắm đúng project, cổng và chờ khỏe tối đa 3 phút", async () => {
@@ -49,6 +56,8 @@ test("stackUp nhắm đúng project, cổng và chờ khỏe tối đa 3 phút",
     assert.deepEqual(args.slice(0, 3), ["compose", "-p", "minibox-x"]);
     assert.equal(o.env.ADMIN_PORT, "4101");
     assert.equal(o.env.POSTGRES_PORT, "6433");
+    assert.equal(o.env.RABBITMQ_PORT, "6673");
+    assert.equal(o.env.RABBITMQ_MANAGEMENT_PORT, "16673");
     assert.equal(o.env.SECRETS_DIR, opts.secretsDir);
   }
   for (const c of deps.calls.filter((c) => c.args.includes("up"))) {
@@ -70,6 +79,33 @@ test("migrate lỗi thì dừng, in log và không dựng phần còn lại", as
   const { steps, deps } = fakeDeps((s) => s === "migrate");
   await assert.rejects(stackUp(await options(), deps), /migrate/);
   assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "logs"]);
+});
+
+test("stackUp: thứ tự bước là secrets, postgres, bootstrap, migrate, rabbitmq, provision, rest", async () => {
+  const { steps, deps } = fakeDeps();
+  await stackUp(await options(), deps);
+  assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "rabbitmq", "provision", "rest"]);
+});
+
+test("provision lỗi thì in log và dừng trước rest", async () => {
+  const { steps, deps } = fakeDeps((s) => s === "provision");
+  await assert.rejects(stackUp(await options(), deps), /provision thất bại/);
+  assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "rabbitmq", "provision", "logs"]);
+});
+
+test("RabbitMQ chưa khỏe thì in log, báo lỗi và dừng trước rest (không provision)", async () => {
+  const { steps, deps } = fakeDeps((s) => s === "rabbitmq");
+  await assert.rejects(stackUp(await options(), deps), /RabbitMQ chưa khỏe/);
+  assert.deepEqual(steps, ["secrets", "postgres", "bootstrap", "migrate", "rabbitmq", "logs"]);
+});
+
+test("provisionRabbitmq được gọi với container của project và thư mục secret", async () => {
+  const { deps } = fakeDeps();
+  const opts = await options();
+  await stackUp(opts, deps);
+  assert.equal(deps.provisionCalls.length, 1);
+  assert.equal(deps.provisionCalls[0][0], "minibox-x-infra-rabbitmq");
+  assert.equal(deps.provisionCalls[0][1], opts.secretsDir);
 });
 
 test("chưa khỏe sau thời hạn thì in log và báo lỗi", async () => {
@@ -163,7 +199,7 @@ test("down, reset và create-owner truyền file compose tuyệt đối và env 
     assert.match(files[0], /deploy[\\/]compose\.yaml$/);
     assert.match(files[1], /deploy[\\/]dev[\\/]compose\.yaml$/);
     assert.ok(args.indexOf("-f") < args.indexOf(args.includes("down") ? "down" : "exec"));
-    assert.ok(opts.env.SECRETS_DIR && opts.env.ADMIN_PORT && opts.env.POSTGRES_PORT && opts.env.COMPOSE_PROJECT_NAME);
+    assert.ok(opts.env.SECRETS_DIR && opts.env.ADMIN_PORT && opts.env.POSTGRES_PORT && opts.env.RABBITMQ_PORT && opts.env.RABBITMQ_MANAGEMENT_PORT && opts.env.COMPOSE_PROJECT_NAME);
   }
 });
 
@@ -219,4 +255,71 @@ test("bootstrap nhắm container PostgreSQL của project", async () => {
   await stackUp(await options(), deps);
   assert.equal(deps.psql.length, 1);
   assert.ok(deps.psql[0].includes("minibox-x-database-postgres"));
+});
+
+test("log của lệnh up khi giữ nguyên không chứa mật khẩu RabbitMQ", async () => {
+  const { deps } = fakeDeps();
+  const opts = await options();
+  await stackUp(opts, deps);
+  const text = JSON.stringify(deps.calls.map((c) => c.args));
+  // Không có file secret thật ở đây; ít nhất args không chứa chuỗi amqp://.
+  assert.ok(!text.includes("amqp://"));
+  void opts;
+});
+
+test("compose.yaml: RabbitMQ ghim digest, user rabbitmq, healthcheck, hostname cố định, volume rabbitmq-data, secret RABBITMQ_URL gắn identity, identity không depends_on RabbitMQ", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const compose = await readFile(path.join(root, "deploy", "compose.yaml"), "utf8");
+  const lines = compose.split("\n");
+  const start = lines.findIndex((l) => /^  infra-rabbitmq:/.test(l));
+  assert.ok(start >= 0, "thiếu service infra-rabbitmq");
+  const end = lines.findIndex((l, i) => i > start && /^  [a-z-]+:/.test(l));
+  const block = lines.slice(start, end === -1 ? undefined : end).join("\n");
+  assert.match(block, /image:\s*rabbitmq:4-management-alpine@sha256:[0-9a-f]{64}/);
+  assert.match(block, /container_name:\s*\$\{COMPOSE_PROJECT_NAME:\?\}-infra-rabbitmq/);
+  assert.match(block, /hostname:\s*infra-rabbitmq/);
+  assert.match(block, /user:\s*rabbitmq/);
+  assert.match(block, /rabbitmq-data:\/var\/lib\/rabbitmq/);
+  assert.match(block, /rabbitmq-diagnostics", "-q", "check_port_connectivity/);
+  assert.match(compose, /^volumes:\n(?:.*\n)*?  rabbitmq-data:/m);
+  // identity nhận secret RABBITMQ_URL.
+  const idStart = lines.findIndex((l) => /^  identity:/.test(l));
+  assert.ok(idStart >= 0);
+  const idSecretsAt = lines.findIndex((l, i) => i > idStart && /^    secrets:/.test(l));
+  const idNextAt = lines.findIndex((l, i) => i > idSecretsAt && /^  [a-z-]+:/.test(l));
+  const idBlock = lines.slice(idStart, idNextAt === -1 ? undefined : idNextAt).join("\n");
+  assert.match(idBlock, /source:\s*identity_rabbitmq_url\n\s+target:\s*RABBITMQ_URL/);
+  assert.doesNotMatch(idBlock, /infra-rabbitmq/);
+  assert.match(compose, /^  identity_rabbitmq_url:\n    file: \$\{SECRETS_DIR:\?\}\/identity\.RABBITMQ_URL$/m);
+});
+
+test("dev compose: cổng RabbitMQ và quản trị chỉ mở trên 127.0.0.1 qua RABBITMQ_PORT/RABBITMQ_MANAGEMENT_PORT", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const dev = await readFile(path.join(root, "deploy", "dev", "compose.yaml"), "utf8");
+  assert.match(dev, /infra-rabbitmq:/);
+  assert.match(dev, /127\.0\.0\.1:\$\{RABBITMQ_PORT:\?\}:5672/);
+  assert.match(dev, /127\.0\.0\.1:\$\{RABBITMQ_MANAGEMENT_PORT:\?\}:15672/);
+  assert.doesNotMatch(dev, /"(?!127\.0\.0\.1)[^"]*:\$\{RABBITMQ_PORT/);
+});
+
+test("DEV khai cổng RabbitMQ mặc định 5673/15673", () => {
+  assert.equal(DEV.ports.rabbitmq, 5673);
+  assert.equal(DEV.ports.rabbitmqManagement, 15673);
+});
+
+test("reset xóa cả volume rabbitmq-data (docker compose down --volumes)", async () => {
+  const { deps } = fakeDeps();
+  assert.equal(await reset(["--yes"], deps), true);
+  const down = deps.calls.find((c) => c.args.includes("down"));
+  assert.ok(down.args.includes("--volumes"));
+  // volume rabbitmq-data khai trong compose.yaml nên --volumes xóa nó; kiểm ở compose test.
+});
+
+test("README ghi cổng RabbitMQ, user minibox-admin và nơi đặt mật khẩu", async () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const readme = await readFile(path.join(root, "README.md"), "utf8");
+  assert.match(readme, /5673/);
+  assert.match(readme, /15673/);
+  assert.match(readme, /minibox-admin/);
+  assert.match(readme, /rabbitmq\.admin\.password|deploy\/dev\/secrets/);
 });

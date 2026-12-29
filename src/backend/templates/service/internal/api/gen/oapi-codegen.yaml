@@ -1,0 +1,7 @@
+# Khi chép mẫu: không phải thay gì trong file này.
+package: gen
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  embedded-spec: true

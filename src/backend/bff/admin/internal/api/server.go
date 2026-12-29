@@ -4,8 +4,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -84,13 +82,10 @@ func NewHandler(deps Deps) http.Handler {
 // ForwardTrace là identity.RequestEditorFn đặt traceparent cho request tới identity,
 // mang trace_id của request đang xử lý để log hai bên nối được với nhau.
 func ForwardTrace(ctx context.Context, req *http.Request) error {
-	id := httpx.TraceID(ctx)
-	if id == "" {
+	if httpx.TraceID(ctx) == "" {
 		return nil
 	}
-	span := make([]byte, 8)
-	_, _ = rand.Read(span)
-	req.Header.Set("traceparent", "00-"+id+"-"+hex.EncodeToString(span)+"-01")
+	req.Header.Set("traceparent", httpx.Traceparent(ctx))
 	return nil
 }
 

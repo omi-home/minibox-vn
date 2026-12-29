@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -691,5 +692,15 @@ func TestHealthSkipsIdentityAndLog(t *testing.T) {
 	}
 	if logs.Len() != 0 {
 		t.Errorf("health bị log: %s", logs.String())
+	}
+}
+
+func TestForwardTraceSkipsWithoutTrace(t *testing.T) {
+	req := httptest.NewRequest("GET", "/", nil)
+	if err := ForwardTrace(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get("traceparent"); got != "" {
+		t.Fatalf("ctx không có trace nhưng đặt traceparent = %q", got)
 	}
 }

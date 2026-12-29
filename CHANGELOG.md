@@ -1,3 +1,128 @@
+## v1.0.0 (2026-12-28)
+
+### Features
+
+- show passing test names and a total
+- remind adding new service permissions to identity
+- generate a service from the template
+- add the sample service binary
+- consume events with a dead-letter queue
+- relay events and purge old rows in the background
+- consume AccountRegistered in the sample service
+- run RabbitMQ in the dev and e2e stacks
+- find service images from the services folder
+- send idempotency keys from the role editor
+- add the sample use cases and api
+- send idempotency keys from staff actions
+- add the sample domain and store
+- send idempotency keys from the staff forms
+- provision RabbitMQ users and permissions
+- retry failed messages before dead-lettering
+- publish outbox messages with confirms
+- handle each message once
+- publish AccountRegistered for a new owner
+- add the sample service database
+- create RabbitMQ secrets
+- publish AccountRegistered when staff is created
+- bootstrap schemas for services outside the list
+- relay stored events to a publisher
+- refuse breaking event schema changes
+- store events with the business transaction
+- forward Idempotency-Key from the browser
+- run staff and role writes once per key
+- purge expired idempotency keys on a schedule
+- check bff, pkg and the whole repository
+- add identity.AccountRegistered.v1
+- add the outbox table
+- require Idempotency-Key on staff and role writes
+- run a request once per key
+- add import rules for services
+- add the idempotency_key table
+- add idempotency keys and their messages
+
+### Fixes
+
+- show zero elapsed and drop boolean deps
+- skip sources that go list ignores
+- make the go test cache see source changes
+- register cleanup before creating the contract temp
+- close contract temp before any failure can strand it
+- check the develop ref without cmd.exe special chars
+- drop duplicate cleanup, tidy test comments
+- strengthen refusal tests and lowerCamel rename
+- rename generate.go so codegencheck ignores it
+- run broker setup through one checked step list
+- reject AccountRegistered without registeredAt
+- do not wait for readiness loop on signal
+- wait for in-flight docker run on signal
+- remove signalled containers before exit
+- refuse idempotent routes without a user
+- use real rabbitmqctl exit codes when provisioning
+- keep the panic stack and stop quietly when cancelled in ping
+- name the exchange step in publish errors
+- scope role settings test to Services and set extra services by parameter
+- check git exit codes and tighten event schema checks
+- check assignment permission before the idempotency key
+- format synctest times in UTC and return Purge error directly
+
+### Other
+
+- cover pass without Elapsed
+- drop simultaneous wording (F-149)
+- assert flush before package fail (F-148)
+- check parse drops packages outside the module (F-170)
+- read rejected-at from PostgreSQL clock
+- drop the dead name filter (F-171)
+- list what the column test really exercises (F-178)
+- build and test generated services
+- keep the event exchange when the trace tests clean up
+- bind the queue before sending and wait for both deliveries
+- follow one trace id from request to consumer
+- wait for the consumer stop log without a broker
+- move the shared connection code to session.go
+- match the audit row with objectContaining
+- move the server tests next to the main.go tests
+- validate event input only in the consumer
+- expect raw audit label for duplicate creation
+- send a staff creation twice with one key
+- ask test containers themselves when ready
+- run broker tests against a real RabbitMQ
+- prove the role editor keys a changed draft while pending
+- move pg helpers to pg.go and cover conflict branch
+- pin the sample event name to its literal contract
+- prove the assignment sheet settles its key on success
+- test rabbitmqExec directly without a PATH docker stub
+- compare cancellation errors with errors.Is
+- cover a channel closed without a reason
+- roll back owner creation when event publish fails
+- add owner event coverage and read all outbox rows (F-175)
+- cover sample database constraints and udt types
+- cover stale RabbitMQ URL rewrite
+- index unsent outbox rows by id
+- use connect helper for the cluster role check
+- share the cluster with the child and check no Sample roles remain
+- count role settings with an extra app role present
+- append extra services without trimming or dedupe in bootstrap.sql
+- use slices.Contains in extraFor
+- prove New refuses a bad service name in a child process
+- check that a stopped event is not logged
+- check the cancelled batch error with errors.Is
+- cover insert and delete error branches
+- reuse header helpers for role key cases
+- cover duplicate key header on role change
+- reuse staff cases and cover duplicate key headers
+- drop redundant IdempotencyKey conversion
+- keep the create staff permission rule next to routes
+- move idempotent middleware tests to their own file
+- mark idempotency token helpers with t.Helper
+- move Load to load.go and check pure pkg via Deps
+- check outbox index definitions and list outbox in the diagram
+- list the withheld-result code only on create and reset
+- check role holders with wantHolder (F-128)
+- reuse seedSession for the active staff seed (F-124)
+- expose traceparent for messages
+- cover paths outside the module in splitService
+
 ## v0.1.0 (2026-12-27)
 
 ### Features

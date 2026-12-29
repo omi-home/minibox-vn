@@ -1,10 +1,12 @@
 "use client";
 import { ArrowsClockwiseIcon, LockKeyIcon, LockKeyOpenIcon } from "@phosphor-icons/react/ssr";
+import { problemCode } from "@minibox/api-clients";
 import { Button, ConfirmDialog, toast } from "@minibox/ui";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useStepUp } from "@/features/auth/components/StepUpProvider";
 import { errorText } from "@/shared/model/errorText";
+import { createIdempotencyKeys } from "@/shared/model/idempotencyKey";
 import { messages } from "@/shared/model/messages";
 import { lockStaff } from "../use-cases/lockStaff";
 import { reissueActivationLink } from "../use-cases/reissueActivationLink";
@@ -29,6 +31,7 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
   const stepUp = useStepUp();
   const [link, setLink] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [keys] = useState(createIdempotencyKeys);
   const sending = useRef(false);
 
   /**
@@ -49,7 +52,9 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
   };
 
   /**
-   * Gửi một lệnh qua `useStepUp`. Lỗi thì toast và trả `undefined`; người dùng đóng hộp thoại xác thực thì trả `undefined` không báo gì.
+   * Gửi một lệnh qua `useStepUp`. Lỗi thì settle khóa rồi toast và trả `undefined`; người dùng đóng hộp thoại xác thực thì
+   * trả `undefined` không báo gì và giữ khóa. Thành công (`ok`) hoặc mã `idempotency_result_withheld`/`idempotency_key_reused`
+   * thì bỏ khóa qua {@link createIdempotencyKeys.settle}; lỗi khác giữ khóa.
    *
    * @param send - Lệnh gọi API.
    * @returns Kết quả thành công, hoặc `undefined`.
@@ -59,9 +64,11 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
       const result = await stepUp(send);
       if (!result) return undefined;
       if (!result.response.ok) {
+        keys.settle({ ok: false, code: problemCode(result.error) });
         toast({ tone: "danger", title: errorText(result.error, result.response) });
         return undefined;
       }
+      keys.settle({ ok: true });
       return result;
     } catch {
       toast({ tone: "danger", title: messages.auth.unavailable });
@@ -71,27 +78,29 @@ export const StaffActions = ({ staff }: { staff: Pick<StaffProfile, "id" | "disp
 
   const lock = () =>
     once(async () => {
-      if (await call(() => lockStaff(staff.id))) {
-        toast({ title: text.locked(staff.displayName) });
-        router.refresh();
-      }
+      const key = keys.keyFor({ action: "lock", id: staff.id });
+      const result = await call(() => lockStaff(staff.id, key));
+      if (!result) return;
+      toast({ title: text.locked(staff.displayName) });
+      router.refresh();
     });
 
   const unlock = () =>
     once(async () => {
-      if (await call(() => unlockStaff(staff.id))) {
-        toast({ title: text.unlocked(staff.displayName) });
-        router.refresh();
-      }
+      const key = keys.keyFor({ action: "unlock", id: staff.id });
+      const result = await call(() => unlockStaff(staff.id, key));
+      if (!result) return;
+      toast({ title: text.unlocked(staff.displayName) });
+      router.refresh();
     });
 
   const reissue = () =>
     once(async () => {
-      const result = await call(() => reissueActivationLink(staff.id));
-      if (result?.data) {
-        setLink(result.data.activationUrl);
-        router.refresh();
-      }
+      const key = keys.keyFor({ action: "activationLink", id: staff.id });
+      const result = await call(() => reissueActivationLink(staff.id, key));
+      if (!result?.data) return;
+      setLink(result.data.activationUrl);
+      router.refresh();
     });
 
   if (staff.lastActiveOwner) return <p className="text-sm text-muted">{text.lastOwner}</p>;
